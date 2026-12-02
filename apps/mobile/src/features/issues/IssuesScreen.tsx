@@ -7,8 +7,10 @@ import {
   issueFilterScopes,
   issueOrder,
   createIssuePageRereader,
+  DEFAULT_ISSUE_LIST_FILTERS,
   type EnvironmentIssueEntry,
   type HeldIssuePage,
+  issueSearchQuery,
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -55,12 +57,11 @@ import {
 import { isSelectedIssueRow, issueParamsKey } from "./issueParams";
 import { IssueListRow } from "./IssueListRow";
 import type { PullRequestFilterMenu } from "../pull-requests/PullRequestListFilters";
-import { issueListFiltersAtom, issueSearchQuery } from "./issueListFilters";
 import { issueViewMatches } from "./issueSavedViews";
+import { useIssueListFilters } from "./useIssueListFilters";
 import { SavedViewsMenu } from "../layout/workspace/SavedViewsMenu";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 
-const DEFAULT_ISSUE_LIST_INPUT = { state: "open", involvement: "all", limit: 50 } as const;
 const STATES = {
   open: msg({ context: "issue state" })`Open`,
   closed: msg({ context: "issue state" })`Closed`,
@@ -138,16 +139,14 @@ export function IssuesScreen(
   });
   const debouncedQuery = useDebouncedValue(issueSearchQuery(tab.query), 300);
   const query = tab.searchMode === "resting" ? "" : debouncedQuery;
-  const [state, setState] = useState<IssueListState>("open");
-  const [involvement, setInvolvement] = useState<IssueInvolvement>("all");
   const navigation = useNavigation();
-  const [{ labels, assignee }, setFilters] = useAtom(issueListFiltersAtom);
+  const { filters, updateFilters, applyView } = useIssueListFilters();
+  const { state, involvement, sort, labels, assignee } = filters;
   const { themeAppearance } = useAppearancePreferences();
-  const [sort, setSort] = useState<IssueListSort>("updated");
   const listInput: IssueListInput = {
-    ...DEFAULT_ISSUE_LIST_INPUT,
     state,
     involvement,
+    limit: 50,
     ...(query ? { query } : {}),
     ...(labels.length > 0 ? { labels } : {}),
     ...(assignee === null ? {} : { assignee: assignee.login }),
@@ -301,17 +300,14 @@ export function IssuesScreen(
           ],
           onSelect: (id) => {
             const [field, value] = id.split(":");
-            if (field === "state") setState(value as IssueListState);
-            if (field === "involvement") setInvolvement(value as IssueInvolvement);
-            if (field === "sort") setSort(value as IssueListSort);
+            if (field === "state") updateFilters({ state: value as IssueListState });
+            if (field === "involvement") {
+              updateFilters({ involvement: value as IssueInvolvement });
+            }
+            if (field === "sort") updateFilters({ sort: value as IssueListSort });
             if (field === "labels" || field === "assignee")
               navigation.navigate("IssueFilterSearch", { kind: field, scopes: filterScopes });
-            if (field === "reset") {
-              setState("open");
-              setInvolvement("all");
-              setSort("updated");
-              setFilters({ labels: [], assignee: null });
-            }
+            if (field === "reset") updateFilters(DEFAULT_ISSUE_LIST_FILTERS);
           },
           customized,
         }
@@ -392,11 +388,8 @@ export function IssuesScreen(
                   labels,
                   assignee,
                 }}
-                onApply={(view) => {
-                  setState(view.state);
-                  setInvolvement(view.involvement);
-                  setSort(view.sort);
-                  setFilters({ labels: view.labels, assignee: view.assignee });
+                onApply={async (view) => {
+                  await applyView(view);
                   const viewQuery = view.query.trim();
                   workspace.dispatch(
                     viewQuery
@@ -413,7 +406,7 @@ export function IssuesScreen(
                 accessibilityLabel={gt`Filter by state`}
                 actions={choices(STATES, state, messages)}
                 onSelect={(id) => {
-                  setState(id as IssueListState);
+                  updateFilters({ state: id as IssueListState });
                   scrollToTop();
                 }}
               />
@@ -423,7 +416,7 @@ export function IssuesScreen(
                 accessibilityLabel={gt`Filter by involvement`}
                 actions={choices(INVOLVEMENT, involvement, messages)}
                 onSelect={(id) => {
-                  setInvolvement(id as IssueInvolvement);
+                  updateFilters({ involvement: id as IssueInvolvement });
                   scrollToTop();
                 }}
               />
@@ -464,7 +457,7 @@ export function IssuesScreen(
                 accessibilityLabel={gt`Sort issues`}
                 actions={choices(SORTS, sort, messages)}
                 onSelect={(id) => {
-                  setSort(id as IssueListSort);
+                  updateFilters({ sort: id as IssueListSort });
                   scrollToTop();
                 }}
               />

@@ -1,16 +1,22 @@
-import type {
-  EnvironmentId,
-  IssueListCursors,
-  IssueListEntry,
-  IssueListProjectError,
-  IssueListResult,
+import {
+  type EnvironmentId,
+  IssueInvolvement,
+  IssueListAssigneeLogin,
+  type IssueListCursors,
+  type IssueListEntry,
+  IssueListLabels,
+  type IssueListProjectError,
+  type IssueListResult,
   IssueListSort,
-  IssueScopeRef,
-  IssueTrackerSummary,
-  SourceControlProviderKind,
+  IssueListState,
+  type IssueScopeRef,
+  type IssueTrackerSummary,
+  type SourceControlProviderKind,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { SavedViewIdentity } from "./savedViews.ts";
 import { mergeIssueListPage } from "./state/issues.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import type { EnvironmentProject } from "./state/shell.ts";
@@ -368,21 +374,45 @@ export function issueFilterScopes(
   return scopes;
 }
 
-/** The issue list's label and assignee filters, shared by the list and its filter pickers. */
-export interface IssueListFilters {
-  readonly labels: ReadonlyArray<string>;
+/** The issue list's filters, saved across restarts. */
+export const IssueListFilters = Schema.Struct({
+  state: IssueListState,
+  involvement: IssueInvolvement,
+  sort: IssueListSort,
+  labels: IssueListLabels,
   /** Kept with the name the picker showed, so the chip can say who without the candidates. */
-  readonly assignee: { readonly login: string; readonly name: string | null } | null;
-}
+  assignee: Schema.NullOr(
+    Schema.Struct({ login: IssueListAssigneeLogin, name: Schema.NullOr(Schema.String) }),
+  ),
+});
+export type IssueListFilters = typeof IssueListFilters.Type;
+
+export const DEFAULT_ISSUE_LIST_FILTERS: IssueListFilters = {
+  state: "open",
+  involvement: "all",
+  sort: "updated",
+  labels: [],
+  assignee: null,
+};
+
+/** A saved issue list view, as both mobile clients store it. */
+export const IssueSavedView = Schema.Struct({
+  ...SavedViewIdentity.fields,
+  query: Schema.String,
+  ...IssueListFilters.fields,
+});
+export type IssueSavedView = typeof IssueSavedView.Type;
+
+type IssuePicks = Pick<IssueListFilters, "labels" | "assignee">;
 
 /** The picks the listed scopes no longer offer, which a picker still lists so they can be removed. */
 export function unofferedIssueFilters(
-  filters: IssueListFilters,
+  filters: IssuePicks,
   offered: {
     readonly labels: ReadonlyArray<{ readonly name: string }>;
     readonly assignees: ReadonlyArray<{ readonly login: string }>;
   },
-): IssueListFilters {
+): IssuePicks {
   const login = filters.assignee?.login;
   return {
     labels: filters.labels.filter((name) => !offered.labels.some((label) => label.name === name)),

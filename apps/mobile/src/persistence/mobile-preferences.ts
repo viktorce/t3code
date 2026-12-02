@@ -6,21 +6,18 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
 import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-history";
 import {
   PullRequestListControls,
   PullRequestSavedView,
 } from "@t3tools/client-runtime/pull-request-list";
+import { IssueListFilters, IssueSavedView } from "@t3tools/client-runtime/issue-list";
 import {
   HostPressureDismissal,
   type HostPressureDismissals,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
 import {
   EnvironmentId,
-  IssueInvolvement,
-  IssueListSort,
-  IssueListState,
   type ProviderInstanceId,
   PullRequestMergeMethod,
   type SidebarProjectGroupingMode,
@@ -42,19 +39,7 @@ const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unkno
 
 export { PullRequestListControls, PullRequestSavedView };
 const isPullRequestSavedView = Schema.is(PullRequestSavedView);
-
-export const IssueSavedView = Schema.Struct({
-  ...SavedViewIdentity.fields,
-  query: Schema.String,
-  state: IssueListState,
-  involvement: IssueInvolvement,
-  sort: IssueListSort,
-  labels: Schema.Array(Schema.String),
-  assignee: Schema.NullOr(
-    Schema.Struct({ login: Schema.String, name: Schema.NullOr(Schema.String) }),
-  ),
-});
-export type IssueSavedView = typeof IssueSavedView.Type;
+const isIssueListFilters = Schema.is(IssueListFilters);
 const isIssueSavedView = Schema.is(IssueSavedView);
 const isHostPressureDismissal = Schema.is(HostPressureDismissal);
 
@@ -191,6 +176,7 @@ export interface Preferences {
   readonly threadListFilters?: ThreadListFilters;
   readonly threadSearchHistory?: ReadonlyArray<string>;
   readonly pullRequestListFilters?: PullRequestListPreferences;
+  readonly issueListFilters?: IssueListFilters;
   readonly workspaceSelections?: WorkspaceSelections;
   readonly pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
   readonly issueSavedViews?: ReadonlyArray<IssueSavedView>;
@@ -292,6 +278,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListFilters?: ThreadListFilters;
     threadSearchHistory?: ReadonlyArray<string>;
     pullRequestListFilters?: PullRequestListPreferences;
+    issueListFilters?: IssueListFilters;
     workspaceSelections?: WorkspaceSelections;
     pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
     issueSavedViews?: ReadonlyArray<IssueSavedView>;
@@ -505,6 +492,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (isPullRequestListPreferences(parsed.pullRequestListFilters)) {
     preferences.pullRequestListFilters = parsed.pullRequestListFilters;
+  }
+  if (isIssueListFilters(parsed.issueListFilters)) {
+    preferences.issueListFilters = parsed.issueListFilters;
   }
   if (isWorkspaceSelections(parsed.workspaceSelections)) {
     preferences.workspaceSelections = parsed.workspaceSelections;

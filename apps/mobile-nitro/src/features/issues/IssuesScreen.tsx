@@ -1,4 +1,4 @@
-import { useAtom, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import {
   continueIssuePage,
   type EnvironmentIssueEntry,
@@ -52,9 +52,9 @@ import {
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { SavedViewsChip } from "../forge/SavedViews.tsx";
 import { toneColor } from "../pull-requests/pullRequestPresentation.ts";
-import { issueListFiltersAtom } from "./issueListFilters.ts";
 import { issueStatus } from "./issuePresentation.ts";
 import { issueViewMatches } from "./issueSavedViews.ts";
+import { useIssueListFilters } from "./useIssueListFilters.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 type Rows = {
@@ -249,20 +249,32 @@ const label = <Value extends string>(
   value: Value,
 ) => options.find((option) => option.value === value)?.label ?? value;
 
+interface LoadedIssuePages {
+  readonly filtersKey: string;
+  readonly revision: number;
+  readonly pages: ReadonlyMap<EnvironmentId, HeldIssuePage>;
+  readonly loadingRevision: number | null;
+}
+
+const freshPages = (filtersKey: string, revision: number): LoadedIssuePages => ({
+  filtersKey,
+  revision,
+  pages: new Map(),
+  loadingRevision: null,
+});
+
 export function IssuesScreen() {
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("left", "right", "bottom");
   const environments = useAtomValue(forgeEnvironmentsAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
-  const [state, setState] = useState<IssueListState>("open");
-  const [involvement, setInvolvement] = useState<IssueInvolvement>("all");
-  const [sort, setSort] = useState<IssueListSort>("updated");
+  const { filters, updateFilters, applyView } = useIssueListFilters();
+  const { state, involvement, sort, labels, assignee } = filters;
   const [query, setQuery] = useState("");
   const [pulled, setPulled] = useState(false);
 
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const [{ labels, assignee }, setFilters] = useAtom(issueListFiltersAtom);
   const input: IssueListInput = {
     state,
     involvement,
@@ -280,15 +292,24 @@ export function IssuesScreen() {
   // The pull-to-refresh spinner follows the reads it started.
   if (pulled && !list.isPending) setPulled(false);
 
-  const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map());
-  // The label and assignee filters change on their picker screen; pages past the head go with them.
-  const filtersKey = JSON.stringify([labels, assignee?.login ?? null]);
-  const [pagesFilters, setPagesFilters] = useState(filtersKey);
-  if (pagesFilters !== filtersKey) {
-    setPagesFilters(filtersKey);
-    setPages(new Map());
+  // Pages past the head belong to one revision of the filters. Changing a filter or refreshing
+  // starts a new revision with no pages, and a Load more that lands after that is dropped.
+  const filtersKey = JSON.stringify([
+    state,
+    involvement,
+    sort,
+    labels,
+    assignee?.login ?? null,
+    query,
+  ]);
+  const [loaded, setLoaded] = useState(() => freshPages(filtersKey, 0));
+  let current = loaded;
+  if (loaded.filtersKey !== filtersKey) {
+    current = freshPages(filtersKey, loaded.revision + 1);
+    setLoaded(current);
   }
-  const [loadingMore, setLoadingMore] = useState(false);
+  const { revision, pages } = current;
+  const loadingMore = current.loadingRevision === revision;
   const held = useMemo(() => holdIssuePages(list.answers, pages), [list.answers, pages]);
   const continuable = [...held].filter(([, page]) => Object.keys(page.nextCursors).length > 0);
 
@@ -296,7 +317,9 @@ export function IssuesScreen() {
     if (loadingMore || continuable.length === 0) return;
     // A failed page waits for Try again rather than re-firing on every Load more.
     if (!retry && [...held.values()].some((page) => page.moreFailure)) return;
-    setLoadingMore(true);
+    setLoaded((latest) =>
+      latest.revision === revision ? { ...latest, loadingRevision: revision } : latest,
+    );
     void Promise.all(
       continuable.map(async ([environmentId, page]) => {
         const result = await runAtomCommand(
@@ -316,10 +339,13 @@ export function IssuesScreen() {
           ),
         ] as const;
       }),
-    ).then((loaded) => {
-      setLoadingMore(false);
-      setPages(new Map([...held, ...loaded]));
-    });
+    ).then((next) =>
+      setLoaded((latest) =>
+        latest.revision === revision
+          ? { ...latest, pages: new Map([...held, ...next]), loadingRevision: null }
+          : latest,
+      ),
+    );
   };
 
   const model = useMemo(
@@ -327,7 +353,6 @@ export function IssuesScreen() {
     [environments, held, list, m, projects, query, sort],
   );
 
-  const resetPages = () => setPages(new Map());
   const filterScopes = issueFilterScopes(held, projects);
   const states = resolveOptions(STATES, m);
   const involvements = resolveOptions(INVOLVEMENT, m);
@@ -336,28 +361,16 @@ export function IssuesScreen() {
     m(msg({ context: "issue state filter" })`State`),
     states,
     state,
-    (value) => {
-      setState(value);
-      resetPages();
-    },
+    (value) => updateFilters({ state: value }),
   );
-  const involvementGroup = filterGroup(
-    m(msg("Involvement")),
-    involvements,
-    involvement,
-    (value) => {
-      setInvolvement(value);
-      resetPages();
-    },
+  const involvementGroup = filterGroup(m(msg("Involvement")), involvements, involvement, (value) =>
+    updateFilters({ involvement: value }),
   );
   const sortGroup = filterGroup(
     m(msg({ context: "noun, sort order menu" })`Sort`),
     sorts,
     sort,
-    (value) => {
-      setSort(value);
-      resetPages();
-    },
+    (value) => updateFilters({ sort: value }),
   );
   // apps/mobile's issue filter row: saved views, state, involvement, labels, assignee, sort.
   const filtersNode = (
@@ -368,13 +381,9 @@ export function IssuesScreen() {
         scope={{ query, state, involvement, sort, labels, assignee }}
         suggestedName={involvement === "assigned" ? m(msg("Issues Assigned to Me")) : ""}
         onApply={(view) => {
-          setState(view.state);
-          setInvolvement(view.involvement);
-          setSort(view.sort);
-          setFilters({ labels: view.labels, assignee: view.assignee });
+          void applyView(view);
           // The native search field keeps its text; the list follows the view's query.
           setQuery(view.query.trim());
-          resetPages();
         }}
       />
       <FilterMenuChip
@@ -493,7 +502,7 @@ export function IssuesScreen() {
   const refresh = () => {
     if (pulled || targets.length === 0) return;
     setPulled(true);
-    resetPages();
+    setLoaded((latest) => freshPages(filtersKey, latest.revision + 1));
     mergedIssueLists.refresh(appAtomRegistry, targets, "manual");
   };
 
@@ -509,10 +518,7 @@ export function IssuesScreen() {
           search={{
             debounceMs: 300,
             placeholder: m(msg("Search issues")),
-            onChange: (text) => {
-              setQuery(text.trim());
-              resetPages();
-            },
+            onChange: (text) => setQuery(text.trim()),
           }}
         />
         <List

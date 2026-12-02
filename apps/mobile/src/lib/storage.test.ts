@@ -109,14 +109,22 @@ describe("mobile connection storage", () => {
     vi.clearAllMocks();
   });
 
-  it("persists tab order locally and retains it when another preference changes", async () => {
+  it("persists tab order and issue list filters locally and retains them when another preference changes", async () => {
     const navigationTabOrder = ["usage", "threads", "pullRequests"];
     const hiddenNavigationTabs = ["issues", "home"];
-    await savePreferencesPatch({ navigationTabOrder, hiddenNavigationTabs });
+    const issueListFilters = {
+      state: "closed",
+      involvement: "assigned",
+      sort: "created",
+      labels: ["bug", "ui"],
+      assignee: { login: "octocat", name: "The Octocat" },
+    } as const;
+    await savePreferencesPatch({ navigationTabOrder, hiddenNavigationTabs, issueListFilters });
     await savePreferencesPatch({ baseFontSize: 19 });
     await expect(loadPreferences()).resolves.toEqual({
       navigationTabOrder,
       hiddenNavigationTabs,
+      issueListFilters,
       baseFontSize: 19,
     });
   });
@@ -132,7 +140,7 @@ describe("mobile connection storage", () => {
     expect(fallback.updatedAt).toEqual(expect.any(Number));
   });
 
-  it("discards malformed saved PR and issue views without discarding other preferences", async () => {
+  it("discards malformed saved views and issue list filters without discarding other preferences", async () => {
     const validView = {
       id: "reviewing",
       name: "Review queue",
@@ -163,6 +171,13 @@ describe("mobile connection storage", () => {
           },
         ],
         issueSavedViews: [validIssueView, { ...validIssueView, id: "invalid", involvement: "x" }],
+        issueListFilters: {
+          state: "open",
+          involvement: "all",
+          sort: "updated",
+          labels: Array(21).fill("bug"),
+          assignee: null,
+        },
       }),
       10,
     );

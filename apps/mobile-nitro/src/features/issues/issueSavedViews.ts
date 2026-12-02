@@ -1,4 +1,4 @@
-import type { IssueSavedView } from "../../state/preferences.logic.ts";
+import type { IssueSavedView } from "@t3tools/client-runtime/issue-list";
 
 export type IssueSavedViewScope = Omit<IssueSavedView, "id" | "name">;
 

@@ -308,6 +308,12 @@ export type IssueListCursors = typeof IssueListCursors.Type;
 
 export const ISSUE_LIST_MAX_EXCLUDED_PROJECTS = 1_000;
 
+export const IssueListLabels = Schema.Array(
+  TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+).check(Schema.isMaxLength(20));
+/** An assignee's `login`, as an issue of that tracker names them. */
+export const IssueListAssigneeLogin = TrimmedNonEmptyString.check(Schema.isMaxLength(320));
+
 export const IssueListInput = Schema.Struct({
   state: IssueListState,
   involvement: Schema.optional(IssueInvolvement),
@@ -327,13 +333,8 @@ export const IssueListInput = Schema.Struct({
   /** Free text the trackers themselves are asked to match. */
   query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
   /** Label names an issue must carry, every one of them. */
-  labels: Schema.optional(
-    Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(200))).check(
-      Schema.isMaxLength(20),
-    ),
-  ),
-  /** An assignee's `login`, as an issue of that tracker names them. */
-  assignee: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(320))),
+  labels: Schema.optional(IssueListLabels),
+  assignee: Schema.optional(IssueListAssigneeLogin),
   /** Absent means `updated`. */
   sort: Schema.optional(IssueListSort),
 });

@@ -30,6 +30,7 @@ describe("decodePreferences", () => {
           toolCallVisibility: "zen",
           baseFontSize: 99,
           codeWordBreak: true,
+          issueListFilters: { ...DEFAULT_PREFERENCES.issueListFilters, sort: "stars" },
         }),
       ),
     ).toEqual({
@@ -76,6 +77,13 @@ describe("decodePreferences", () => {
           controls: { state: "open", involvement: "authored", filters: {}, sort: "updated" },
         },
       ],
+      issueListFilters: {
+        state: "closed",
+        involvement: "assigned",
+        sort: "created",
+        labels: ["bug", "ui"],
+        assignee: { login: "octocat", name: "The Octocat" },
+      },
       issueSavedViews: [
         {
           id: "view-2",

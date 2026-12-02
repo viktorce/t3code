@@ -1,4 +1,3 @@
-import { useAtom } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import { useGT } from "gt-react-native";
@@ -10,7 +9,7 @@ import { PullRequestAvatar } from "../pull-requests/PullRequestPresentation";
 import { pullRequestLabelColor } from "../pull-requests/pullRequestList";
 import { IssueCandidatesSheet } from "./IssueCandidatesSheet";
 import { unofferedIssueFilters } from "@t3tools/client-runtime/issue-list";
-import { issueListFiltersAtom } from "./issueListFilters";
+import { useIssueListFilters } from "./useIssueListFilters";
 
 const matches = (needle: string, ...fields: ReadonlyArray<string | null | undefined>) =>
   needle.length === 0 || fields.some((field) => field?.toLowerCase().includes(needle));
@@ -26,7 +25,7 @@ export function IssueFilterSearchScreen({
   const navigation = useNavigation();
   const { kind, scopes } = route.params;
   const known = useIssueFilterCandidates(scopes);
-  const [filters, setFilters] = useAtom(issueListFiltersAtom);
+  const { filters, updateFilters } = useIssueListFilters();
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
   const labels = kind === "labels";
@@ -72,22 +71,20 @@ export function IssueFilterSearchScreen({
       truncated={known.truncated}
       onToggle={(key) => {
         if (labels) {
-          setFilters({
-            ...filters,
-            labels: filters.labels.includes(key)
-              ? filters.labels.filter((name) => name !== key)
-              : [...filters.labels, key].slice(0, 20),
-          });
+          updateFilters((current) => ({
+            labels: current.labels.includes(key)
+              ? current.labels.filter((name) => name !== key)
+              : [...current.labels, key],
+          }));
           return;
         }
         const actor = known.assignees.find((candidate) => candidate.login === key);
-        setFilters({
-          ...filters,
+        updateFilters((current) => ({
           assignee:
-            filters.assignee?.login === key || !actor
+            current.assignee?.login === key || !actor
               ? null
               : { login: actor.login, name: actor.name },
-        });
+        }));
         navigation.goBack();
       }}
     />

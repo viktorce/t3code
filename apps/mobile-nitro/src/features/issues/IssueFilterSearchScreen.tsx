@@ -1,4 +1,4 @@
-import { useAtom, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import { unofferedIssueFilters } from "@t3tools/client-runtime/issue-list";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -13,8 +13,8 @@ import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { labelColor } from "../forge/ForgeUI.tsx";
 import { IssueCandidatesScreen } from "./IssueCandidatesScreen.tsx";
-import { issueListFiltersAtom } from "./issueListFilters.ts";
 import { LabelDot } from "./IssuePickerScreens.tsx";
+import { useIssueListFilters } from "./useIssueListFilters.ts";
 
 const matches = (needle: string, ...fields: ReadonlyArray<string | null | undefined>) =>
   needle.length === 0 || fields.some((field) => field?.toLowerCase().includes(needle));
@@ -26,7 +26,7 @@ export function IssueFilterSearchScreen() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { kind, scopes } = useRoute().params as DetailRoutes["IssueFilterSearch"];
   const known = useAtomValue(mergedIssueCandidates.atom(scopes));
-  const [filters, setFilters] = useAtom(issueListFiltersAtom);
+  const { filters, updateFilters } = useIssueListFilters();
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
   const labels = kind === "labels";
@@ -76,22 +76,20 @@ export function IssueFilterSearchScreen() {
       truncated={known.truncated}
       onToggle={(key) => {
         if (labels) {
-          setFilters({
-            ...filters,
-            labels: filters.labels.includes(key)
-              ? filters.labels.filter((name) => name !== key)
-              : [...filters.labels, key].slice(0, 20),
-          });
+          updateFilters((current) => ({
+            labels: current.labels.includes(key)
+              ? current.labels.filter((name) => name !== key)
+              : [...current.labels, key],
+          }));
           return;
         }
         const actor = known.assignees.find((candidate) => candidate.login === key);
-        setFilters({
-          ...filters,
+        updateFilters((current) => ({
           assignee:
-            filters.assignee?.login === key || !actor
+            current.assignee?.login === key || !actor
               ? null
               : { login: actor.login, name: actor.name },
-        });
+        }));
         navigation.goBack();
       }}
     />
