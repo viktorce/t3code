@@ -3,7 +3,6 @@ import { CloudIcon, CloudOffIcon } from "lucide-react";
 import { useState, type ReactElement } from "react";
 import { formatShortTimestamp } from "../../timestampFormat";
 import { InlineButton } from "../ui/button";
-import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
@@ -76,25 +75,17 @@ function RecoveryActions(props: RecoveryProps) {
   const { stoppedCount, scheduledCount } = props;
   const [pending, setPending] = useState<string | null>(null);
   const unarmed = stoppedCount - scheduledCount;
-  async function run(label: string, failureTitle: string, action: () => Promise<void>) {
+  async function run(label: string, action: () => Promise<void>) {
     setPending(label);
-    try {
-      await action();
-    } catch (cause) {
-      toastManager.add({
-        type: "error",
-        title: failureTitle,
-        description: cause instanceof Error ? cause.message : "An error occurred.",
-      });
-    }
+    await action();
     setPending(null);
   }
-  const button = (label: string, failureTitle: string, action: () => Promise<void>) => (
+  const button = (label: string, action: () => Promise<void>) => (
     <InlineButton
       key={label}
       touchTarget="padded"
       disabled={pending !== null}
-      onClick={() => void run(label, failureTitle, action)}
+      onClick={() => void run(label, action)}
     >
       {pending === label ? (reachable ? "Resuming..." : "Saving...") : label}
     </InlineButton>
@@ -108,37 +99,25 @@ function RecoveryActions(props: RecoveryProps) {
   );
   const arm = (scope: Scope) => () => props.onAutoResumeChange(scope, true);
   const disarm = (scope: Scope) => () => props.onAutoResumeChange(scope, false);
-  const armAll = scoped(
-    button(`Auto-resume all ${stoppedCount}`, "Could not turn on auto-resume", arm("all")),
-  );
+  const armAll = scoped(button(`Auto-resume all ${stoppedCount}`, arm("all")));
   const buttons = reachable
     ? [
-        button("Resume", "Could not resume thread", () => props.onResumeNow("thread")),
+        button("Resume", () => props.onResumeNow("thread")),
         stoppedCount > 1
-          ? scoped(
-              button(`Resume all ${stoppedCount}`, "Could not resume threads", () =>
-                props.onResumeNow("all"),
-              ),
-            )
+          ? scoped(button(`Resume all ${stoppedCount}`, () => props.onResumeNow("all")))
           : null,
       ]
     : scheduled
       ? [
-          button("Cancel auto-resume", "Could not cancel auto-resume", disarm("thread")),
+          button("Cancel auto-resume", disarm("thread")),
           unarmed > 0
             ? armAll
             : scheduledCount > 1
-              ? scoped(
-                  button(
-                    `Cancel for all ${scheduledCount}`,
-                    "Could not cancel auto-resume",
-                    disarm("all"),
-                  ),
-                )
+              ? scoped(button(`Cancel for all ${scheduledCount}`, disarm("all")))
               : null,
         ]
       : [
-          button("Auto-resume", "Could not turn on auto-resume", arm("thread")),
+          button("Auto-resume", arm("thread")),
           // With only this thread left to arm, "all" would do the same as "Auto-resume".
           unarmed >= 2 ? armAll : null,
         ];

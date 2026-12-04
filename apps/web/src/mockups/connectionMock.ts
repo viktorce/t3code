@@ -2,7 +2,6 @@
 import { useSyncExternalStore } from "react";
 
 export interface ConnectionMockState {
-  readonly online: boolean;
   /** The server reached the provider again; threads not set to auto-resume stay stopped. */
   readonly reachable: boolean;
   /** Thread ids scheduled to resume when the provider is reachable again. */
@@ -15,19 +14,16 @@ export interface ConnectionMockState {
   >;
   /** Thread ids resumed after the connection came back. */
   readonly resumed: Readonly<Record<string, true>>;
-  readonly checkedAt: string | null;
   readonly autoResumeSetting: boolean;
 }
 
 const KEY = "mock:connection-recovery";
 const INITIAL: ConnectionMockState = {
-  online: false,
   reachable: false,
   autoResume: {},
   gaveUp: {},
   held: {},
   resumed: {},
-  checkedAt: null,
   autoResumeSetting: false,
 };
 
@@ -45,11 +41,7 @@ const listeners = new Set<() => void>();
 
 export function setConnectionMock(update: (current: ConnectionMockState) => ConnectionMockState) {
   state = update(state);
-  try {
-    localStorage.setItem(KEY, JSON.stringify(state));
-  } catch {
-    // Prototype only.
-  }
+  localStorage.setItem(KEY, JSON.stringify(state));
   for (const listener of listeners) listener();
 }
 

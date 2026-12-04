@@ -216,9 +216,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     const resetTime = resetAt
       ? `${formatUpcomingTimestamp(resetAt, timestampFormat, undefined, timeZone)} (${timeZone})`
       : null;
-    const label = transport
-      ? workEntry.label
-      : warning
+    const label =
+      warning && !transport
         ? `Usage limit reached.${resetTime ? ` Retry after ${resetTime}.` : ""}`
         : workEntry.label;
     const retryRunId =

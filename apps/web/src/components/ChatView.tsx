@@ -35,7 +35,7 @@ import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
 import { usageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
 import { connectionRecoveryBannerItem } from "./chat/ConnectionRecoveryBanner";
 import { setConnectionMock, useConnectionMock } from "../mockups/connectionMock";
-import { useVisibleThreadShells as useMockVisibleThreadShells } from "../state/entities";
+import { useVisibleThreadShells } from "../state/entities";
 import { resolveDraftHeroState } from "./ChatView.logic";
 import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
@@ -1004,7 +1004,7 @@ export default function ChatView(props: ChatViewProps) {
     serverRuntime?.status === "failed" && serverRuntime.lastErrorClass === "transport_error"
       ? (activeThreadShell?.latestRun ?? null)
       : null;
-  const connectionAffectedIds = useMockVisibleThreadShells()
+  const connectionStoppedIds = useVisibleThreadShells()
     .filter(
       (shell) =>
         shell.runtime?.status === "failed" &&
@@ -2593,7 +2593,6 @@ export default function ChatView(props: ChatViewProps) {
           },
         })
       : null;
-  const connectionStoppedIds = connectionAffectedIds;
   const connectionScheduledCount = connectionStoppedIds.filter(
     (id) => connectionMock.autoResume[id],
   ).length;
