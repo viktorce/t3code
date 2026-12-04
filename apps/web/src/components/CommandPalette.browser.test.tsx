@@ -109,19 +109,6 @@ describe("CommandPalette open intents", () => {
     await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/parent"));
   });
 
-  // regression: the first row is already Base UI's highlight, so hovering it reported nothing
-  it("highlights the first project in New thread in... when the pointer moves onto it", async () => {
-    setup({ projects: projectsTitled(["Acme", "Beta"]) });
-    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-
-    openCommandPalette({ open: "new-thread-in" });
-    const first = page.getByRole("option").first();
-    await expect.element(first).not.toHaveAttribute("data-active");
-    await userEvent.hover(first);
-
-    await expect.element(first).toHaveAttribute("data-active");
-  });
-
   // regression: Base UI falls back to the first row, which the remove shortcut then targeted
   it("waits for a move before removing again after the last project leaves the list", async () => {
     setup({ projects: projectsTitled(["Acme", "Beta", "Gamma"]) });

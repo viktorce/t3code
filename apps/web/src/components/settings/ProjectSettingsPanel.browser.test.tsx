@@ -1,5 +1,4 @@
 import { RegistryContext } from "@effect/atom-react";
-import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
 import type {
   DeleteProjectInput,
   UpdateProjectInput,
@@ -268,20 +267,13 @@ function setup() {
   useComposerDraftStore.setState({ clearProjectDraftThreadId: state.clearDraft });
 }
 
-function projectKey(workspaceRoot?: string) {
-  const groups = buildSidebarProjectSnapshots({
+function projectKey() {
+  return buildSidebarProjectSnapshots({
     projects: state.projects,
     settings: DEFAULT_CLIENT_SETTINGS,
     primaryEnvironmentId: primaryId,
     resolveEnvironmentLabel: (id) => id,
-  });
-  return (
-    workspaceRoot === undefined
-      ? groups[0]!
-      : groups.find((group) =>
-          group.memberProjects.some((member) => member.workspaceRoot === workspaceRoot),
-        )!
-  ).projectKey;
+  })[0]!.projectKey;
 }
 
 async function mountPanel(search: Omit<SettingsScopeSearch, "project"> = {}) {
@@ -327,8 +319,6 @@ async function mountPanel(search: Omit<SettingsScopeSearch, "project"> = {}) {
   stack.move();
   return { ...screen, router };
 }
-
-type SettingsScreen = Awaited<ReturnType<typeof mountSettings>>;
 
 async function mountSettings(search: SettingsScopeSearch) {
   const searchParams = new URLSearchParams(
@@ -383,8 +373,6 @@ async function setProjects(projects: Project[]) {
 const dropCheckout = (workspaceRoot: string) =>
   setProjects(state.projects.filter((project) => project.workspaceRoot !== workspaceRoot));
 
-const addCheckout = (project: Project) => setProjects([...state.projects, project]);
-
 async function grant(id: EnvironmentId, result: SessionResult) {
   await act(async () => appAtomRegistry.set(state.sessions.get(id)!, result));
 }
@@ -408,41 +396,17 @@ describe("project organization", () => {
     ]);
   });
 
-  it.each([
-    [
-      "remote refuses this connection",
-      () => grant(remoteId, AsyncResult.success(session([]))),
-      "This connection can't change projects on remote.",
-    ],
-    // The page's note covers the picked machine only, so it can't say this.
-    [
-      "remote is offline while primary loads",
-      () => {
-        state.offline.add(remoteId);
-        return grant(primaryId, AsyncResult.initial());
-      },
-      "Connect remote to change this project.",
-    ],
+  it("says why Pin and Archive wait for a machine that isn't the picked one", async () => {
+    setup();
     // Whether its server can pin is unknown, so the rows wait rather than hide.
-    [
-      "remote hasn't connected since the app started",
-      () => {
-        state.neverConnected.add(remoteId);
-        return grant(remoteId, AsyncResult.initial());
-      },
-      "Connect remote to change this project.",
-    ],
-  ])(
-    "says why Pin and Archive wait while one machine is picked: %s",
-    async (_case, wait, reason) => {
-      setup();
-      await wait();
-      await using _screen = await mountPanel({ machine: primaryId });
-      await expect.element(page.getByRole("button", { name: "Archive" })).toBeDisabled();
-      await expect.element(page.getByRole("switch", { name: "Pin project" })).toBeDisabled();
-      expect(page.getByText(reason, { exact: true }).elements()).toHaveLength(2);
-    },
-  );
+    state.neverConnected.add(remoteId);
+    await grant(remoteId, AsyncResult.initial());
+    await using _screen = await mountPanel({ machine: primaryId });
+    await expect.element(page.getByRole("button", { name: "Archive" })).toBeDisabled();
+    await expect.element(page.getByRole("switch", { name: "Pin project" })).toBeDisabled();
+    const reason = page.getByText("Connect remote to change this project.", { exact: true });
+    expect(reason.elements()).toHaveLength(2);
+  });
 });
 
 describe("project settings permissions", () => {
@@ -470,60 +434,32 @@ describe("project settings permissions", () => {
     expect(nameInput(screen).value).toBe("Renamed");
   });
 
-  it.each([
-    [
-      "its grant is revoked",
-      () => grant(remoteId, AsyncResult.success(session([]))),
-      "This connection can't change projects on remote.",
-    ],
-    // regression: a session check that failed and was being retried read as a refusal
-    [
-      "its session check fails",
-      () =>
-        grant(
-          remoteId,
-          AsyncResult.failure(Cause.fail(new Error("Session check failed"))) as SessionResult,
-        ),
-      "remote is still loading. Try again in a moment.",
-    ],
-    // regression: only the grant was checked between writes, so the next one went to a dropped machine
-    [
-      "its machine drops",
-      () => {
-        state.offline.add(remoteId);
-        return grant(remoteId, writable());
-      },
-      "Connect remote and try again.",
-    ],
-  ])(
-    "stops before the next member if %s during an earlier update",
-    async (_case, change, description) => {
-      setup();
-      const firstUpdate = deferred<AsyncResult.Success<void>>();
-      state.update.mockReturnValueOnce(firstUpdate.promise);
-      await using screen = await mountPanel();
-      await rename(screen, "Renamed");
-      expect(state.update).toHaveBeenCalledOnce();
+  it("stops before the next member if its grant is revoked during an earlier update", async () => {
+    setup();
+    const firstUpdate = deferred<AsyncResult.Success<void>>();
+    state.update.mockReturnValueOnce(firstUpdate.promise);
+    await using screen = await mountPanel();
+    await rename(screen, "Renamed");
+    expect(state.update).toHaveBeenCalledOnce();
 
-      await change();
-      await act(async () => {
-        firstUpdate.resolve(AsyncResult.success(undefined));
-        await firstUpdate.promise;
-      });
-      await vi.waitFor(() =>
-        expect(state.toast).toHaveBeenCalledWith(
-          expect.objectContaining({
-            type: "error",
-            title: "Failed to rename project",
-            description,
-          }),
-        ),
-      );
-      expect(state.toast).toHaveBeenCalledOnce();
-      expect(state.update).toHaveBeenCalledOnce();
-      expect(state.update.mock.calls[0]![0].environmentId).toBe(primaryId);
-    },
-  );
+    await grant(remoteId, AsyncResult.success(session([])));
+    await act(async () => {
+      firstUpdate.resolve(AsyncResult.success(undefined));
+      await firstUpdate.promise;
+    });
+    await vi.waitFor(() =>
+      expect(state.toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "error",
+          title: "Failed to rename project",
+          description: "This connection can't change projects on remote.",
+        }),
+      ),
+    );
+    expect(state.toast).toHaveBeenCalledOnce();
+    expect(state.update).toHaveBeenCalledOnce();
+    expect(state.update.mock.calls[0]![0].environmentId).toBe(primaryId);
+  });
 
   it("disables removal for a checkout whose project grant is missing", async () => {
     setup();
@@ -573,56 +509,33 @@ describe("project settings permissions", () => {
     expect(state.clearDraft).not.toHaveBeenCalled();
   });
 
-  it.each([
-    [
-      "its grant is revoked",
-      () => grant(remoteId, AsyncResult.success(session([]))),
-      "This connection can't change projects on remote. 1 other checkout was already removed.",
-    ],
-    // regression: a session check that failed and was being retried read as a refusal
-    [
-      "its session check fails",
-      () =>
-        grant(
-          remoteId,
-          AsyncResult.failure(Cause.fail(new Error("Session check failed"))) as SessionResult,
-        ),
-      "remote is still loading. 1 other checkout was already removed. Try again in a moment.",
-    ],
-    [
-      "its machine drops",
-      () => {
-        state.offline.add(remoteId);
-      },
-      "remote isn't connected. 1 other checkout was already removed. Connect remote and try again.",
-    ],
-  ])(
-    "says what was already removed when a later checkout's machine changes mid-removal: %s",
-    async (_case, change, description) => {
-      setup();
-      const firstDelete = deferred<AsyncResult.Success<void>>();
-      state.delete.mockReturnValueOnce(firstDelete.promise);
-      await using screen = await mountPanel();
-      await userEvent.click(removeAll(screen));
-      await vi.waitFor(() => expect(state.delete).toHaveBeenCalledOnce());
-      // While it runs, it's announced, and no other removal can start.
-      expect(page.getByRole("status").element()).toHaveTextContent("Removing…");
-      expect(removeCheckout(screen, "/work/primary")).toHaveAttribute("aria-disabled", "true");
+  it("says what was already removed when a later checkout's machine drops mid-removal", async () => {
+    setup();
+    const firstDelete = deferred<AsyncResult.Success<void>>();
+    state.delete.mockReturnValueOnce(firstDelete.promise);
+    await using screen = await mountPanel();
+    await userEvent.click(removeAll(screen));
+    await vi.waitFor(() => expect(state.delete).toHaveBeenCalledOnce());
+    // While it runs, it's announced, and no other removal can start.
+    expect(page.getByRole("status").element()).toHaveTextContent("Removing…");
+    expect(removeCheckout(screen, "/work/primary")).toHaveAttribute("aria-disabled", "true");
 
-      await change();
-      await act(async () => {
-        firstDelete.resolve(AsyncResult.success(undefined));
-        await firstDelete.promise;
-      });
-      await vi.waitFor(() =>
-        expect(state.toast).toHaveBeenCalledWith(
-          expect.objectContaining({ type: "error", description }),
-        ),
-      );
-      expect(state.delete).toHaveBeenCalledOnce();
-      expect(removeCheckout(screen, "/work/primary")).not.toHaveAttribute("aria-disabled");
-    },
-  );
+    state.offline.add(remoteId);
+    await act(async () => {
+      firstDelete.resolve(AsyncResult.success(undefined));
+      await firstDelete.promise;
+    });
+    await vi.waitFor(() =>
+      expect(state.toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "error",
+          description: "1 other checkout was already removed. Connect remote and try again.",
+        }),
+      ),
+    );
+    expect(state.delete).toHaveBeenCalledOnce();
+    expect(removeCheckout(screen, "/work/primary")).not.toHaveAttribute("aria-disabled");
+  });
 
   it.each([
     ["this client's list has dropped it", true, new Error("invalid_command")],
@@ -678,36 +591,8 @@ describe("project settings permissions", () => {
     );
   });
 
-  // regression: a checkout whose machine dropped partway was said to have lost threads it never sent
-  it("says nothing was sent for a checkout whose machine dropped partway", async () => {
-    setup();
-    state.delete.mockResolvedValueOnce(AsyncResult.success(undefined)).mockResolvedValueOnce(
-      AsyncResult.failure(
-        Cause.fail(
-          new EnvironmentRpcUnavailableError({
-            environmentId: remoteId,
-            message: "remote is not connected.",
-          }),
-        ),
-      ) as never,
-    );
-    await using screen = await mountPanel();
-
-    await userEvent.click(removeAll(screen));
-    await vi.waitFor(() =>
-      expect(state.toast).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: "error",
-          title: expect.stringMatching(/^Failed to remove "Shared repo" on /),
-          description:
-            "remote isn't connected. 1 other checkout was already removed. Connect remote and try again.",
-        }),
-      ),
-    );
-  });
-
   // regression: the system confirm asked first, then the removal failed on the offline machine
-  it("disables an offline machine's removals, and refuses one whose machine drops first", async () => {
+  it("disables an offline machine's removals", async () => {
     setup();
     // Dropped after its session loaded, so its grant is still known.
     state.offline.add(remoteId);
@@ -734,78 +619,36 @@ describe("project settings permissions", () => {
     expect(loading.elements()).toHaveLength(3);
     expect(removeCheckout(screen, "/work/remote").disabled).toBe(true);
     expect(removeAll(screen).disabled).toBe(true);
+  });
 
-    // This mock doesn't re-render, as a click can land before the panel sees the drop.
-    state.offline.add(primaryId);
-    await userEvent.click(removeCheckout(screen, "/work/primary"));
+  // A confirmation can wait a while, so what it was asked about can change before it returns.
+  it("rechecks every removal target after confirmation before deleting or clearing drafts", async () => {
+    setup();
+    const confirmed = deferred<boolean>();
+    state.confirm.mockReturnValueOnce(confirmed.promise);
+    await using screen = await mountPanel();
+    await userEvent.click(removeAll(screen));
+    expect(state.confirm).toHaveBeenCalledOnce();
+
+    await act(() => appAtomRegistry.set(state.liveShell, new Set([primaryId])));
+    await act(async () => {
+      confirmed.resolve(true);
+      await confirmed.promise;
+    });
     await vi.waitFor(() =>
       expect(state.toast).toHaveBeenCalledWith(
         expect.objectContaining({
           type: "error",
           title: "Failed to remove project",
-          description: "Connect primary and try again.",
+          description: "remote is still loading. Try again in a moment.",
         }),
       ),
     );
-    // So is one whose threads go stale as the click lands, before the panel updates.
-    state.offline.delete(primaryId);
-    await act(() => {
-      appAtomRegistry.set(state.liveShell, new Set());
-      removeCheckout(screen, "/work/primary").click();
-    });
-    await vi.waitFor(() =>
-      expect(state.toast).toHaveBeenCalledWith(
-        expect.objectContaining({
-          description: "primary is still loading. Try again in a moment.",
-        }),
-      ),
-    );
-    expect(state.confirm).not.toHaveBeenCalled();
+    expect(state.toast).toHaveBeenCalledOnce();
     expect(state.delete).not.toHaveBeenCalled();
+    expect(state.releaseUploads).not.toHaveBeenCalled();
+    expect(state.clearDraft).not.toHaveBeenCalled();
   });
-
-  // A confirmation can wait a while, so what it was asked about can change before it returns.
-  it.each([
-    [
-      "its grant is revoked",
-      () => grant(remoteId, AsyncResult.success(session([]))),
-      "This connection can't change projects on remote.",
-    ],
-    [
-      "its threads start reloading",
-      () => act(() => appAtomRegistry.set(state.liveShell, new Set([primaryId]))),
-      "remote is still loading. Try again in a moment.",
-    ],
-  ])(
-    "rechecks every removal target after confirmation, here when %s, before deleting or clearing drafts",
-    async (_case, change, description) => {
-      setup();
-      const confirmed = deferred<boolean>();
-      state.confirm.mockReturnValueOnce(confirmed.promise);
-      await using screen = await mountPanel();
-      await userEvent.click(removeAll(screen));
-      expect(state.confirm).toHaveBeenCalledOnce();
-
-      await change();
-      await act(async () => {
-        confirmed.resolve(true);
-        await confirmed.promise;
-      });
-      await vi.waitFor(() =>
-        expect(state.toast).toHaveBeenCalledWith(
-          expect.objectContaining({
-            type: "error",
-            title: "Failed to remove project",
-            description,
-          }),
-        ),
-      );
-      expect(state.toast).toHaveBeenCalledOnce();
-      expect(state.delete).not.toHaveBeenCalled();
-      expect(state.releaseUploads).not.toHaveBeenCalled();
-      expect(state.clearDraft).not.toHaveBeenCalled();
-    },
-  );
 
   // regression: a thread that started while the system confirm waited was stopped unasked
   it("asks again when a thread starts running while the confirmation waits", async () => {
@@ -841,7 +684,7 @@ describe("project settings permissions", () => {
     await vi.waitFor(() => expect(state.confirm).toHaveBeenCalledTimes(2));
     // What changed opens the question, which the app's confirm dialog uses as its title.
     expect(state.confirm.mock.calls[1]![0].split("\n")[0]).toBe(
-      'Now stops "New work". Remove project "Shared repo" and delete its 1 thread?',
+      'Now deletes 1 more thread. Now stops "New work". Remove project "Shared repo" and delete its 1 thread?',
     );
     // Confirming what changed goes ahead.
     await vi.waitFor(() => expect(state.delete).toHaveBeenCalledTimes(2));
@@ -849,53 +692,32 @@ describe("project settings permissions", () => {
 
   // regression: Chromium takes focus off a newly disabled input without a blur, so an edit
   // stayed in the dimmed field, unsaved and unexplained
-  it.each([
-    [
-      "its grant is revoked",
-      () => grant(remoteId, AsyncResult.success(session([]))),
-      () => grant(remoteId, writable()),
-    ],
-    [
-      "its machine drops",
-      // The connection mock doesn't re-render, so a fresh grant result does.
-      () => {
-        state.offline.add(remoteId);
-        return grant(remoteId, writable());
-      },
-      () => {
-        state.offline.delete(remoteId);
-        return grant(remoteId, writable());
-      },
-    ],
-  ])(
-    "brings back the saved name when a wait starts mid-edit, here when %s, and recovers",
-    async (_case, wait, restore) => {
-      setup();
-      // Titles that differ from the label, so a blur counted as an edit would retitle both.
-      state.projects = state.projects.map((project, index) =>
-        index === 1 ? { ...project, title: "Shared repo fork" } : project,
-      );
-      await using screen = await mountPanel();
-      const saved = nameInput(screen).value;
-      await userEvent.fill(nameInput(screen), "Renamed");
-      await wait();
-      expect(nameInput(screen).disabled).toBe(true);
-      expect(nameInput(screen).value).toBe(saved);
-      // No blur reaches the field as it goes, so nothing was tried or refused.
-      expect(state.update).not.toHaveBeenCalled();
-      expect(state.toast).not.toHaveBeenCalled();
+  it("brings back the saved name when a wait starts mid-edit, and recovers", async () => {
+    setup();
+    // Titles that differ from the label, so a blur counted as an edit would retitle both.
+    state.projects = state.projects.map((project, index) =>
+      index === 1 ? { ...project, title: "Shared repo fork" } : project,
+    );
+    await using screen = await mountPanel();
+    const saved = nameInput(screen).value;
+    await userEvent.fill(nameInput(screen), "Renamed");
+    await grant(remoteId, AsyncResult.success(session([])));
+    expect(nameInput(screen).disabled).toBe(true);
+    expect(nameInput(screen).value).toBe(saved);
+    // No blur reaches the field as it goes, so nothing was tried or refused.
+    expect(state.update).not.toHaveBeenCalled();
+    expect(state.toast).not.toHaveBeenCalled();
 
-      await restore();
-      expect(nameInput(screen).disabled).toBe(false);
-      // Visiting the field again without typing isn't the abandoned edit coming back.
-      await userEvent.click(nameInput(screen));
-      await userEvent.tab();
-      expect(state.update).not.toHaveBeenCalled();
-      await rename(screen, "Recovered");
-      await vi.waitFor(() => expect(state.update).toHaveBeenCalledTimes(2));
-      expect(nameInput(screen).value).toBe("Recovered");
-    },
-  );
+    await grant(remoteId, writable());
+    expect(nameInput(screen).disabled).toBe(false);
+    // Visiting the field again without typing isn't the abandoned edit coming back.
+    await userEvent.click(nameInput(screen));
+    await userEvent.tab();
+    expect(state.update).not.toHaveBeenCalled();
+    await rename(screen, "Recovered");
+    await vi.waitFor(() => expect(state.update).toHaveBeenCalledTimes(2));
+    expect(nameInput(screen).value).toBe("Recovered");
+  });
 
   it.each([
     ["loading", () => AsyncResult.initial<AuthSessionState, Error>(), false],
@@ -1061,108 +883,24 @@ describe("project settings scope", () => {
 
   // regression: the scope pickers remount the page, which dropped the removal underway, and a key
   // read from the scope on screen stopped matching it after a switch
-  it.each([
-    {
-      change: "from one machine to all",
-      from: { machine: primaryId },
-      to: {},
-      press: "Remove checkout",
-      // Only primary goes: its row says so, and remote's own Remove doesn't wait.
-      expectUnderway: async (screen: Screen) => {
-        await expect
-          .element(page.getByRole("button", { name: "Remove both checkouts" }))
-          .toHaveAttribute("aria-disabled", "true");
-        expect(removeCheckout(screen, "/work/primary")).toHaveAttribute("aria-disabled", "true");
-        expect(removeCheckout(screen, "/work/remote")).not.toHaveAttribute("aria-disabled");
-      },
-      // The rest of the project stays, so the page does too.
-      expectEnd: async () => {
-        await dropCheckout("/work/primary");
-        await vi.waitFor(() => expect(page.getByRole("status").element().textContent).toBe(""));
-      },
-    },
-    {
-      change: "from all machines to one",
-      from: {},
-      to: { machine: primaryId },
-      press: "Remove both checkouts",
-      expectUnderway: async () => {
-        await expect
-          .element(page.getByRole("button", { name: "Removing…" }))
-          .toHaveAttribute("aria-disabled", "true");
-      },
-      // The project is gone from every scope, so the narrower one has nothing left to show.
-      expectEnd: async (screen: SettingsScreen) => {
-        await dropCheckout("/work/primary");
-        await dropCheckout("/work/remote");
-        await vi.waitFor(() =>
-          expect(screen.router.state.location.search).toEqual({ machine: primaryId }),
-        );
-      },
-    },
-  ])(
-    "keeps a removal underway when the scope changes $change",
-    async ({ from, to, press, expectUnderway, expectEnd }) => {
-      setup();
-      const deletion = deferred<AsyncResult.Success<void>>();
-      state.delete.mockReturnValueOnce(deletion.promise);
-      const key = projectKey();
-      await using screen = await mountSettings({ project: key, ...from });
-      await userEvent.click(page.getByRole("button", { name: press, exact: true }));
-      await vi.waitFor(() => expect(state.delete).toHaveBeenCalledOnce());
-
-      await act(() =>
-        screen.router.navigate({ to: "/settings/projects", search: { project: key, ...to } }),
-      );
-      await expectUnderway(screen);
-      expect(page.getByRole("status").element()).toHaveTextContent("Removing…");
-
-      await act(async () => {
-        deletion.resolve(AsyncResult.success(undefined));
-        await deletion.promise;
-      });
-      await vi.waitFor(() =>
-        expect(state.clearDraft).toHaveBeenCalledTimes(press === "Remove checkout" ? 1 : 2),
-      );
-      await expectEnd(screen);
-    },
-  );
-
-  // regression: the removal underway made every Remove wait, another project's too, and finishing
-  // it took the user from that project's page to the list
-  it("leaves another project alone while a removal runs", async () => {
+  it("keeps a removal underway when the scope changes", async () => {
     setup();
-    state.projects = [
-      ...state.projects,
-      {
-        ...state.projects[0]!,
-        id: ProjectId.make("project-docs"),
-        title: "Docs",
-        workspaceRoot: "/work/docs",
-        repositoryIdentity: {
-          canonicalKey: "github.com/example/docs",
-          locator: {
-            source: "git-remote",
-            remoteName: "origin",
-            remoteUrl: "https://github.com/example/docs.git",
-          },
-        },
-      },
-    ];
     const deletion = deferred<AsyncResult.Success<void>>();
     state.delete.mockReturnValueOnce(deletion.promise);
-    await using screen = await mountSettings({ project: projectKey("/work/primary") });
+    const key = projectKey();
+    await using screen = await mountSettings({ project: key });
     await userEvent.click(page.getByRole("button", { name: "Remove both checkouts" }));
     await vi.waitFor(() => expect(state.delete).toHaveBeenCalledOnce());
 
-    const docs = projectKey("/work/docs");
     await act(() =>
-      screen.router.navigate({ to: "/settings/projects", search: { project: docs } }),
+      screen.router.navigate({
+        to: "/settings/projects",
+        search: { project: key, machine: primaryId },
+      }),
     );
     await expect
-      .element(page.getByRole("button", { name: "Remove project", exact: true }))
-      .not.toHaveAttribute("aria-disabled");
-    expect(page.getByRole("status").element().textContent).toBe("");
+      .element(page.getByRole("button", { name: "Removing…" }))
+      .toHaveAttribute("aria-disabled", "true");
 
     await act(async () => {
       deletion.resolve(AsyncResult.success(undefined));
@@ -1171,8 +909,10 @@ describe("project settings scope", () => {
     await vi.waitFor(() => expect(state.clearDraft).toHaveBeenCalledTimes(2));
     await dropCheckout("/work/primary");
     await dropCheckout("/work/remote");
-    expect(screen.router.state.location.search).toEqual({ project: docs });
-    await expect.element(page.getByRole("textbox", { name: "Project name" })).toHaveValue("Docs");
+    // The project is gone from every scope, so the narrower one has nothing left to show.
+    await vi.waitFor(() =>
+      expect(screen.router.state.location.search).toEqual({ machine: primaryId }),
+    );
   });
 
   it.each([
@@ -1298,7 +1038,7 @@ it("stays on a project that a checkout joined while its removal was being confir
 
   await userEvent.click(page.getByRole("button", { name: "Remove project", exact: true }));
   await vi.waitFor(() => expect(state.confirm).toHaveBeenCalledOnce());
-  await addCheckout(remote!);
+  await setProjects([...state.projects, remote!]);
   await act(async () => {
     answer.resolve(true);
     await answer.promise;
@@ -1312,29 +1052,6 @@ it("stays on a project that a checkout joined while its removal was being confir
     .element(page.getByRole("button", { name: "Remove project", exact: true }))
     .toBeVisible();
   expect(screen.container.textContent).toContain("/work/remote");
-
-  // regression: the page then left for the list once the project's key went, even when its last
-  // checkout had only moved to another project
-  await setProjects(
-    state.projects.map((project) =>
-      project.workspaceRoot === "/work/remote"
-        ? {
-            ...project,
-            repositoryIdentity: {
-              canonicalKey: "github.com/example/fork",
-              locator: {
-                source: "git-remote",
-                remoteName: "origin",
-                remoteUrl: "https://github.com/example/fork.git",
-              },
-            },
-          }
-        : project,
-    ),
-  );
-  const fork = projectKey("/work/remote");
-  expect(fork).not.toBe(key);
-  await vi.waitFor(() => expect(screen.router.state.location.search).toEqual({ project: fork }));
 });
 
 describe("project name composition", () => {

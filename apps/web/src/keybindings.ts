@@ -270,35 +270,20 @@ export function ariaKeyShortcutsForCommand(
   keybindings: ResolvedKeybindingsConfig,
   command: KeybindingCommand,
   platform = navigator.platform,
-): string | null {
+): string | undefined {
   const shortcut = findEffectiveShortcutForCommand(keybindings, command, { platform });
-  if (!shortcut) return null;
+  if (!shortcut) return undefined;
   const useMetaForMod = isMacPlatform(platform);
   return [
     ...(shortcut.ctrlKey || (shortcut.modKey && !useMetaForMod) ? ["Control"] : []),
     ...(shortcut.altKey ? ["Alt"] : []),
     ...(shortcut.shiftKey ? ["Shift"] : []),
     ...(shortcut.metaKey || (shortcut.modKey && useMetaForMod) ? ["Meta"] : []),
-    ariaKeyName(shortcut.key),
+    // Keys are named as KeyboardEvent.key does, such as "ArrowUp" and "Escape".
+    shortcut.key === " "
+      ? "Space"
+      : shortcut.key.replace(/^.|(?<=^(arrow|page))./g, (letter) => letter.toUpperCase()),
   ].join("+");
-}
-
-// aria-keyshortcuts names keys as KeyboardEvent.key does, such as "ArrowUp" and "Escape".
-const ARIA_KEY_NAMES: Readonly<Record<string, string>> = {
-  " ": "Space",
-  arrowup: "ArrowUp",
-  arrowdown: "ArrowDown",
-  arrowleft: "ArrowLeft",
-  arrowright: "ArrowRight",
-  pageup: "PageUp",
-  pagedown: "PageDown",
-};
-
-function ariaKeyName(key: string): string {
-  return (
-    ARIA_KEY_NAMES[key] ??
-    (key.length === 1 ? key.toUpperCase() : key.slice(0, 1).toUpperCase() + key.slice(1))
-  );
 }
 
 export function threadJumpCommandForIndex(index: number): ThreadJumpKeybindingCommand | null {

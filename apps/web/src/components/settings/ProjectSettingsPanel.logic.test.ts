@@ -57,7 +57,7 @@ describe("project removal confirmation", () => {
     });
     expect(plan.projectThreads).toHaveLength(3);
     // A running subagent stops with its parent, so only listed threads count as running.
-    expect(plan.runningThreadCount).toBe(1);
+    expect(plan.runningThreads).toHaveLength(1);
     expect(plan.confirmationMessage).toBe(
       "Remove checkout \"Repo\" and delete its 1 thread?\nPath: /work/repo\nEnvironment: Local\nThose threads and any archived threads are deleted from T3 Code. Provider sessions are kept.\nStops 1 unfinished thread.\nThe project's other checkouts stay.\nThe project folder stays on disk. Thread worktrees follow your storage cleanup settings.\nThis can't be undone.",
     );
@@ -113,19 +113,10 @@ describe("project removal confirmation", () => {
       "the checkout on Local",
     ],
     [
-      "checkouts on one machine by folder",
+      "checkouts on one machine by path",
       [
         { title: "Repo", workspaceRoot: "/a/repo", machine: "Local" },
         { title: "Repo", workspaceRoot: "/b/fork", machine: "Local" },
-      ],
-      '"Repo" (repo) on Local',
-      "the repo checkout on Local",
-    ],
-    [
-      "checkouts whose folders share a name by path",
-      [
-        { title: "Repo", workspaceRoot: "/a/repo", machine: "Local" },
-        { title: "Repo", workspaceRoot: "/b/repo", machine: "Local" },
       ],
       '"Repo" (/a/repo) on Local',
       "the /a/repo checkout on Local",

@@ -906,9 +906,9 @@ function OpenCommandPaletteDialog(props: {
           locationByEnvironmentId: projectEnvironmentLocationById,
           query: removalQuery,
           runProject: async (project) => {
-            removalOf(
-              removalGroupByTargetKey.get(`${project.environmentId}:${project.id}`),
-            )?.request();
+            setRemovalGroup(
+              removalGroupByTargetKey.get(`${project.environmentId}:${project.id}`) ?? null,
+            );
           },
         })
       : [],
@@ -2508,7 +2508,6 @@ function OpenCommandPaletteDialog(props: {
     displayedGroups,
     highlightedItemValue ?? (autoHighlightsFirstRow ? (resultRows.itemValues[0] ?? null) : null),
   );
-  const highlightedRemove = targetItem?.kind === "action" ? (targetItem.remove ?? null) : null;
   const hasHighlightedBrowseItem = highlightedItemValue?.startsWith("browse:") ?? false;
   const canWriteSourceControl = useEnvironmentScope(
     addProjectCloneFlow?.environmentId ?? null,
@@ -2600,15 +2599,10 @@ function OpenCommandPaletteDialog(props: {
       context: { modelPickerOpen: false, editableFocus: true },
     });
     if (command === "thread.pin") {
-      const highlightedItem = findHighlightedCommandPaletteItem(
-        displayedGroups,
-        highlightedItemValue ??
-          (autoHighlightsFirstRow ? (resultRows.itemValues[0] ?? null) : null),
-      );
-      if (highlightedItem?.kind === "action" && highlightedItem.pin) {
+      if (targetItem?.kind === "action" && targetItem.pin) {
         event.preventDefault();
         event.stopPropagation();
-        highlightedItem.pin.toggle();
+        targetItem.pin.toggle();
         return;
       }
     }
@@ -2616,9 +2610,8 @@ function OpenCommandPaletteDialog(props: {
       // The default chord clears browsing data in browsers, so it never leaves the palette.
       event.preventDefault();
       event.stopPropagation();
-      if (highlightedRemove) highlightedRemove.request();
-      else if (isRemoveProjectView && targetItem?.value.startsWith("remove-project:"))
-        executeItem(targetItem);
+      if (targetItem?.kind === "action" && targetItem.remove) targetItem.remove.request();
+      else if (isRemoveProjectView && targetItem) executeItem(targetItem);
       return;
     }
     // Global new-thread handlers ignore shortcuts while the palette is open.
@@ -2968,17 +2961,13 @@ function OpenCommandPaletteDialog(props: {
     // still arrive below it.
     <span className="text-muted-foreground text-xs">Searching messages…</span>
   ) : null;
+
   return (
     <CommandPaletteContent
       key={`${viewStack.length}-${browseGeneration}-${isBrowsing}-${newProjectFlow ? "new-project" : (addProjectCloneFlow?.step ?? "none")}`}
       aria-label="Command palette"
       autoHighlight={autoHighlightsFirstRow ? "always" : false}
       footerActionLabel={footerActionLabel}
-      // Enter has no row to run when nothing matches, or after the bottom row goes until the user moves.
-      footerActionDisabled={
-        newProjectFlow === null && addProjectCloneFlow?.step !== "repository" && targetItem === null
-      }
-      footerNavigationDisabled={resultRows.itemValues.length === 0}
       footerTrailing={footerTrailing}
       inputAccessory={inputAccessory}
       inputProps={{
@@ -3071,12 +3060,6 @@ function OpenCommandPaletteDialog(props: {
         isActionsOnly={isActionsOnly}
         keybindings={keybindings}
         onExecuteItem={executeItem}
-        // Base UI reports nothing when the pointer lands on the row it already highlights.
-        onHoverItem={(value) => {
-          if (!highlightClearedRef.current) return;
-          highlightClearedRef.current = false;
-          setHighlightedItemValue(value);
-        }}
         {...(addProjectCloneFlow?.step === "repository"
           ? {
               emptyStateMessage:

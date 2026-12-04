@@ -1,5 +1,7 @@
 import { Trash2Icon } from "lucide-react";
+import type { ReactNode } from "react";
 
+import { cn } from "~/lib/utils";
 import { Button } from "./ui/button";
 
 /** A grouped row shows one checkout, but removal takes them all. */
@@ -40,6 +42,26 @@ export function ProjectRemoveButton(props: {
         {/* The row tints every icon muted; this one follows the button so hover turns it red. */}
         <Trash2Icon className="size-3.5 text-current" />
       </Button>
+    </span>
+  );
+}
+
+/** Both labels share one cell, so the button, and what sits beside it, keep their width. */
+export function RemovingLabel(props: {
+  readonly removing: boolean;
+  readonly icon?: ReactNode;
+  readonly children: ReactNode;
+}) {
+  const label = "col-start-1 row-start-1 inline-flex items-center gap-2";
+  return (
+    <span className="grid justify-items-center">
+      <span aria-hidden={props.removing} className={cn(label, props.removing && "invisible")}>
+        {props.children}
+      </span>
+      <span aria-hidden={!props.removing} className={cn(label, !props.removing && "invisible")}>
+        {props.icon}
+        Removing…
+      </span>
     </span>
   );
 }

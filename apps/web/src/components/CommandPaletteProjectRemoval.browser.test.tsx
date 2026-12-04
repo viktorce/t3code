@@ -21,7 +21,6 @@ type SessionResult = AsyncResult.AsyncResult<AuthSessionState, Error>;
 const state = vi.hoisted(() => ({
   projects: [] as Project[],
   sessions: new Map<string, unknown>(),
-  toast: vi.fn(),
   // Whether the server applies a removed project's own cleanup rule, as this version does.
   keepsRule: true,
   // Which of the machine's rule and this project's rule delete worktrees with deleted threads.
@@ -63,11 +62,6 @@ vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: (() => vi.fn()) as never,
 }));
-// No toaster is mounted in these tests; toasts are read at this seam.
-vi.mock(import("./ui/toast"), async (original) => {
-  const actual = await original();
-  return { ...actual, toastManager: { ...actual.toastManager, add: state.toast } };
-});
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
@@ -124,7 +118,6 @@ const operator: AuthSessionState = {
 };
 
 function setup() {
-  vi.clearAllMocks();
   state.keepsRule = true;
   state.machineDeletes = true;
   state.projectDeletes = false;
@@ -149,7 +142,7 @@ function setup() {
   ];
 }
 
-function hostFor(onClose: () => void) {
+function hostFor() {
   const group = buildSidebarProjectSnapshots({
     projects: state.projects,
     settings: DEFAULT_CLIENT_SETTINGS,
@@ -162,7 +155,7 @@ function hostFor(onClose: () => void) {
         group={group}
         locations={new Map()}
         keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
-        onClose={onClose}
+        onClose={() => {}}
         onFollowSettingsLink={() => {}}
       />
     </RegistryContext.Provider>
@@ -181,37 +174,20 @@ it.each([
     state.keepsRule = keepsRule;
     state.machineDeletes = machineDeletes;
     state.projectDeletes = projectDeletes;
-    await using _screen = await render(hostFor(() => {})());
+    await using _screen = await render(hostFor()());
     await expect.element(page.getByRole("button", { name: "Remove project" })).toBeVisible();
-    const deletion = page.getByText(/Deletes their worktrees/);
+    const deletion = page.getByText(/Deletes thread worktrees/);
     if (deletes) await expect.element(deletion).toBeVisible();
     else await expect.element(deletion).not.toBeInTheDocument();
   },
 );
-
-// regression: a machine whose last project went stopped counting as one this connection may change
-it("closes once its project is gone, even when that was its machine's last project", async () => {
-  setup();
-  const onClose = vi.fn();
-  const host = hostFor(onClose);
-  await using screen = await render(host());
-  await expect.element(page.getByRole("button", { name: "Remove project" })).toBeEnabled();
-
-  // Another device removed it, or a removal whose reply a dropped connection lost went through.
-  state.projects = [];
-  await screen.rerender(host());
-  await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
-  expect(state.toast).toHaveBeenCalledWith(
-    expect.objectContaining({ type: "success", title: '"Acme" was removed' }),
-  );
-});
 
 // regression: a machine read as refused until its session arrived, and after a failed check
 it("calls the removal refused only once a session that refuses it loads", async () => {
   setup();
   const session = Atom.make<SessionResult>(AsyncResult.initial()).pipe(Atom.keepAlive);
   state.sessions.set(vpsId, session);
-  const host = hostFor(() => {});
+  const host = hostFor();
   await using screen = await render(host());
   await expect.element(page.getByText("vps is still loading…")).toBeVisible();
 

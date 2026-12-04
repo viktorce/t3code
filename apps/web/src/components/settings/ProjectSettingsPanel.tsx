@@ -5,15 +5,12 @@ import { useEnvironmentScopeStates } from "../../state/session";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import {
   planProjectRemoval,
-  projectChangeWait,
   projectRemovalGrowth,
   projectRemovalReadiness,
-  projectRemovalReconfirmation,
-  projectRemovalWait,
+  projectWait,
 } from "@t3tools/client-runtime/state/projects";
 import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
 import {
-  checkProjectRemoval,
   useProjectGroupRemoval,
   useProjectGroupUpdate,
   type ProjectGroupUpdate,
@@ -44,10 +41,10 @@ import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environmen
 import { readThreadShells } from "../../state/entities";
 import { liveShellEnvironmentIdsAtom } from "../../state/shell";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { RemovingLabel } from "../ProjectRemoveButton";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
-import { cn } from "~/lib/utils";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
@@ -234,7 +231,6 @@ export function ProjectSettingsPanel({
   // the project, and one that moved to another project takes the page with it.
   const [removedProject, setRemovedProject] = useState<string | null>(null);
   const leaving = removedProject === projectKey && selected === null && successor === undefined;
-  const scopeKey = `${projectKey}:${environmentId ?? "all"}:${checkoutKey ?? "all"}`;
   const navigate = useNavigate({ from: "/settings" });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the router lives outside React
   useEffect(() => {
@@ -285,7 +281,7 @@ export function ProjectSettingsPanel({
   };
   return (
     <ProjectDetail
-      key={scopeKey}
+      key={`${selected.projectKey}:${environmentId ?? "all"}:${checkoutKey ?? "all"}`}
       group={scopedGroup}
       allMembers={selected.memberProjects}
       hasOtherMembers={members.length < selected.memberProjects.length}
@@ -326,23 +322,24 @@ function ProjectDetail({
   // A machine that reconnects reloads its threads, which a removal's confirmation counts.
   const liveEnvironmentIds = useAtomValue(liveShellEnvironmentIdsAtom);
   // A shared edit writes to every checkout, so it waits for all of them, in the removal rows' order.
-  // It counts no threads, so it doesn't wait for them.
-  const writeWait = (members: ReadonlyArray<SidebarProjectGroupMember>) =>
-    projectChangeWait(
+  // Only a removal counts threads, so only it waits for them. removeProjectMembers still refuses a
+  // machine that drops first.
+  const waitOf = (members: ReadonlyArray<SidebarProjectGroupMember>, action: "remove" | "change") =>
+    projectWait(
       members,
       (member) =>
         projectRemovalReadiness(
           environmentById.get(member.environmentId),
           scopeStates.get(member.environmentId) ?? "unknown",
-          true,
+          action === "change" || liveEnvironmentIds.has(member.environmentId),
         ),
       (member) => member.environmentLabel ?? "the selected environment",
+      action,
     );
-  const editWait = writeWait(group.memberProjects);
+  const editWait = waitOf(group.memberProjects, "change");
   const canEditGroup = editWait === null;
-  const nameFieldKey = `${group.projectKey}:${group.displayName}:${canEditGroup}`;
   // Pin and archive cover the whole project, even when one machine is picked.
-  const organizeWait = writeWait(allMembers);
+  const organizeWait = waitOf(allMembers, "change");
   const representative =
     group.memberProjects.find(
       (member) => environmentById.get(member.environmentId)?.serverConfig != null,
@@ -429,19 +426,7 @@ function ProjectDetail({
   // The label "Removing…" covers, kept from the press. As checkouts go, the live one shortens, and
   // the button would shrink under the pointer.
   const [heldLabel, setHeldLabel] = useState<string | null>(null);
-  // Why a removal can't run; removeMembers still refuses a machine that drops first.
-  const removalWait = (members: ReadonlyArray<SidebarProjectGroupMember>) =>
-    projectRemovalWait(
-      members,
-      (member) =>
-        projectRemovalReadiness(
-          environmentById.get(member.environmentId),
-          scopeStates.get(member.environmentId) ?? "unknown",
-          liveEnvironmentIds.has(member.environmentId),
-        ),
-      (member) => member.environmentLabel ?? "the selected environment",
-    );
-  const removeAllWait = removalWait(group.memberProjects);
+  const removeAllWait = waitOf(group.memberProjects, "remove");
   const canResetScratchTitle =
     group.memberProjects.every((member) => member.isScratch) &&
     group.memberProjects.some((member) => member.title !== SCRATCH_PROJECT_TITLE);
@@ -454,8 +439,6 @@ function ProjectDetail({
   const removeMembers = async (members: ReadonlyArray<SidebarProjectGroupMember>) => {
     // Remove stays focusable while one runs, so a press on the same checkouts is turned away here.
     if (members.some(isRemoving)) return;
-    // A machine that dropped keeps its grant, so its Remove looks ready; refuse before confirming.
-    if (checkProjectRemoval(members, "Failed to remove project")) return;
     const api = readLocalApi();
     if (!api) return;
 
@@ -478,21 +461,20 @@ function ProjectDetail({
         api.dialogs.confirm(message, { variant: "destructive" }),
       );
       if (confirmed._tag === "Failure" || !confirmed.value) return;
-      // A machine that dropped or started reloading meanwhile refuses before any second question.
-      if (checkProjectRemoval(members, "Failed to remove project")) return;
       const now = planNow();
       const growth = projectRemovalGrowth(plan, now);
       plan = now;
       if (growth === null) break;
-      // A thread to delete or stop that the answer didn't cover needs its own answer.
-      message = projectRemovalReconfirmation(now, growth);
+      // A thread to delete or stop that the answer didn't cover needs its own answer, which opens
+      // with what changed, since the dialog shows the first line as its title.
+      message = `${growth} ${now.confirmationMessage}`;
     }
     const keys = members.map((member) => member.physicalProjectKey);
     setRemoving((current) => new Set([...current, ...keys]));
     if (members.length === group.memberProjects.length) setHeldLabel(removeAllLabel);
-    const removed = await settlePromise(() => removeProjectMembers(members, plan.projectThreads));
+    const removed = await removeProjectMembers(members, plan.projectThreads);
     setHeldLabel(null);
-    if (removed._tag === "Failure" || removed.value === "failed") {
+    if (!removed) {
       // What's still listed can be tried again. The rest goes as the list drops it.
       setRemoving((current) => new Set([...current].filter((key) => !keys.includes(key))));
       return;
@@ -517,31 +499,13 @@ function ProjectDetail({
         <Button
           size="sm"
           variant="outline"
-          disabled={removalWait([member]) !== null}
+          disabled={waitOf([member], "remove") !== null}
           // Unlike disabled, keeps focus here while a removal runs, for the confirm to return it.
           aria-disabled={isRemoving(member) || undefined}
           onClick={() => void removeMembers([member])}
           aria-label={`Remove checkout ${member.workspaceRoot}`}
         >
-          {/* Both labels share one cell, so the button and the select beside it stay put. */}
-          <span className="grid justify-items-center">
-            <span
-              className={cn(
-                "col-start-1 row-start-1",
-                isRemoving(member) && !removingAll && "invisible",
-              )}
-            >
-              Remove
-            </span>
-            <span
-              className={cn(
-                "col-start-1 row-start-1",
-                !(isRemoving(member) && !removingAll) && "invisible",
-              )}
-            >
-              Removing…
-            </span>
-          </span>
+          <RemovingLabel removing={isRemoving(member) && !removingAll}>Remove</RemovingLabel>
         </Button>
       ) : null}
     </div>
@@ -559,7 +523,7 @@ function ProjectDetail({
               key={member.physicalProjectKey}
               title={member.environmentLabel ?? "Environment"}
               description={member.workspaceRoot}
-              status={hasMultipleCheckouts ? removalWait([member]) : null}
+              status={hasMultipleCheckouts ? waitOf([member], "remove") : null}
               control={checkoutControls(member)}
             />
           ));
@@ -589,7 +553,7 @@ function ProjectDetail({
                 ) : null}
               </>
             }
-            status={removalWait(members)}
+            status={waitOf(members, "remove")}
             control={hasMultiple ? undefined : checkoutControls(firstMember)}
           >
             {hasMultiple ? (
@@ -654,7 +618,7 @@ function ProjectDetail({
               <Input
                 // A wait that starts mid-edit brings the saved name back: Chromium takes focus off
                 // a newly disabled input without a blur, so the edit would sit there unsaved.
-                key={nameFieldKey}
+                key={`${group.projectKey}:${group.displayName}:${canEditGroup}`}
                 size="sm"
                 className="w-full sm:w-64"
                 aria-label="Project name"
@@ -803,28 +767,10 @@ function ProjectDetail({
                 aria-disabled={removingAny || undefined}
                 onClick={() => void removeMembers(group.memberProjects)}
               >
-                <span className="grid justify-items-center">
-                  <span
-                    aria-hidden={removingAll}
-                    className={cn(
-                      "col-start-1 row-start-1 inline-flex items-center gap-2",
-                      removingAll && "invisible",
-                    )}
-                  >
-                    <Trash2Icon />
-                    {removingAll && heldLabel !== null ? heldLabel : removeAllLabel}
-                  </span>
-                  <span
-                    aria-hidden={!removingAll}
-                    className={cn(
-                      "col-start-1 row-start-1 inline-flex items-center gap-2",
-                      !removingAll && "invisible",
-                    )}
-                  >
-                    <Spinner aria-hidden />
-                    Removing…
-                  </span>
-                </span>
+                <RemovingLabel removing={removingAll} icon={<Spinner aria-hidden />}>
+                  <Trash2Icon />
+                  {(removingAll && heldLabel) || removeAllLabel}
+                </RemovingLabel>
               </Button>
             }
           />

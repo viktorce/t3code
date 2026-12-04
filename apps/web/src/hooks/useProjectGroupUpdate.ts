@@ -3,12 +3,12 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import {
   describeProjectRemovalFailure,
   isProjectNotFoundError,
-  isProjectRemovalUnsent,
   projectRemovalFailureText,
   projectRemovalReadiness,
   projectRemovalRefusal,
   projectRemovalTarget,
   type ProjectRemovalFailure,
+  type ProjectRemovalFailureKind,
 } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
@@ -69,11 +69,11 @@ export function useProjectGroupUpdate() {
     input: ProjectGroupUpdate | ((member: TMember) => ProjectGroupUpdate),
     failureTitle: string,
   ): Promise<AtomCommandResult<void, unknown>> => {
-    const refused = refuseUnready(members, failureTitle, false);
+    const refused = refuseUnready(members, failureTitle);
     if (refused) return refused;
     for (const member of members) {
       // A machine can drop, lose its grant, or fail a session check between writes.
-      const changed = refuseUnready([member], failureTitle, false);
+      const changed = refuseUnready([member], failureTitle);
       if (changed) return changed;
       const result = mapAtomCommandResult(
         await updateProject({
@@ -140,8 +140,6 @@ export function useProjectPin() {
   };
 }
 
-export type ProjectRemovalOutcome = "removed" | "unconfirmed" | "failed";
-
 /** Project removal, shared by Settings and the command palette. */
 export function useProjectGroupRemoval() {
   const deleteProject = useOrchestrationCommand(projectEnvironment.delete, {
@@ -157,8 +155,8 @@ export function useProjectGroupRemoval() {
     members.every((member) => scopeStates.get(member.environmentId) !== "denied");
 
   /**
-   * Deletes each entry with its threads, then drops this client's drafts for them.
-   * "unconfirmed" means the server removed it but this client's list has not caught up yet.
+   * Deletes each entry with its threads, then drops this client's drafts for them. Returns whether
+   * they all went.
    */
   const removeProjectMembers = async <
     TMember extends ProjectGroupMember & { readonly title: string; readonly workspaceRoot: string },
@@ -176,7 +174,7 @@ export function useProjectGroupRemoval() {
        */
       readonly onFailure?: (failure: ProjectRemovalFailure) => void;
     } = {},
-  ): Promise<ProjectRemovalOutcome> => {
+  ): Promise<boolean> => {
     const labelOf = (member: TMember) =>
       options.labelFor?.(member) ?? member.environmentLabel ?? "the current environment";
     const report = (failure: ProjectRemovalFailure) => {
@@ -191,26 +189,24 @@ export function useProjectGroupRemoval() {
         );
       }
     };
-    const failedTitle = options.onFailure
-      ? "Failed to remove the project"
-      : "Failed to remove project";
     // Read as of now, not when the confirmation opened: while it waits, a machine can drop, lose
     // its grant, or start reloading the threads it counted. Deleting then would leave the rest of
     // the project behind, or delete threads nobody confirmed.
     const unready = findUnready(members, true);
     if (unready) {
-      report(projectRemovalRefusal(failedTitle, unready.readiness, labelOf(unready.member)));
-      return "failed";
+      report(
+        projectRemovalRefusal(
+          "Failed to remove project",
+          unready.readiness,
+          labelOf(unready.member),
+        ),
+      );
+      return false;
     }
     const draftStore = useComposerDraftStore.getState();
     let removedCount = 0;
-    const cleanups: Array<Promise<boolean>> = [];
     // Every exit after the first deletion says what is already gone.
-    const fail = (
-      member: TMember,
-      kind: "denied" | "loading" | "unsent" | "interrupted" | "rejected",
-      error?: unknown,
-    ): ProjectRemovalOutcome => {
+    const fail = (member: TMember, kind: ProjectRemovalFailureKind, error?: unknown) => {
       report(
         describeProjectRemovalFailure({
           kind,
@@ -223,67 +219,45 @@ export function useProjectGroupRemoval() {
           listInView: options.onFailure === undefined,
         }),
       );
-      return "failed";
+      return false;
     };
     for (const member of members) {
       // Read again for each checkout: while earlier ones go, a machine can drop, lose its grant, or
       // fail a session check. Threads don't matter here; the confirmation already counted them.
-      const readiness = projectRemovalReadiness(
-        readEnvironment(member.environmentId),
-        readEnvironmentScopeState(member.environmentId, AuthOrchestrationOperateScope),
-        true,
-      );
-      if (readiness !== "ready") {
-        return fail(member, readiness === "offline" ? "unsent" : readiness);
-      }
-      const result = mapAtomCommandResult(
-        await deleteProject({
-          environmentId: member.environmentId,
-          input: { projectId: member.id, force: true },
-        }),
-        () => undefined,
-      );
+      const changed = findUnready([member], false);
+      if (changed) return fail(member, changed.readiness);
+      const result = await deleteProject({
+        environmentId: member.environmentId,
+        input: { projectId: member.id, force: true },
+      });
       const projectRef = scopeProjectRef(member.environmentId, member.id);
-      // Another client, or an earlier attempt, may have removed it already; that is the goal.
-      // Older servers do not say "not found", and this client's list can lag behind the server.
-      const alreadyGone =
-        result._tag === "Failure" &&
-        !isAtomCommandInterrupted(result) &&
-        (isProjectNotFoundError(squashAtomCommandFailure(result)) ||
-          readProject(projectRef) === null);
-      if (result._tag === "Failure" && !alreadyGone) {
+      if (result._tag === "Failure") {
         // A dropped connection interrupts the command, and the server may or may not have applied
         // it. Trying again is safe either way, since a project that is already gone counts as removed.
         if (isAtomCommandInterrupted(result)) return fail(member, "interrupted");
         const error = squashAtomCommandFailure(result);
-        // A machine that dropped after an earlier checkout went never received this one.
-        return isProjectRemovalUnsent(error)
-          ? fail(member, "unsent")
-          : fail(member, "rejected", error);
+        // Another client, or an earlier attempt, may have removed it already; that is the goal.
+        // Older servers do not say "not found", and this client's list can lag behind the server.
+        if (!isProjectNotFoundError(error) && readProject(projectRef) !== null) {
+          return fail(member, "rejected", error);
+        }
       }
       removedCount += 1;
-      // Each list catches up on its own; waiting in turn would hold the caller for every checkout.
-      cleanups.push(
-        (alreadyGone ? Promise.resolve(true) : waitForProjectRemoval(projectRef)).then(
-          (caughtUp) => {
-            releaseProjectDraftUploads(
-              projectRef,
-              projectThreads
-                .filter(
-                  (thread) =>
-                    thread.environmentId === member.environmentId && thread.projectId === member.id,
-                )
-                .map((thread) => scopeThreadRef(thread.environmentId, thread.id)),
-            );
-            const projectDraftThread = draftStore.getDraftThreadByProjectRef(projectRef);
-            if (projectDraftThread) draftStore.clearDraftThread(projectDraftThread.draftId);
-            draftStore.clearProjectDraftThreadId(projectRef);
-            return caughtUp;
-          },
-        ),
+      await waitForProjectRemoval(projectRef);
+      releaseProjectDraftUploads(
+        projectRef,
+        projectThreads
+          .filter(
+            (thread) =>
+              thread.environmentId === member.environmentId && thread.projectId === member.id,
+          )
+          .map((thread) => scopeThreadRef(thread.environmentId, thread.id)),
       );
+      const projectDraftThread = draftStore.getDraftThreadByProjectRef(projectRef);
+      if (projectDraftThread) draftStore.clearDraftThread(projectDraftThread.draftId);
+      draftStore.clearProjectDraftThreadId(projectRef);
     }
-    return (await Promise.all(cleanups)).every(Boolean) ? "removed" : "unconfirmed";
+    return true;
   };
 
   return { canRemoveProjectGroup, removeProjectMembers };
@@ -311,24 +285,19 @@ function findUnready<TMember extends Pick<ProjectGroupMember, "environmentId">>(
 function refuseUnready(
   members: ReadonlyArray<ProjectGroupMember>,
   failureTitle: string,
-  countsThreads: boolean,
 ): AtomCommandResult<void, unknown> | null {
-  const unready = findUnready(members, countsThreads);
+  const unready = findUnready(members, false);
   if (!unready) return null;
   const refusal = projectRemovalRefusal(
     failureTitle,
     unready.readiness,
     unready.member.environmentLabel ?? "the selected environment",
   );
-  return failWith(refusal.title, projectRemovalFailureText(refusal));
-}
-
-/** Reports the first member whose machine can't take its removal yet, and returns that failure. */
-export function checkProjectRemoval(
-  members: ReadonlyArray<ProjectGroupMember>,
-  failureTitle: string,
-): AtomCommandResult<void, unknown> | null {
-  return refuseUnready(members, failureTitle, true);
+  const result = AsyncResult.failure<void, Error>(
+    Cause.fail(new Error(projectRemovalFailureText(refusal))),
+  );
+  reportProjectFailure(failureTitle, result);
+  return result;
 }
 
 export function reportProjectFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
@@ -341,10 +310,4 @@ export function reportProjectFailure(title: string, result: AtomCommandResult<un
       description: error instanceof Error ? error.message : "An error occurred.",
     }),
   );
-}
-
-function failWith(title: string, message: string): AtomCommandResult<void, unknown> {
-  const result = AsyncResult.failure<void, Error>(Cause.fail(new Error(message)));
-  reportProjectFailure(title, result);
-  return result;
 }

@@ -183,14 +183,10 @@ function GroupedProjectDescription(props: {
 }) {
   return (
     <span className="flex min-w-0 items-center gap-1">
-      {props.places.length > 0 ? (
-        <>
-          <span className={props.including ? "max-w-1/2 shrink-0 truncate" : "truncate"}>
-            {props.places.join(" · ")}
-          </span>
-          <CommandPaletteMetaDot />
-        </>
-      ) : null}
+      <span className={props.including ? "max-w-1/2 shrink-0 truncate" : "truncate"}>
+        {props.places.join(" · ")}
+      </span>
+      <CommandPaletteMetaDot />
       <span className="shrink-0">
         {props.count} checkouts{props.including ? ", including" : ""}
       </span>

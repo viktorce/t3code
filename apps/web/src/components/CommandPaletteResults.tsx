@@ -33,7 +33,6 @@ interface CommandPaletteResultsProps {
   isActionsOnly: boolean;
   keybindings: ResolvedKeybindingsConfig;
   onExecuteItem: (item: CommandPaletteActionItem | CommandPaletteSubmenuItem) => void;
-  onHoverItem?: (value: string) => void;
 }
 
 function CommandPaletteEmptyState(props: { emptyStateMessage?: string; isActionsOnly: boolean }) {
@@ -68,7 +67,6 @@ export function CommandPaletteResults(props: CommandPaletteResultsProps) {
                   keybindings={props.keybindings}
                   isActive={props.highlightedItemValue === item.value}
                   onExecuteItem={props.onExecuteItem}
-                  {...(props.onHoverItem ? { onHover: props.onHoverItem } : {})}
                 />
               )
             }
@@ -135,7 +133,6 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
               keybindings={props.keybindings}
               isActive={props.highlightedItemValue === row.item.value}
               onExecuteItem={props.onExecuteItem}
-              {...(props.onHoverItem ? { onHover: props.onHoverItem } : {})}
             />
           )
         }
@@ -231,7 +228,6 @@ function CommandPaletteResultRow(props: {
   isActive: boolean;
   keybindings: ResolvedKeybindingsConfig;
   onExecuteItem: (item: CommandPaletteActionItem | CommandPaletteSubmenuItem) => void;
-  onHover?: (value: string) => void;
 }) {
   const shortcutLabel = props.item.shortcutCommand
     ? shortcutLabelForCommand(props.keybindings, props.item.shortcutCommand)
@@ -249,15 +245,13 @@ function CommandPaletteResultRow(props: {
       // The trash button is hidden from assistive technology, so the row names its shortcut.
       {...(remove && removeShortcutLabel
         ? {
-            "aria-keyshortcuts":
-              ariaKeyShortcutsForCommand(props.keybindings, "project.remove") ?? undefined,
+            "aria-keyshortcuts": ariaKeyShortcutsForCommand(props.keybindings, "project.remove"),
             "aria-description": `${projectRemoveAction(remove.name, remove.checkoutCount)} with ${removeShortcutLabel}`,
           }
         : {})}
       onMouseDown={(event) => {
         event.preventDefault();
       }}
-      onMouseMove={() => props.onHover?.(props.item.value)}
       onClick={() => {
         props.onExecuteItem(props.item);
       }}
@@ -303,7 +297,7 @@ function CommandPaletteResultRow(props: {
               name={props.item.remove.name}
               checkoutCount={props.item.remove.checkoutCount}
               onRemove={props.item.remove.request}
-              shortcutLabel={shortcutLabelForCommand(props.keybindings, "project.remove")}
+              shortcutLabel={removeShortcutLabel}
             />
           ) : null}
         </span>

@@ -7,16 +7,14 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import {
   describeProjectRemovalFailure,
   isProjectNotFoundError,
-  isProjectRemovalUnsent,
   planProjectRemoval,
-  projectChangeWait,
   projectRemovalFailureText,
   projectRemovalGrowth,
   projectRemovalReadiness,
-  projectRemovalReconfirmation,
   projectRemovalRefusal,
   projectRemovalTarget,
-  projectRemovalWait,
+  projectWait,
+  type ProjectRemovalFailureKind,
 } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
@@ -134,6 +132,15 @@ export function SettingsProjectOverviewRouteScreen() {
   );
 }
 
+/** Read as of now, for work that runs after the render that started it. */
+function readinessNow(member: EnvironmentProject, threadsLive: boolean) {
+  return projectRemovalReadiness(
+    readEnvironment(member.environmentId),
+    readEnvironmentScopeState(member.environmentId, AuthOrchestrationOperateScope),
+    threadsLive,
+  );
+}
+
 function ProjectOverviewContent(props: {
   readonly members: readonly EnvironmentProject[];
   /** Pin and archive belong to the whole project, even when the filter picks one machine. */
@@ -187,11 +194,7 @@ function ProjectOverviewContent(props: {
     setIsOrganizing(true);
     for (const member of allMembers) {
       // A machine can drop, lose its grant, or fail a session check between writes, as on web.
-      const readiness = projectRemovalReadiness(
-        readEnvironment(member.environmentId),
-        readEnvironmentScopeState(member.environmentId, AuthOrchestrationOperateScope),
-        true,
-      );
+      const readiness = readinessNow(member, true);
       if (readiness !== "ready") {
         const refusal = projectRemovalRefusal(
           "Failed to update project",
@@ -225,42 +228,31 @@ function ProjectOverviewContent(props: {
 
   const nextName = (draftName ?? displayName).trim();
   // A shared edit writes to every checkout, so it waits for all of them, in the removal rows' order.
-  // It counts no threads, so it doesn't wait for them. Renaming only some would split the name.
-  const changeWait = (members: readonly EnvironmentProject[]) =>
-    projectChangeWait(
+  // Renaming only some would split the name. Only a removal counts threads, so only it waits for them.
+  const waitOf = (members: readonly EnvironmentProject[], action: "remove" | "change") =>
+    projectWait(
       members,
       (member) =>
         projectRemovalReadiness(
           environments.find((entry) => entry.environmentId === member.environmentId),
           scopeStates.get(member.environmentId) ?? "unknown",
-          true,
+          action === "change" || liveEnvironmentIds.has(member.environmentId),
         ),
       (member) => labelOfEnvironment(member.environmentId),
+      action,
     );
-  const renameWait = changeWait(props.members);
-  const organizeWait = changeWait(allMembers);
+  const renameWait = waitOf(props.members, "change");
+  const organizeWait = waitOf(allMembers, "change");
   const canSave =
     !isSaving && renameWait === null && nextName.length > 0 && nextName !== displayName;
-  const readinessOf = (member: EnvironmentProject) =>
-    projectRemovalReadiness(
-      environments.find((entry) => entry.environmentId === member.environmentId),
-      scopeStates.get(member.environmentId) ?? "unknown",
-      liveEnvironmentIds.has(member.environmentId),
-    );
-  const removalWait = (members: readonly EnvironmentProject[]) =>
-    projectRemovalWait(members, readinessOf, (member) => labelOfEnvironment(member.environmentId));
-  const removeAllWait = removalWait(props.members);
+  const removeAllWait = waitOf(props.members, "remove");
 
   // Refuses before the confirm, and again after it, reading the machines as of that moment: while
   // the confirm waits, one can drop, lose its grant, or start reloading the threads it counted.
   const checkRemovalAccess = (members: readonly EnvironmentProject[]) => {
     const live = appAtomRegistry.get(liveShellEnvironmentIdsAtom);
     for (const member of members) {
-      const readiness = projectRemovalReadiness(
-        readEnvironment(member.environmentId),
-        readEnvironmentScopeState(member.environmentId, AuthOrchestrationOperateScope),
-        live.has(member.environmentId),
-      );
+      const readiness = readinessNow(member, live.has(member.environmentId));
       if (readiness === "ready") continue;
       const refusal = projectRemovalRefusal(
         "Failed to remove project",
@@ -310,7 +302,7 @@ function ProjectOverviewContent(props: {
     Dialog.confirm({
       title: confirmLabel,
       message:
-        growth === null ? asked.confirmationMessage : projectRemovalReconfirmation(asked, growth),
+        growth === null ? asked.confirmationMessage : `${growth} ${asked.confirmationMessage}`,
       confirmText: confirmLabel,
       destructive: true,
       onCancel: finishRemoval,
@@ -334,7 +326,7 @@ function ProjectOverviewContent(props: {
           // Every failure after the first removal says what is already gone, before what to do.
           const fail = (
             member: EnvironmentProject,
-            kind: "denied" | "loading" | "unsent" | "interrupted" | "rejected",
+            kind: ProjectRemovalFailureKind,
             error?: unknown,
           ) => {
             const failure = describeProjectRemovalFailure({
@@ -350,33 +342,18 @@ function ProjectOverviewContent(props: {
           for (const member of members) {
             // Read again for each checkout: while earlier ones go, a machine can drop, lose its
             // grant, or fail a session check. The confirmation already counted the threads.
-            const readiness = projectRemovalReadiness(
-              readEnvironment(member.environmentId),
-              readEnvironmentScopeState(member.environmentId, AuthOrchestrationOperateScope),
-              true,
-            );
-            if (readiness !== "ready") {
-              fail(member, readiness === "offline" ? "unsent" : readiness);
-              return;
-            }
+            const readiness = readinessNow(member, true);
+            if (readiness !== "ready") return fail(member, readiness);
             const result = await deleteProject({
               environmentId: member.environmentId,
               input: { projectId: member.id, force: true },
             });
             if (result._tag === "Failure") {
               // A dropped connection interrupts the command, and the server may or may not have applied it.
-              if (isAtomCommandInterrupted(result)) {
-                fail(member, "interrupted");
-                return;
-              }
+              if (isAtomCommandInterrupted(result)) return fail(member, "interrupted");
               const error = squashAtomCommandFailure(result);
               // Another client, or an earlier attempt, may have removed it already; that is the goal.
-              if (!isProjectNotFoundError(error)) {
-                // A machine that dropped after an earlier checkout went never received this one.
-                if (isProjectRemovalUnsent(error)) fail(member, "unsent");
-                else fail(member, "rejected", error);
-                return;
-              }
+              if (!isProjectNotFoundError(error)) return fail(member, "rejected", error);
             }
             removedCount += 1;
             await waitForComposerDraftsLoaded()
@@ -506,7 +483,7 @@ function ProjectOverviewContent(props: {
           const environment = environments.find(
             (entry) => entry.environmentId === member.environmentId,
           );
-          const wait = removalWait([member]);
+          const wait = waitOf([member], "remove");
           return (
             <View
               key={`${member.environmentId}:${member.id}`}
