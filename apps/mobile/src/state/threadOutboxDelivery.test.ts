@@ -13,6 +13,8 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
+import { withReplyMessage } from "../lib/composerContext";
+import { makeReplyFixture } from "../test-fixtures";
 import { describe, expect, it } from "@effect/vitest";
 import { afterEach, beforeEach, vi } from "vite-plus/test";
 
@@ -976,6 +978,26 @@ describe("thread outbox recovery rollback", () => {
           `${message.environmentId}:${message.threadId}`
         ],
       ).toEqual({ message: "rejected", messageId: message.messageId });
+    }),
+  );
+
+  it.effect("restores a rejected reply into draft.replyTo", () =>
+    Effect.gen(function* () {
+      const reply = makeReplyFixture();
+      const sent = withReplyMessage("Follow up", undefined, reply);
+      const message = {
+        ...queuedMessage({ messageId: "message-reply-restore", text: sent.text }),
+        context: sent.context,
+      };
+      const threadKey = `${message.environmentId}:${message.threadId}`;
+      yield* Effect.promise(() => harness.manager.enqueue(message));
+
+      expect(yield* restoreRejectedQueuedMessage(message, "rejected")).toBe("restored");
+
+      const restored = composerDrafts.getComposerDraftSnapshot(threadKey);
+      expect(restored.text).toBe("Follow up");
+      expect(restored.replyTo).toEqual(reply);
+      expect(restored.context).toBeUndefined();
     }),
   );
 

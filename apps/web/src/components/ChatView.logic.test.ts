@@ -7,6 +7,7 @@ import {
 } from "../lib/composerContextRecords";
 import {
   formatComposerContextReference,
+  responseContextRecord,
   threadContextRecord,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
@@ -32,11 +33,7 @@ import {
 import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { deriveProviderInstanceEntries } from "../providerInstances";
 import { ensureInlineContextReferences } from "../lib/composerContextReferences";
-import {
-  responseContextRecord,
-  responseContextReference,
-  terminalContextReference,
-} from "../lib/composerContextRecords";
+import { terminalContextReference } from "../lib/composerContextRecords";
 import {
   CheckpointScopeId,
   CommandId,
@@ -1354,9 +1351,8 @@ describe("snapshotComposerSend", () => {
       itemId: TurnItemId.make("item-1"),
       subagents: [],
     });
-    const reference = responseContextReference(replyTo);
     const snapshot = snapshotComposerSend({
-      prompt: ensureInlineContextReferences("", [reference]) + " why there?",
+      prompt: ensureInlineContextReferences("", [replyTo]) + " why there?",
       images: [],
       files: [],
       terminalContexts: [],

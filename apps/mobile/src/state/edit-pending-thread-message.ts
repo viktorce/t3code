@@ -1,6 +1,7 @@
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
+import { extractReplyFromMessage } from "../lib/composerContext";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";
 import {
@@ -50,7 +51,10 @@ export async function editPendingThreadMessage(message: QueuedThreadMessage): Pr
       throw new Error(m(msg("Remove attachments from the composer before editing this message.")));
     }
     try {
-      await mergeComposerDraftContent(draftKey, message);
+      await mergeComposerDraftContent(draftKey, {
+        ...message,
+        ...extractReplyFromMessage(message.text, message.context),
+      });
     } finally {
       rollback = { snapshot, merged: getComposerDraftSnapshot(draftKey) };
     }

@@ -21,6 +21,7 @@ import {
   type ComposerContextRecord,
   OrchestrationMessageContext,
   type PullRequestContextMetadata,
+  type ResponseContextRecord,
   type ReviewCommentContextRecord,
   type ServerProviderSkill,
   type EnvironmentContextRecord,
@@ -32,8 +33,11 @@ import {
   collectComposerContextReferences,
   formatComposerContextReference,
   isImageReferencesOnly,
+  isResponseContextRecord,
+  removeComposerContextReference,
   replaceComposerContextReferences,
   sanitizeComposerContextLabel,
+  withReplyReference,
 } from "@t3tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
@@ -330,4 +334,38 @@ export function serializeComposerMessageForServer(
     ? ATTACHMENT_ONLY_BOOTSTRAP_PROMPT
     : composerText;
   return { text, ...(context ? { context } : {}) };
+}
+
+export function withReplyMessage(
+  text: string,
+  context: OrchestrationMessageContext | undefined,
+  replyTo: ResponseContextRecord | undefined,
+) {
+  if (!replyTo) return { text, context };
+  // A pasted reply chip already brought this record, and the agent gets neither of two copies.
+  const others = context?.records.filter((record) => record.contextId !== replyTo.contextId) ?? [];
+  return {
+    text: withReplyReference(text, replyTo).trim(),
+    context: { version: 1 as const, records: [replyTo, ...others] },
+  };
+}
+
+/**
+ * Splits a leading reply reference out of a serialized message so editors and failed-send
+ * restores show it in the reply bar while leaving any non-leading response chips inline.
+ */
+export function extractReplyFromMessage(
+  text: string,
+  context: OrchestrationMessageContext | undefined,
+) {
+  const leading = collectComposerContextReferences(text)[0];
+  const replyTo =
+    leading?.start === 0
+      ? context?.records
+          .filter(isResponseContextRecord)
+          .find((record) => record.contextId === leading.contextId)
+      : undefined;
+  if (!replyTo) return { text, context, replyTo };
+  const rest = removeComposerContextReference(text, replyTo.contextId).prompt.trimStart();
+  return { text: rest, context: referencedComposerContext(rest, context), replyTo };
 }
