@@ -1,19 +1,10 @@
-import { isListedThreadLineage, type OrchestrationV2RunStatus } from "@t3tools/contracts";
+import { isListedThreadLineage } from "@t3tools/contracts";
 
 import {
-  threadRuntimeIsActive,
+  threadRunStatusIsActive,
   type EnvironmentProject,
   type EnvironmentThreadShell,
 } from "./models.ts";
-
-// Deleting a thread cancels its runs in these statuses (see the server's ThreadDeletion).
-const CANCELLED_ON_DELETE = new Set<OrchestrationV2RunStatus>([
-  "preparing",
-  "queued",
-  "starting",
-  "running",
-  "waiting",
-]);
 
 export function planProjectRemoval<
   Thread extends Pick<
@@ -48,10 +39,8 @@ export function planProjectRemoval<
     (options.unloadedThreadCount ?? 0);
   // Counts every agent that stops, side chats and subagents included. The runtime follows the
   // run doing work, which can be an older one still running after a newer run was cancelled.
-  const runningThreadCount = projectThreads.filter(
-    (thread) =>
-      threadRuntimeIsActive(thread.runtime) ||
-      (thread.latestRun !== null && CANCELLED_ON_DELETE.has(thread.latestRun.status)),
+  const runningThreadCount = projectThreads.filter((thread) =>
+    [thread.runtime, thread.latestRun].some((run) => run && threadRunStatusIsActive(run.status)),
   ).length;
   const isWholeGroup = members.length === groupMemberCount;
   const targetKind = hasOtherMembers || !isWholeGroup ? "checkout" : "project";
@@ -83,12 +72,5 @@ export function planProjectRemoval<
     "This action cannot be undone.",
   ].join("\n");
 
-  return {
-    projectThreads,
-    threadCount,
-    runningThreadCount,
-    isWholeGroup,
-    targetKind,
-    confirmationMessage,
-  };
+  return { projectThreads, threadCount, runningThreadCount, targetKind, confirmationMessage };
 }

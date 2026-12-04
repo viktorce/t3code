@@ -27,24 +27,31 @@ import {
 } from "./settingsScopeAxis";
 
 interface ScopeChoice {
+  id?: string;
   label: string;
   secondary?: string;
-  secondaryId?: string;
   icon: ReactNode;
-  action?: ReactNode;
+  action?: (descriptionId: string) => ReactNode;
   search: SettingsScopeSearch;
 }
 
-/** Hash targets that focus a project row, or the list when no row is left, after navigation. */
-export const projectRowTargetId = (projectKey: string) => `project:${projectKey}`;
-export const PROJECT_LIST_TARGET_ID = "project-list";
+const projectRowId = (projectKey: string) => `project:${projectKey}`;
+export const PROJECT_LIST_ID = "project-list";
+
+/** Id of the row that takes a removed project's place. */
+export function nextProjectRowId(
+  groups: ReadonlyArray<SidebarProjectSnapshot>,
+  projectKey: string,
+) {
+  const index = groups.findIndex((group) => group.projectKey === projectKey);
+  const next = groups[index + 1] ?? groups[index - 1];
+  return next && projectRowId(next.projectKey);
+}
 
 function ScopeChoiceRow({ choice, onSelect }: { choice: ScopeChoice; onSelect: () => void }) {
-  const targetRef = useSettingsSearchTarget<HTMLButtonElement>(
-    choice.search.project && !choice.search.machine
-      ? projectRowTargetId(choice.search.project)
-      : undefined,
-  );
+  const targetRef = useSettingsSearchTarget<HTMLButtonElement>(choice.id);
+  const secondaryId = useId();
+  const action = choice.action?.(secondaryId);
   return (
     <div
       className={cn(
@@ -56,7 +63,7 @@ function ScopeChoiceRow({ choice, onSelect }: { choice: ScopeChoice; onSelect: (
       <button
         ref={targetRef}
         type="button"
-        data-project-key={choice.search.project}
+        id={choice.id}
         className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-[inherit] text-left outline-none before:absolute before:inset-0 before:rounded-[inherit] focus-visible:before:ring-2 focus-visible:before:ring-inset focus-visible:before:ring-ring"
         onClick={onSelect}
       >
@@ -66,7 +73,7 @@ function ScopeChoiceRow({ choice, onSelect }: { choice: ScopeChoice; onSelect: (
           {choice.secondary ? (
             <Tooltip>
               <TooltipTrigger
-                id={choice.secondaryId}
+                id={secondaryId}
                 render={<span className="flex min-w-0 text-xs text-muted-foreground" />}
               >
                 <MiddleTruncate value={choice.secondary} showTitle={false} />
@@ -76,9 +83,9 @@ function ScopeChoiceRow({ choice, onSelect }: { choice: ScopeChoice; onSelect: (
           ) : null}
         </span>
       </button>
-      {choice.action ? (
+      {action ? (
         <span className="relative flex shrink-0 items-center opacity-0 transition-opacity group-focus-within/scope-choice:opacity-100 group-hover/scope-choice:opacity-100 any-pointer-coarse:opacity-100">
-          {choice.action}
+          {action}
         </span>
       ) : null}
       <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
@@ -107,7 +114,6 @@ export function SettingsScopeNotice({
   renderProjectAction?: (group: SidebarProjectSnapshot, descriptionId: string) => ReactNode;
 }) {
   const { selectScope, search, groups } = useSettingsScope();
-  const idPrefix = useId();
   const navigate = useNavigate({ from: "/settings" });
   const pathname = useLocation({ select: (location) => location.pathname });
   const { environments } = useEnvironments();
@@ -147,27 +153,23 @@ export function SettingsScopeNotice({
           };
         })
       : target === "project"
-        ? groups.map((group, index) => {
-            const secondaryId = `${idPrefix}-${index}`;
-            return {
-              label: group.displayName,
-              secondary: [
-                ...(group.archived ? ["Archived"] : []),
-                ...(groups.some(
-                  (other) =>
-                    other.projectKey !== group.projectKey &&
-                    other.displayName === group.displayName,
-                )
-                  ? settingsScopeProjectMachines(group, environments)
-                  : []),
-                group.workspaceRoot,
-              ].join(" · "),
-              secondaryId,
-              icon: <ProjectFavicon project={group} className="size-4 shrink-0" />,
-              action: renderProjectAction?.(group, secondaryId),
-              search: { project: group.projectKey },
-            };
-          })
+        ? groups.map((group) => ({
+            id: projectRowId(group.projectKey),
+            label: group.displayName,
+            secondary: [
+              ...(group.archived ? ["Archived"] : []),
+              ...(groups.some(
+                (other) =>
+                  other.projectKey !== group.projectKey && other.displayName === group.displayName,
+              )
+                ? settingsScopeProjectMachines(group, environments)
+                : []),
+              group.workspaceRoot,
+            ].join(" · "),
+            icon: <ProjectFavicon project={group} className="size-4 shrink-0" />,
+            action: (descriptionId) => renderProjectAction?.(group, descriptionId),
+            search: { project: group.projectKey },
+          }))
         : target === "environment"
           ? environments
               .filter(
@@ -214,7 +216,7 @@ export function SettingsScopeNotice({
   };
   const notice = (
     <div className="space-y-3">
-      <SettingsSearchTarget id={target === "project" ? PROJECT_LIST_TARGET_ID : undefined}>
+      <SettingsSearchTarget id={target === "project" ? PROJECT_LIST_ID : undefined}>
         <p role="status" className="px-3 text-sm text-muted-foreground sm:px-4">
           {children}
         </p>

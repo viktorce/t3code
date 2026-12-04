@@ -12,7 +12,6 @@ import {
   ProviderInstanceId,
   type AuthEnvironmentScope,
   type AuthSessionState,
-  type ScopedProjectRef,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
@@ -65,7 +64,6 @@ const state = vi.hoisted(() => {
         }) => Promise<AsyncResult.Success<void> | AsyncResult.Failure<void, Error>>
       >(),
     offline: new Set<EnvironmentId>(),
-    waitForRemoval: vi.fn<(projectRef: ScopedProjectRef) => Promise<boolean>>(),
     releaseUploads: vi.fn(),
     clearDraft: vi.fn(),
     toast: vi.fn(),
@@ -100,7 +98,7 @@ vi.mock(import("~/state/entities"), async (original) => ({
     new Map(
       environments.map((environment) => [environment.environmentId, environment.serverConfig]),
     )) as never,
-  waitForProjectRemoval: state.waitForRemoval,
+  waitForProjectRemoval: async () => true,
 }));
 vi.mock(import("~/state/projects"), async (original) => {
   const actual = await original();
@@ -234,7 +232,6 @@ function setup() {
     return AsyncResult.success(undefined);
   });
   state.delete.mockImplementation(deleteFromStore);
-  state.waitForRemoval.mockResolvedValue(true);
   useComposerDraftStore.setState({ clearProjectDraftThreadId: state.clearDraft });
 }
 
@@ -495,22 +492,6 @@ describe("project settings permissions", () => {
     expect(state.delete).not.toHaveBeenCalled();
     expect(state.releaseUploads).not.toHaveBeenCalled();
     expect(state.clearDraft).not.toHaveBeenCalled();
-
-    // The revoked grant disabled the opener, so focus goes to an enabled checkout control.
-    expect(removeAll(screen).disabled).toBe(true);
-    await act(async () =>
-      (
-        page
-          .getByRole("alertdialog")
-          .getByRole("button", { name: "Cancel" })
-          .element() as HTMLElement
-      ).click(),
-    );
-    await vi.waitFor(() => {
-      const focused = document.activeElement;
-      expect(document.getElementById("project-checkouts")?.contains(focused)).toBe(true);
-      expect(focused?.matches("button:enabled")).toBe(true);
-    });
   });
 
   it("does not save an edit whose grant was revoked mid-edit, and recovers when restored", async () => {
@@ -812,13 +793,11 @@ describe("project list removal", () => {
       )
       .toBeVisible();
     await expect.element(warning).toBeVisible();
-    await expect.element(dialog.getByText("Incomplete", { exact: true })).toBeVisible();
     expect(state.delete).toHaveBeenCalledOnce();
   });
 
-  it("finishes when the store sync times out and hands focus to the next row, then the project scope", async () => {
+  it("hands focus to the next row after a removal, then the project scope", async () => {
     setup();
-    state.waitForRemoval.mockResolvedValue(false);
     state.projects = ["alpha", "beta"].map((name) => ({
       ...state.projects[0]!,
       id: ProjectId.make(name),
@@ -896,86 +875,40 @@ it.each([
   });
 });
 
-it.each([
-  {
-    origin: "its page",
-    keepsOtherCheckout: false,
-    search: (key: string): SettingsScopeSearch => ({ project: key }),
-    trigger: () => page.getByRole("button", { name: "Remove project", exact: true }),
-    confirm: "Remove project",
-    // Once the dialog closes the page follows the regroup and focuses the surviving checkouts.
-    landing: (_key: string): SettingsScopeSearch => ({ project: projectKey() }),
-    focused: () => document.getElementById("project-checkouts"),
-  },
-  {
-    origin: "the list",
-    keepsOtherCheckout: false,
-    search: (_key: string): SettingsScopeSearch => ({}),
-    trigger: () => page.getByRole("button", { name: "Remove Shared repo" }),
-    confirm: "Remove project",
-    landing: (_key: string): SettingsScopeSearch => ({}),
-    focused: () => document.querySelector(`[data-project-key="${CSS.escape(projectKey())}"]`),
-  },
-  {
-    // The other checkout keeps the project, so the page stays and focus goes to that checkout.
-    origin: "a checkout whose project survives",
-    keepsOtherCheckout: true,
-    search: (key: string): SettingsScopeSearch => ({ project: key }),
-    trigger: () => page.getByRole("button", { name: /^Remove checkout \/work\/primary on / }),
-    confirm: "Remove checkout",
-    landing: (key: string): SettingsScopeSearch => ({ project: key }),
-    focused: () => document.querySelector('[aria-label^="Grouping rule for /work/remote "]'),
-  },
-] as const)(
-  "keeps the dialog and keyboard position when removal from $origin regroups the project",
-  async (row) => {
-    setup();
-    const [primary, remote] = state.projects;
-    // The visible registration has no identity, so the project borrows the stale one's.
-    const stale = {
-      ...primary!,
-      id: ProjectId.make("project-primary-stale"),
-      updatedAt: "2025-12-01T00:00:00.000Z",
-    };
-    state.projects = [
-      stale,
-      { ...primary!, repositoryIdentity: null },
-      ...(row.keepsOtherCheckout ? [remote!] : []),
-    ];
-    const key = projectKey();
-    const groupKeyOf = (root: string) =>
-      buildSidebarProjectSnapshots({
-        projects: state.projects,
-        settings: DEFAULT_CLIENT_SETTINGS,
-        primaryEnvironmentId: primaryId,
-        resolveEnvironmentLabel: (id) => id,
-      }).find((group) => group.memberProjects.some((member) => member.workspaceRoot === root))
-        ?.projectKey;
-    state.delete
-      .mockImplementationOnce(deleteFromStore)
-      .mockResolvedValueOnce(
-        AsyncResult.failure<void, Error>(Cause.fail(new Error("Database is locked."))),
-      );
-    await using screen = await mountSettings(row.search(key));
-    await userEvent.click(row.trigger());
-    await confirmRemoval(row.confirm);
-
-    const dialog = page.getByRole("alertdialog");
-    await expect
-      .element(dialog.getByText('Couldn\'t remove "Shared repo" on primary: Database is locked.'))
-      .toBeVisible();
-    expect(groupKeyOf("/work/primary")).not.toBe(key);
-    expect(screen.router.state.location.search).toEqual(row.search(key));
-
-    await act(async () =>
-      (dialog.getByRole("button", { name: "Close" }).element() as HTMLElement).click(),
+it("keeps the dialog when a partly failed removal regroups the project, then follows it", async () => {
+  setup();
+  const [primary] = state.projects;
+  // The visible registration has no identity, so the project borrows the stale one's.
+  const stale = {
+    ...primary!,
+    id: ProjectId.make("project-primary-stale"),
+    updatedAt: "2025-12-01T00:00:00.000Z",
+  };
+  state.projects = [stale, { ...primary!, repositoryIdentity: null }];
+  const key = projectKey();
+  state.delete
+    .mockImplementationOnce(deleteFromStore)
+    .mockResolvedValueOnce(
+      AsyncResult.failure<void, Error>(Cause.fail(new Error("Database is locked."))),
     );
-    await vi.waitFor(() => {
-      expect(screen.router.state.location.search).toEqual(row.landing(key));
-      expect(document.activeElement).toBe(row.focused());
-    });
-  },
-);
+  await using screen = await mountSettings({ project: key });
+  await userEvent.click(page.getByRole("button", { name: "Remove project", exact: true }));
+  await confirmRemoval("Remove project");
+
+  const dialog = page.getByRole("alertdialog");
+  await expect
+    .element(dialog.getByText('Couldn\'t remove "Shared repo" on primary: Database is locked.'))
+    .toBeVisible();
+  expect(projectKey()).not.toBe(key);
+  expect(screen.router.state.location.search).toEqual({ project: key });
+
+  await act(async () =>
+    (dialog.getByRole("button", { name: "Close" }).element() as HTMLElement).click(),
+  );
+  await vi.waitFor(() =>
+    expect(screen.router.state.location.search).toEqual({ project: projectKey() }),
+  );
+});
 
 describe("project name composition", () => {
   it.each([

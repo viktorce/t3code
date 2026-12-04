@@ -1,24 +1,12 @@
-import {
-  scopedProjectKey,
-  scopeProjectRef,
-  scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
-import {
-  mapAtomCommandResult,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthOrchestrationOperateScope,
-  resolveEnvironmentMachineKind,
-  type ScopedProjectRef,
-} from "@t3tools/contracts";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { AuthOrchestrationOperateScope, resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { CircleAlertIcon, UnplugIcon } from "lucide-react";
 import { Fragment, useRef, useState } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
-import { checkProjectAccess } from "../../hooks/useProjectGroupUpdate";
 import { releaseProjectDraftUploads } from "../../lib/composerDraftUploads";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
@@ -48,8 +36,6 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
-import { settingsScopeTrigger } from "./SettingsScopeSentence";
-import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 
 export interface ProjectRemovalRequest {
   readonly group: SidebarProjectSnapshot;
@@ -59,13 +45,8 @@ export interface ProjectRemovalRequest {
   /** Awaited before the dialog closes, so focus lands in the view it leads to. */
   readonly onRemoved?: () => Promise<void>;
   /** Takes focus once the dialog closes and its opener is gone, usually with its project. */
-  readonly focusAfterRemoval?: () => HTMLElement | null;
+  readonly focusAfterRemoval?: () => HTMLElement | null | undefined;
 }
-
-const FAILURE_TITLE = "Failed to remove project";
-/** The project page's Checkouts section, a settings search target. */
-export const PROJECT_CHECKOUTS_TARGET_ID = "project-checkouts";
-const NO_ACCESS = "This connection can no longer change projects there.";
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
@@ -85,19 +66,14 @@ export function projectRemovalLabel(
 /** Render `removalDialog` above anything the removal unmounts, such as the project's own page. */
 export function useProjectRemoval() {
   const [request, setRequest] = useState<ProjectRemovalRequest | null>(null);
-  const [opener, setOpener] = useState<HTMLElement | null>(null);
   const [open, setOpen] = useState(false);
   const requestRemoval = (next: ProjectRemovalRequest) => {
-    if (checkProjectAccess(next.members, FAILURE_TITLE)) return;
-    const active = document.activeElement;
-    setOpener(active instanceof HTMLElement && active !== document.body ? active : null);
     setRequest(next);
     setOpen(true);
   };
   const removalDialog = request ? (
     <ProjectRemovalDialog
       request={request}
-      opener={opener}
       open={open}
       onClose={() => setOpen(false)}
       onClosed={() => setRequest(null)}
@@ -109,28 +85,23 @@ export function useProjectRemoval() {
 // Mounted only while a removal is pending, so idle lists do not follow every thread change.
 function ProjectRemovalDialog({
   request,
-  opener,
   open,
   onClose,
   onClosed,
 }: {
   request: ProjectRemovalRequest;
-  opener: HTMLElement | null;
   open: boolean;
   onClose: () => void;
   onClosed: () => void;
 }) {
   const { group, members, hasOtherMembers, onRemoved, focusAfterRemoval } = request;
   const projects = useProjects();
-  const groups = useSettingsProjectGroups();
   const threads = useThreadShells();
   const { environments } = useEnvironments();
   const deleteProject = useOrchestrationCommand(projectEnvironment.delete, {
     reportFailure: false,
   });
   const cancelRef = useRef<HTMLButtonElement>(null);
-  // Registrations the server confirmed deleted, which the store can still list until it syncs.
-  const [deletedKeys, setDeletedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [removedKeys, setRemovedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [failure, setFailure] = useState<{
     readonly member: SidebarProjectGroupMember;
@@ -143,10 +114,8 @@ function ProjectRemovalDialog({
   const remaining = members.filter((member) => !removedKeys.has(member.physicalProjectKey));
   const remainingKeys = new Set(remaining.map((member) => member.physicalProjectKey));
   // A checkout row also stands for stale duplicate registrations at its path.
-  const registrations = projects.filter(
-    (project) =>
-      remainingKeys.has(derivePhysicalProjectKey(project)) &&
-      !deletedKeys.has(scopedProjectKey(scopeProjectRef(project.environmentId, project.id))),
+  const registrations = projects.filter((project) =>
+    remainingKeys.has(derivePhysicalProjectKey(project)),
   );
   const livePlan = planProjectRemoval({
     members,
@@ -187,25 +156,43 @@ function ProjectRemovalDialog({
       : undefined;
 
   const remove = async () => {
-    const canOperate = (member: SidebarProjectGroupMember) =>
-      readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope);
-    const denied = remaining.find((member) => !canOperate(member));
-    if (denied) return setFailure({ member: denied, reason: NO_ACCESS });
+    const denied = remaining.find(
+      (member) => !readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope),
+    );
+    if (denied) {
+      return setFailure({
+        member: denied,
+        reason: "This connection can no longer change projects there.",
+      });
+    }
     setFailure(null);
     setAttemptPlan(livePlan);
-    const deleted: ScopedProjectRef[] = [];
-    // The server already confirmed these deletes, so a sync timeout still counts as removed.
-    const settle = async () => {
-      await Promise.all(deleted.map((projectRef) => waitForProjectRemoval(projectRef)));
-      const draftStore = useComposerDraftStore.getState();
-      for (const projectRef of deleted) {
+    const draftStore = useComposerDraftStore.getState();
+    for (const member of remaining) {
+      setTouchedKeys((current) => new Set(current).add(member.physicalProjectKey));
+      for (const project of registrations.filter(
+        (registration) => derivePhysicalProjectKey(registration) === member.physicalProjectKey,
+      )) {
+        const result = await deleteProject({
+          environmentId: project.environmentId,
+          input: { projectId: project.id, force: true },
+        });
+        if (result._tag === "Failure") {
+          const error = squashAtomCommandFailure(result);
+          setFailure({
+            member,
+            reason: error instanceof Error ? error.message : "An error occurred.",
+          });
+          return setAttemptPlan(null);
+        }
+        const projectRef = scopeProjectRef(project.environmentId, project.id);
+        await waitForProjectRemoval(projectRef);
         releaseProjectDraftUploads(
           projectRef,
           livePlan.projectThreads
             .filter(
               (thread) =>
-                thread.environmentId === projectRef.environmentId &&
-                thread.projectId === projectRef.projectId,
+                thread.environmentId === project.environmentId && thread.projectId === project.id,
             )
             .map((thread) => scopeThreadRef(thread.environmentId, thread.id)),
         );
@@ -213,36 +200,8 @@ function ProjectRemovalDialog({
         if (projectDraftThread) draftStore.clearDraftThread(projectDraftThread.draftId);
         draftStore.clearProjectDraftThreadId(projectRef);
       }
-    };
-    const fail = async (member: SidebarProjectGroupMember, reason: string) => {
-      await settle();
-      setFailure({ member, reason });
-      setAttemptPlan(null);
-    };
-    for (const member of remaining) {
-      for (const project of registrations.filter(
-        (registration) => derivePhysicalProjectKey(registration) === member.physicalProjectKey,
-      )) {
-        if (!canOperate(member)) return fail(member, NO_ACCESS);
-        setTouchedKeys((current) => new Set(current).add(member.physicalProjectKey));
-        const result = mapAtomCommandResult(
-          await deleteProject({
-            environmentId: project.environmentId,
-            input: { projectId: project.id, force: true },
-          }),
-          () => undefined,
-        );
-        if (result._tag === "Failure") {
-          const error = squashAtomCommandFailure(result);
-          return fail(member, error instanceof Error ? error.message : "An error occurred.");
-        }
-        const projectRef = scopeProjectRef(project.environmentId, project.id);
-        deleted.push(projectRef);
-        setDeletedKeys((current) => new Set(current).add(scopedProjectKey(projectRef)));
-      }
       setRemovedKeys((current) => new Set(current).add(member.physicalProjectKey));
     }
-    await settle();
     const machines = [...new Set(members.map(machineName))];
     const where = machines.length === 1 ? machines[0] : `${machines.length} machines`;
     toastManager.add({
@@ -287,45 +246,10 @@ function ProjectRemovalDialog({
     ],
   ];
   const targetName = (member: SidebarProjectGroupMember) =>
-    `"${members.length > 1 || isCheckout ? member.title : group.displayName}" on ${machineName(member)}`;
+    `"${member.title}" on ${machineName(member)}`;
   // Touched but not removed: some of their threads can already be gone, whatever failed last.
   const incomplete = remaining.filter((member) => touchedKeys.has(member.physicalProjectKey));
-  const failureMessage = failure
-    ? `${members.length > 1 ? `Removed ${removedKeys.size} of ${members.length} checkouts. ` : ""}Couldn't remove ${targetName(failure.member)}: ${failure.reason}`
-    : null;
-  const failureNote =
-    failure && incomplete.length > 0
-      ? `Some threads of ${new Intl.ListFormat("en").format(incomplete.map(targetName))} may already be deleted. Retry finishes the removal.`
-      : null;
   const confirmLabel = projectRemovalLabel(members, isCheckout);
-  const survivingRow = () => {
-    const survivor = groups.find((candidate) =>
-      candidate.memberProjects.some((member) => remainingKeys.has(member.physicalProjectKey)),
-    );
-    return survivor
-      ? document.querySelector<HTMLElement>(
-          `[data-project-key="${CSS.escape(survivor.projectKey)}"]`,
-        )
-      : null;
-  };
-  // Base UI restores focus without scrolling, and a replacement target can sit out of view.
-  const reveal = (target: HTMLElement | null | undefined) => {
-    target?.scrollIntoView({ block: "nearest" });
-    return target ?? true;
-  };
-  // With checkouts left, a regroup can take the opener away and a revoked grant can disable it.
-  // Focus then goes to the list row now holding those checkouts, or on a project page to a
-  // surviving checkout or the first control in the Checkouts list.
-  const focusWithCheckoutsLeft = () =>
-    opener?.isConnected && !opener.matches(":disabled")
-      ? opener
-      : reveal(
-          survivingRow() ??
-            focusAfterRemoval?.() ??
-            document
-              .getElementById(PROJECT_CHECKOUTS_TARGET_ID)
-              ?.querySelector<HTMLElement>("button:enabled"),
-        );
 
   return (
     <AlertDialog
@@ -340,11 +264,15 @@ function ProjectRemovalDialog({
       <AlertDialogPopup
         // Otherwise the target list, a tab stop while it scrolls, would take initial focus.
         initialFocus={cancelRef}
-        finalFocus={() =>
-          remaining.length === 0
-            ? reveal(focusAfterRemoval?.() ?? settingsScopeTrigger("project"))
-            : focusWithCheckoutsLeft()
-        }
+        finalFocus={() => {
+          if (remaining.length > 0) return true;
+          const target =
+            focusAfterRemoval?.() ??
+            document.querySelector<HTMLElement>('[data-settings-scope="Project scope"]');
+          // Base UI restores focus without scrolling, and the target can sit out of view.
+          target?.scrollIntoView({ block: "nearest" });
+          return target;
+        }}
       >
         <AlertDialogHeader>
           <AlertDialogTitle>
@@ -383,15 +311,7 @@ function ProjectRemovalDialog({
               {members.map((member) => {
                 const key = member.physicalProjectKey;
                 return (
-                  <li
-                    key={key}
-                    ref={
-                      failure?.member.physicalProjectKey === key
-                        ? (row) => row?.scrollIntoView({ block: "nearest" })
-                        : undefined
-                    }
-                    className="flex min-w-0 items-center gap-3 px-3 py-2"
-                  >
+                  <li key={key} className="flex min-w-0 items-center gap-3 px-3 py-2">
                     {machineRows ? (
                       <EnvironmentMachineIcon
                         aria-hidden
@@ -405,9 +325,7 @@ function ProjectRemovalDialog({
                     )}
                     <span className="flex min-w-0 flex-1 flex-col">
                       {machineRows ? null : (
-                        <span className="truncate text-sm font-medium">
-                          {members.length > 1 || isCheckout ? member.title : group.displayName}
-                        </span>
+                        <span className="truncate text-sm font-medium">{member.title}</span>
                       )}
                       {/* Wraps, since its suffix can be what tells same-named machines apart. */}
                       {showMachines ? (
@@ -428,21 +346,26 @@ function ProjectRemovalDialog({
                       <span className="shrink-0 text-xs text-muted-foreground">Removed</span>
                     ) : failure?.member.physicalProjectKey === key ? (
                       <span className="shrink-0 text-xs text-destructive-foreground">Failed</span>
-                    ) : failure && touchedKeys.has(key) ? (
-                      <span className="shrink-0 text-xs text-destructive-foreground">
-                        Incomplete
-                      </span>
                     ) : null}
                   </li>
                 );
               })}
             </ul>
-            {failureMessage ? (
+            {failure ? (
               <Alert variant="error">
                 <CircleAlertIcon aria-hidden />
                 <AlertDescription>
-                  <p>{failureMessage}</p>
-                  {failureNote ? <p>{failureNote}</p> : null}
+                  <p>
+                    {members.length > 1
+                      ? `Removed ${removedKeys.size} of ${members.length} checkouts. `
+                      : null}
+                    {`Couldn't remove ${targetName(failure.member)}: ${failure.reason}`}
+                  </p>
+                  {incomplete.length > 0 ? (
+                    <p>
+                      {`Some threads of ${new Intl.ListFormat("en").format(incomplete.map(targetName))} may already be deleted. Retry finishes the removal.`}
+                    </p>
+                  ) : null}
                 </AlertDescription>
               </Alert>
             ) : null}

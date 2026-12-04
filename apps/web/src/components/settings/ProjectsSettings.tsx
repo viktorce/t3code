@@ -1,6 +1,5 @@
 import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
 import { LayersIcon, Trash2Icon } from "lucide-react";
-import { useRef } from "react";
 
 import { useEnvironmentsWithScope } from "../../state/session";
 import { Button } from "../ui/button";
@@ -8,7 +7,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useProjectRemoval } from "./ProjectRemovalDialog";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { SettingsScopeNotice } from "./SettingsScopeNotice";
+import { nextProjectRowId, SettingsScopeNotice } from "./SettingsScopeNotice";
 import { SettingsPageContainer } from "./settingsLayout";
 import { ALL_ENVIRONMENTS_VALUE, selectEnvironmentAxis } from "./settingsScopeAxis";
 
@@ -19,18 +18,6 @@ export function ProjectsSettings() {
     groups.flatMap((group) => group.memberProjects),
     AuthOrchestrationOperateScope,
   );
-  const listRef = useRef<HTMLDivElement>(null);
-  // The row that moves into the removed project's place: the next one, or the previous one.
-  const focusRowReplacing = (projectKey: string) => {
-    const index = groups.findIndex((group) => group.projectKey === projectKey);
-    const nextKey = (groups[index + 1] ?? groups[index - 1])?.projectKey;
-    return () =>
-      nextKey === undefined
-        ? null
-        : (listRef.current?.querySelector<HTMLElement>(
-            `[data-project-key="${CSS.escape(nextKey)}"]`,
-          ) ?? null);
-  };
   const unavailable =
     scope.kind === "unavailable" ? (
       <SettingsPageContainer>
@@ -56,7 +43,7 @@ export function ProjectsSettings() {
     (scope.kind === "unavailable" &&
       (scope.reason === "project-missing" || scope.reason === "checkout-missing"));
   return (
-    <div ref={listRef} className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       {value.project && projectScope ? (
         <ProjectSettingsPanel
           projectKey={value.project}
@@ -86,7 +73,10 @@ export function ProjectsSettings() {
                           group,
                           members: group.memberProjects,
                           hasOtherMembers: false,
-                          focusAfterRemoval: focusRowReplacing(group.projectKey),
+                          focusAfterRemoval: () =>
+                            document.getElementById(
+                              nextProjectRowId(groups, group.projectKey) ?? "",
+                            ),
                         })
                       }
                     />

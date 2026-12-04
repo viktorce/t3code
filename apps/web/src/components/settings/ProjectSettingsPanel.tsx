@@ -36,11 +36,7 @@ import {
 } from "./ProjectFaviconPickerDialog";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
-import {
-  PROJECT_CHECKOUTS_TARGET_ID,
-  projectRemovalLabel,
-  type ProjectRemovalRequest,
-} from "./ProjectRemovalDialog";
+import { projectRemovalLabel, type ProjectRemovalRequest } from "./ProjectRemovalDialog";
 import {
   defaultProjectIcon,
   hasDefaultProjectIcon,
@@ -49,7 +45,7 @@ import {
 } from "./ProjectSettingsPanel.logic";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
-import { PROJECT_LIST_TARGET_ID, projectRowTargetId } from "./SettingsScopeNotice";
+import { nextProjectRowId, PROJECT_LIST_ID } from "./SettingsScopeNotice";
 
 const ProjectIconPickerDialog = lazy(() =>
   import("./ProjectIconPickerDialog").then((module) => ({
@@ -198,11 +194,8 @@ export function ProjectSettingsPanel({
           ),
         )
       : undefined;
-  // A new search remounts the settings content, so a removal that regroups this project would
-  // lose its dialog; the redirect waits until the dialog closes, then hands focus to the
-  // surviving checkouts since the dialog's opener left with the old page.
-  const [heldForRemoval, setHeldForRemoval] = useState(false);
-  if (successor && removalOpen && !heldForRemoval) setHeldForRemoval(true);
+  // A new search remounts the settings content, so redirecting while a removal regroups this
+  // project would lose its dialog.
   if (successor && !removalOpen) {
     return (
       <Navigate
@@ -212,9 +205,6 @@ export function ProjectSettingsPanel({
           machine: environmentId ?? undefined,
           checkout: checkoutKey ?? undefined,
         }}
-        {...(heldForRemoval
-          ? { hash: PROJECT_CHECKOUTS_TARGET_ID, state: { settingsTargetHighlight: false } }
-          : {})}
         replace
         hashScrollIntoView={false}
       />
@@ -244,15 +234,13 @@ export function ProjectSettingsPanel({
     environmentId: members[0]!.environmentId,
     id: members[0]!.id,
   };
-  const index = groups.indexOf(selected);
-  const nextGroup = groups[index + 1] ?? groups[index - 1];
   return (
     <ProjectDetail
       key={`${selected.projectKey}:${environmentId ?? "all"}:${checkoutKey ?? "all"}`}
       group={scopedGroup}
       allMembers={selected.memberProjects}
       hasOtherMembers={members.length < selected.memberProjects.length}
-      nextProjectKey={nextGroup?.projectKey ?? null}
+      removalFocusId={nextProjectRowId(groups, selected.projectKey) ?? PROJECT_LIST_ID}
       onRemove={onRemove}
     />
   );
@@ -262,15 +250,15 @@ function ProjectDetail({
   group,
   allMembers,
   hasOtherMembers,
-  nextProjectKey,
+  removalFocusId,
   onRemove,
 }: {
   group: SidebarProjectSnapshot;
   /** Pin and archive belong to the whole project, even when one machine is picked. */
   allMembers: ReadonlyArray<SidebarProjectGroupMember>;
   hasOtherMembers: boolean;
-  /** The list row that takes this project's place once it is removed. */
-  nextProjectKey: string | null;
+  /** Takes focus in the project list once this project is removed. */
+  removalFocusId: string;
   onRemove: (request: ProjectRemovalRequest) => void;
 }) {
   const navigate = useNavigate({ from: "/settings" });
@@ -367,11 +355,7 @@ function ProjectDetail({
             hasOtherMembers
               ? { project: group.projectKey, machine: undefined, checkout: undefined }
               : { project: undefined, machine, checkout: undefined },
-          hash: hasOtherMembers
-            ? PROJECT_CHECKOUTS_TARGET_ID
-            : nextProjectKey
-              ? projectRowTargetId(nextProjectKey)
-              : PROJECT_LIST_TARGET_ID,
+          hash: hasOtherMembers ? "project-checkouts" : removalFocusId,
           hashScrollIntoView: false,
           state: { settingsTargetHighlight: false },
           replace: true,
@@ -384,23 +368,22 @@ function ProjectDetail({
     if (members) members.push(member);
     else checkoutsByEnvironment.set(member.environmentId, [member]);
   }
-  const listedCheckouts = [...checkoutsByEnvironment.values()].flat();
   const removeCheckout = (member: SidebarProjectGroupMember) => {
-    const index = listedCheckouts.indexOf(member);
-    const next = listedCheckouts[index + 1] ?? listedCheckouts[index - 1];
+    const listed = [...checkoutsByEnvironment.values()].flat();
+    const index = listed.indexOf(member);
+    // Only offered beside other checkouts, so there is always a neighbor.
+    const next = (listed[index + 1] ?? listed[index - 1])!;
     onRemove({
       group,
       members: [member],
       hasOtherMembers,
       // The neighbor's Remove button, or its grouping rule once it is the last checkout.
       focusAfterRemoval: () =>
-        next
-          ? ([
-              ...document.querySelectorAll<HTMLElement>(
-                `[data-checkout="${CSS.escape(next.physicalProjectKey)}"] button:not(:disabled)`,
-              ),
-            ].at(-1) ?? null)
-          : null,
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            `[data-checkout="${CSS.escape(next.physicalProjectKey)}"] button:enabled`,
+          ),
+        ].at(-1),
     });
   };
   // A lone checkout is removed from the Danger section, but it still needs its grouping
@@ -434,7 +417,7 @@ function ProjectDetail({
     </div>
   );
   const checkoutChoices = (
-    <SettingsSection id={PROJECT_CHECKOUTS_TARGET_ID} title="Checkouts">
+    <SettingsSection id="project-checkouts" title="Checkouts">
       <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
         Grouping rule decides how each checkout joins project groups in the sidebar. Changing it can
         move a checkout to a different project.
