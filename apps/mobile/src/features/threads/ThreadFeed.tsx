@@ -2794,9 +2794,7 @@ function renderFeedEntry(
               environmentId={props.environmentId}
               citationSource={{ threadId: props.threadId, messageId: message.id }}
               onCiteAssistantText={props.onCiteAssistantText}
-              onReplyToResponse={
-                props.onReplyToResponse && !message.streaming ? props.onReplyToResponse : undefined
-              }
+              onReplyToResponse={message.streaming ? undefined : props.onReplyToResponse}
               markdownStyles={styles}
               linkHandlers={props.markdownLinkHandlers}
               reply={message.projectedItem}

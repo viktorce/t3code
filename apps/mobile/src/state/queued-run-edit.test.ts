@@ -3,19 +3,18 @@ import { Atom } from "effect/reactivity";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   formatComposerContextReference,
-  responseContextRecord,
   restoreAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
 import { withReplyMessage } from "../lib/composerContext";
+import { makeReplyFixture } from "../test-fixtures";
 import {
   ChatAttachmentId,
   ComposerContextId,
-  EnvironmentId,
   MessageId,
+  EnvironmentId,
+  ThreadId,
   ProviderInstanceId,
   RunId,
-  ThreadId,
-  TurnItemId,
   type ChatAttachment,
   type OrchestrationMessageContext,
 } from "@t3tools/contracts";
@@ -337,21 +336,7 @@ describe("beginQueuedRunEdit", () => {
 
   it("extracts a reply into the edit banner and recovers a changed reply when its run starts", async () => {
     await waitForComposerDraftsLoaded();
-    const reply = responseContextRecord({
-      citation: {
-        version: 1,
-        environmentId: EnvironmentId.make("env-exit"),
-        threadId: ThreadId.make("thread-reply"),
-        messageId: MessageId.make("assistant-1"),
-        text: "Done.",
-        start: 0,
-        end: 5,
-        prefix: "",
-        suffix: "",
-      },
-      itemId: TurnItemId.make("item-1"),
-      subagents: [],
-    });
+    const reply = makeReplyFixture();
     const threadKey = "env-exit:thread-reply";
     const runId = RunId.make("run-1");
     const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([

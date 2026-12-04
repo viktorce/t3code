@@ -17,10 +17,8 @@ import {
   type RuntimeMode,
   type ServerConfig,
 } from "@t3tools/contracts";
-import {
-  formatComposerContextReference,
-  responseContextRecord,
-} from "@t3tools/shared/composerContextReferences";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { makeReplyFixture } from "../test-fixtures";
 import {
   v2Now,
   v2Projection,
@@ -260,29 +258,8 @@ import { abortComposerDraftOperations } from "./composerDraftOperations";
 
 const NO_SIDE_CHATS = { startSideChat: async () => false };
 
-function pendingReply() {
-  const replyTo = responseContextRecord({
-    citation: {
-      version: 1,
-      environmentId: EnvironmentId.make("secondary"),
-      threadId: ThreadId.make("thread"),
-      messageId: MessageId.make("assistant"),
-      text: "First answer",
-      start: 0,
-      end: 12,
-      prefix: "",
-      suffix: "",
-    },
-    itemId: TurnItemId.make("reply"),
-    subagents: [],
-  });
-  const reference = formatComposerContextReference({
-    kind: "response",
-    contextId: replyTo.contextId,
-    label: replyTo.label,
-  });
-  return { replyTo, reference };
-}
+const replyTo = makeReplyFixture();
+const reference = formatComposerContextReference(replyTo);
 
 beforeEach(() => {
   state.grantedEnvironments = new Set(["primary"]);
@@ -474,7 +451,6 @@ describe("mobile task permissions", () => {
     expect(beforeDispatch).toHaveBeenCalledWith("/clear", false);
     expect(state.setFreshPending).not.toHaveBeenCalled();
 
-    const { replyTo, reference } = pendingReply();
     state.draft = { ...state.draft, replyTo };
     expect(await useThreadComposerState(NO_SIDE_CHATS).onSendMessage()).toBe("message");
     expect(state.enqueue).toHaveBeenCalledExactlyOnceWith(
@@ -485,7 +461,6 @@ describe("mobile task permissions", () => {
 
   it("runs /feedback with a pending reply and keeps the reply for the next message", async () => {
     state.grantedEnvironments.add("secondary");
-    const { replyTo } = pendingReply();
     state.draft = { ...state.draft, text: "/feedback demo", replyTo };
     expect(await useThreadComposerState(NO_SIDE_CHATS).onSendMessage()).toBeNull();
     expect(state.feedback).toHaveBeenCalledExactlyOnceWith({
@@ -503,7 +478,6 @@ describe("mobile task permissions", () => {
 
   it("hands a pending reply to an approval as added context and keeps it when refused", async () => {
     state.grantedEnvironments.add("secondary");
-    const { replyTo } = pendingReply();
     state.draft = { ...state.draft, replyTo };
     const refuse = vi.fn(async () => false);
     expect(await useThreadComposerState(NO_SIDE_CHATS).onSendMessage(undefined, refuse)).toBeNull();
@@ -630,7 +604,6 @@ describe("mobile task permissions", () => {
       ...state.serverConfig,
       environment: { capabilities: { sideChats: true } },
     } as ServerConfig;
-    const { replyTo, reference } = pendingReply();
     state.draft = { ...state.draft, text: "/side", replyTo };
     const startSideChat = vi.fn(async () => false);
     state.mergeDraft.mockResolvedValueOnce(undefined);
@@ -666,7 +639,6 @@ describe("mobile task permissions", () => {
 
   it("attaches a pending reply on send and restores it if enqueue fails", async () => {
     state.grantedEnvironments.add("secondary");
-    const { replyTo, reference } = pendingReply();
     state.draft = { ...state.draft, text: "Follow up", replyTo };
     const composer = useThreadComposerState(NO_SIDE_CHATS);
 

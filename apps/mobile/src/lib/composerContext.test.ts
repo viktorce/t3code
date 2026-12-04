@@ -4,7 +4,6 @@ import {
   EnvironmentId,
   MessageId,
   ThreadId,
-  TurnItemId,
   type OrchestrationMessageContext,
   type ServerProviderSkill,
 } from "@t3tools/contracts";
@@ -16,9 +15,9 @@ import {
   collectComposerContextReferences,
   formatComposerContextReference,
   projectComposerContextForProvider,
-  responseContextRecord,
 } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
+import { makeReplyFixture } from "../test-fixtures";
 import {
   assistantCitationDraftWithinLimit,
   collectComposerModelTokens,
@@ -423,24 +422,8 @@ describe("host context compatibility", () => {
   });
 
   it("builds a reply message once and extracts only a leading reply reference", () => {
-    const makeReply = (messageId: string, text: string) =>
-      responseContextRecord({
-        citation: {
-          version: 1,
-          environmentId: EnvironmentId.make("env-1"),
-          threadId: ThreadId.make("thread-1"),
-          messageId: MessageId.make(messageId),
-          text,
-          start: 0,
-          end: text.length,
-          prefix: "",
-          suffix: "",
-        },
-        itemId: TurnItemId.make(`item-${messageId}`),
-        subagents: [],
-      });
-    const first = makeReply("assistant-1", "First answer");
-    const second = makeReply("assistant-2", "Second answer");
+    const first = makeReplyFixture();
+    const second = makeReplyFixture("assistant-2", "Second answer");
 
     const single = withReplyMessage(
       "Follow up",
@@ -449,18 +432,10 @@ describe("host context compatibility", () => {
     );
     expect(single).toEqual({
       text: `[First answer](t3-context://v1/response/${first.contextId}) Follow up`,
-      context: { version: 1, records: [terminal, first, annotation] },
+      context: { version: 1, records: [first, terminal, annotation] },
     });
     expect(withReplyMessage(single.text, single.context, first)).toEqual(single);
-    const file = { ...image, kind: "file" as const, contextId: ComposerContextId.make("file-1") };
-    for (const attachment of [image, file]) {
-      expect(
-        withReplyMessage("Look", { version: 1, records: [terminal, attachment] }, first).context
-          ?.records,
-      ).toEqual([terminal, first, attachment]);
-    }
 
-    // Records hold [second, first] (inline conflict merged before send), while [first] leads text.
     const inlineSecond = withReplyMessage("More", undefined, second);
     const sent = withReplyMessage(inlineSecond.text, inlineSecond.context, first);
     expect(extractReplyFromMessage(sent.text, sent.context)).toEqual({

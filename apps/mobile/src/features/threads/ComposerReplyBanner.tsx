@@ -1,10 +1,10 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { useGT } from "gt-react-native";
 import Animated, { FadeInDown, FadeOut } from "react-native-reanimated";
 
 import { Notice } from "../../components/ui/Notice";
-import { scopedThreadKey } from "../../lib/scopedEntities";
-import { setComposerDraftReplyTo, useComposerDraftReplyTo } from "../../state/use-composer-drafts";
+import { setComposerDraftReplyTo, useComposerDraft } from "../../state/use-composer-drafts";
 import { requestThreadMessageJump } from "./threadMessageJump";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
@@ -16,26 +16,9 @@ export function ComposerReplyBanner(props: {
 }) {
   const gt = useGT();
   const openLinkedThread = useOpenLinkedThread();
-  const replyTo = useComposerDraftReplyTo(props.draftKey);
-  if (replyTo === null) return null;
-
-  const subagentTitles = replyTo.subagents?.length
-    ? replyTo.subagents.map((subagent) => subagent.title).join(", ")
-    : null;
-  const title = subagentTitles
-    ? gt("Replying to {titles}", { titles: subagentTitles })
-    : gt("Replying to", { $context: "banner title; the message being replied to follows" });
-  const body = assistantCitationLabel(replyTo.citation);
-  const accessibilityLabel = subagentTitles
-    ? gt("Replying to {titles}: {preview}", {
-        titles: subagentTitles,
-        preview: body,
-        $context: "button accessibility label; jumps to the response being replied to",
-      })
-    : gt("Replying to: {preview}", {
-        preview: body,
-        $context: "button accessibility label; jumps to the response being replied to",
-      });
+  const { replyTo } = useComposerDraft(props.draftKey);
+  if (!replyTo) return null;
+  const titles = replyTo.subagents?.map((subagent) => subagent.title).join(", ");
 
   return (
     <Animated.View
@@ -44,22 +27,22 @@ export function ComposerReplyBanner(props: {
       exiting={FadeOut.duration(120)}
     >
       <Notice
-        message={body}
+        message={assistantCitationLabel(replyTo.citation)}
         icon="arrowshape.turn.up.left"
         floating
         action={{
-          title,
-          accessibilityLabel,
+          title: titles
+            ? gt("Replying to {titles}", { titles })
+            : gt("Replying to", { $context: "banner title; the message being replied to follows" }),
           onPress: () => {
-            const responseThreadKey = scopedThreadKey(
-              replyTo.citation.environmentId,
-              replyTo.citation.threadId,
-            );
+            const responseThreadKey = scopedThreadKey(replyTo.citation);
             requestThreadMessageJump(responseThreadKey, replyTo.citation.messageId);
             if (responseThreadKey !== props.threadKey) openLinkedThread(replyTo.citation);
           },
         }}
-        onDismiss={props.disabled ? undefined : () => setComposerDraftReplyTo(props.draftKey, null)}
+        onDismiss={
+          props.disabled ? undefined : () => setComposerDraftReplyTo(props.draftKey, undefined)
+        }
         dismissLabel={gt("Cancel reply")}
       />
     </Animated.View>

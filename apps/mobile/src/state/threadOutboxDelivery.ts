@@ -523,12 +523,9 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
       }
       stampRecoveryDraftProject(queuedMessage, draftKey);
       // The merge publishes even when persisting it fails, so the rollback is captured either way.
-      const extracted = extractReplyFromMessage(queuedMessage.text, queuedMessage.context);
       yield* storage("restore-to-draft", queuedMessage.messageId, () =>
         mergeComposerDraftContent(draftKey, {
-          text: extracted.text,
-          context: extracted.context,
-          ...(extracted.replyTo ? { replyTo: extracted.replyTo } : {}),
+          ...extractReplyFromMessage(queuedMessage.text, queuedMessage.context),
           attachments: queuedMessage.attachments,
         }),
       ).pipe(

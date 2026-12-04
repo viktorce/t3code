@@ -362,17 +362,11 @@ export function createComposerDraftContextHistory() {
 
 export function setComposerDraftReplyTo(
   draftKey: string,
-  replyTo: ResponseContextRecord | null,
+  replyTo: ResponseContextRecord | undefined,
 ): void {
-  updateComposerDrafts((current) => {
-    const existing = normalizeDraft(current[draftKey]);
-    if (replyTo === null && existing.replyTo === undefined) return current;
-    if (replyTo !== null) {
-      return withComposerDraft(current, draftKey, { ...existing, replyTo });
-    }
-    const { replyTo: _replyTo, ...rest } = existing;
-    return withComposerDraft(current, draftKey, rest);
-  });
+  updateComposerDrafts((current) =>
+    withComposerDraft(current, draftKey, { ...normalizeDraft(current[draftKey]), replyTo }),
+  );
 }
 
 export function setComposerDraftContext(
@@ -794,7 +788,6 @@ export function decodePersistedComposerState(value: unknown): {
             isNewTaskDraftKey(key) &&
               draft.modelSelection &&
               draft.text.length === 0 &&
-              draft.replyTo === undefined &&
               draft.attachments.length === 0 &&
               draft.runtimeMode === undefined &&
               draft.interactionMode === undefined &&
@@ -1369,7 +1362,7 @@ export async function restoreCloudComposerDrafts(accountId: string): Promise<voi
             ...existing,
             text,
             context: mergeReferencedComposerContext(text, incoming.context, existing.context),
-            ...(incoming.replyTo ? { replyTo: incoming.replyTo } : {}),
+            replyTo: incoming.replyTo,
             // A concurrent import must not lose files, even above the send limit.
             attachments: [
               ...existing.attachments,
@@ -1823,23 +1816,11 @@ function mergeReferencedComposerContext(
  */
 function mergeIncomingReply(
   existingReplyTo: ResponseContextRecord | undefined,
-  incoming: {
-    readonly text: string;
-    readonly context?: OrchestrationMessageContext;
-    readonly replyTo?: ResponseContextRecord;
-  },
+  incoming: Pick<ComposerDraftContent, "text" | "context" | "replyTo">,
 ) {
-  const conflict =
-    existingReplyTo !== undefined &&
-    incoming.replyTo !== undefined &&
-    existingReplyTo.contextId !== incoming.replyTo.contextId;
-  const merged = conflict
-    ? withReplyMessage(incoming.text, incoming.context, incoming.replyTo)
-    : { text: incoming.text, context: incoming.context };
-  return {
-    ...merged,
-    replyTo: existingReplyTo ?? incoming.replyTo,
-  };
+  const replyTo = existingReplyTo ?? incoming.replyTo;
+  const inline = incoming.replyTo?.contextId === replyTo?.contextId ? undefined : incoming.replyTo;
+  return { ...withReplyMessage(incoming.text, incoming.context, inline), replyTo };
 }
 
 export function mergeComposerDraftContentState(
@@ -1866,7 +1847,6 @@ export function mergeComposerDraftContentState(
   const incoming = mergeIncomingReply(existing.replyTo, content);
   const text = mergeComposerDraftText(existing.text, incoming.text);
   const context = mergeReferencedComposerContext(text, existing.context, incoming.context);
-  const replyTo = incoming.replyTo;
   const importedShareIds = content.sourceShareId
     ? [...(existing.importedShareIds ?? []), content.sourceShareId]
     : existing.importedShareIds;
@@ -1874,7 +1854,7 @@ export function mergeComposerDraftContentState(
     text === existing.text &&
     attachments.length === existing.attachments.length &&
     incoming.context === undefined &&
-    replyTo === existing.replyTo &&
+    incoming.replyTo === existing.replyTo &&
     importedShareIds === existing.importedShareIds
   ) {
     return current;
@@ -1891,7 +1871,7 @@ export function mergeComposerDraftContentState(
         text,
         attachments,
         context,
-        ...(replyTo ? { replyTo } : {}),
+        replyTo: incoming.replyTo,
         ...(importedShareIds ? { importedShareIds } : {}),
       },
       content.sourceShareId ? attachments.slice(existing.attachments.length) : [],
@@ -1986,13 +1966,11 @@ export function undoComposerDraftMergeState(
       : insertedText.length > 0 && existing.text.endsWith(insertedText)
         ? existing.text.slice(0, existing.text.length - insertedText.length)
         : existing.text;
-  const { replyTo: _existingReplyTo, ...existingRest } = existing;
-  const nextReplyTo = undoSetting("replyTo");
   const draft = {
-    ...existingRest,
+    ...existing,
     text,
     context: referencedComposerContext(text, existing.context),
-    ...(nextReplyTo !== undefined ? { replyTo: nextReplyTo } : {}),
+    replyTo: undoSetting("replyTo"),
     attachments: existing.attachments.filter(
       (attachment) => !insertedAttachmentIds.has(attachment.id),
     ),
@@ -2285,24 +2263,6 @@ export function useComposerDraftSettings(draftKey: string | null): ComposerDraft
     ensureComposerDraftsLoaded();
   }, []);
   return settings;
-}
-
-const composerDraftReplyToAtom = Atom.family((draftKey: string) =>
-  Atom.make(
-    (get): ResponseContextRecord | null => get(composerDraftAtom(draftKey)).replyTo ?? null,
-  ),
-);
-const EMPTY_DRAFT_REPLY_TO_ATOM = Atom.make<ResponseContextRecord | null>(null);
-
-export function useComposerDraftReplyTo(draftKey: string | null): ResponseContextRecord | null {
-  const replyTo = useAtomValue(
-    draftKey ? composerDraftReplyToAtom(draftKey) : EMPTY_DRAFT_REPLY_TO_ATOM,
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts loading persisted composer drafts from native storage on first use
-  useEffect(() => {
-    ensureComposerDraftsLoaded();
-  }, []);
-  return replyTo;
 }
 
 export function useComposerDraft(draftKey: string | null): ComposerDraft {

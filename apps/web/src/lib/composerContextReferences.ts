@@ -78,12 +78,7 @@ export function appendInlineContextReference(
   return insertInlineContextReference(prompt, prompt.length, reference).prompt;
 }
 
-export function removeInlineContextReference(
-  prompt: string,
-  contextId: string,
-): { prompt: string; cursor: number } {
-  return removeComposerContextReference(prompt, contextId);
-}
+export { removeComposerContextReference as removeInlineContextReference };
 
 export function ensureInlineContextReferences(
   prompt: string,

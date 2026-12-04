@@ -1,9 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { deriveReportedModelSelection } from "@t3tools/client-runtime/state/thread-execution";
-import {
-  deriveResponseSubagents,
-  type ResponseSubagent,
-} from "@t3tools/client-runtime/state/thread-subagents";
+import { deriveResponseSubagents } from "@t3tools/client-runtime/state/thread-subagents";
 
 import { appAtomRegistry } from "./atom-registry";
 import type {
@@ -346,10 +343,7 @@ export function useThreadReportedModelSelection(ref: ScopedThreadRef | null) {
  * The subagents a response reported on, read once on demand so a feed row does not subscribe to
  * the thread for it.
  */
-export function readResponseSubagents(
-  ref: ScopedThreadRef,
-  itemId: TurnItemId,
-): ReadonlyArray<ResponseSubagent> {
+export function readResponseSubagents(ref: ScopedThreadRef, itemId: TurnItemId) {
   const projection = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(ref))?.projection;
   return deriveResponseSubagents(
     projection,

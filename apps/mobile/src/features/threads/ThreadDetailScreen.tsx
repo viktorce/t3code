@@ -1927,10 +1927,7 @@ function ThreadDetailBody(
                         ) : null}
                       </Animated.View>
                     ) : null}
-                    {!props.draftMode &&
-                    !isProviderSubagent &&
-                    !composerSlotHidden &&
-                    props.composerDraftKey !== null ? (
+                    {!composerSlotHidden && props.composerDraftKey !== null ? (
                       <ComposerReplyBanner
                         draftKey={props.composerDraftKey}
                         threadKey={selectedThreadKey}

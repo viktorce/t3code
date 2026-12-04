@@ -148,13 +148,6 @@ interface SubagentChild {
   readonly title: string | null | undefined;
 }
 
-export interface ResponseSubagent {
-  readonly threadId: ThreadId;
-  readonly title: string;
-  /** Set when the task ran on a linked environment, which holds its thread. */
-  readonly environmentId?: EnvironmentId;
-}
-
 /**
  * The subagents a response reported on. A result reaches the thread as a message from the
  * subagent's thread or as a completion notice, at the start of a run or steered into one, so the
@@ -166,7 +159,7 @@ export function deriveResponseSubagents(
   environmentId: EnvironmentId,
   itemId: TurnItemId,
   readThreadTitle: (ref: ScopedThreadRef) => string | null | undefined,
-): ReadonlyArray<ResponseSubagent> {
+): ReadonlyArray<SubagentChild & { readonly title: string }> {
   if (!projection) return [];
   const items = projection.visibleTurnItems;
   const isInput = (index: number) => {
@@ -190,12 +183,8 @@ export function deriveResponseSubagents(
       local.set(childThreadId, child);
     } else if (remote) {
       // A task sent to a linked environment has no thread here; its thread lives there.
-      const { threadId, environmentId: remoteEnvironmentId } = remote;
-      byTask.set(taskId, {
-        threadId,
-        environmentId: remoteEnvironmentId,
-        title: title ?? remote.title,
-      });
+      const { threadId, environmentId } = remote;
+      byTask.set(taskId, { threadId, environmentId, title: title ?? remote.title });
     }
   };
   for (const { item } of items) {

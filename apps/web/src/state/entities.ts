@@ -28,10 +28,7 @@ import type {
   TurnItemId,
 } from "@t3tools/contracts";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
-import {
-  deriveResponseSubagents,
-  type ResponseSubagent,
-} from "@t3tools/client-runtime/state/thread-subagents";
+import { deriveResponseSubagents } from "@t3tools/client-runtime/state/thread-subagents";
 import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "./projects";
@@ -491,10 +488,7 @@ export function useThreadRelationshipShells(
  * The subagents a response reported on, read once on demand so a timeline row does not subscribe
  * to the thread for it.
  */
-export function readResponseSubagents(
-  ref: ScopedThreadRef,
-  itemId: TurnItemId,
-): ReadonlyArray<ResponseSubagent> {
+export function readResponseSubagents(ref: ScopedThreadRef, itemId: TurnItemId) {
   const projection = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(ref))?.projection;
   return deriveResponseSubagents(
     projection,

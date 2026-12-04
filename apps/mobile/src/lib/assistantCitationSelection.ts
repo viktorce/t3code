@@ -29,10 +29,9 @@ function renderedText(
     (node.type === "code" && node.lang === "mermaid")
   )
     return "";
-  if (node.type === "code") {
-    const code = restoreMath(node.value);
-    const title = includeFenceTitle ? extractFenceTitle(node.meta ?? undefined) : null;
-    return title ? (code ? `${title}\n${code}` : title) : code;
+  if (node.type === "code" && includeFenceTitle) {
+    const title = extractFenceTitle(node.meta ?? undefined);
+    if (title) return `${title}\n${restoreMath(node.value)}`;
   }
   if ("value" in node) return restoreMath(node.value);
   if ("children" in node) {
@@ -79,22 +78,13 @@ function citationText(markdown: string, includeFenceTitle: boolean): string {
 
 function citationSegments(
   markdown: string,
-  options?: {
-    readonly path?: string;
-    readonly definitions?: ReadonlyArray<string>;
-    readonly includeFenceTitle?: boolean;
-  },
+  includeFenceTitle: boolean,
+  path = "",
+  definitions = markdownReferenceDefinitions(markdown),
 ): Array<{ path: string; text: string }> {
-  const path = options?.path ?? "";
-  const definitions = options?.definitions ?? markdownReferenceDefinitions(markdown);
-  const includeFenceTitle = options?.includeFenceTitle ?? false;
   return splitMarkdownDetails(markdown).flatMap((block, index) => {
     if (block.kind === "details")
-      return citationSegments(block.body, {
-        path: `${path}${index}/`,
-        definitions,
-        includeFenceTitle,
-      });
+      return citationSegments(block.body, includeFenceTitle, `${path}${index}/`, definitions);
     return splitCodexArtifactTemplateMarkdown(block.markdown).flatMap((segment, segmentIndex) =>
       segment.kind === "markdown"
         ? [
@@ -124,7 +114,9 @@ export function collectMobileAssistantTextSelectors(markdown: string, path: stri
   if (!text.trim()) return [];
   const normalize = (value: string) => value.replace(/\s+/g, " ");
   const quote = normalize(text);
-  const segments = citationSegments(markdown).filter((segment) => segment.text.trim().length > 0);
+  const segments = citationSegments(markdown, false).filter(
+    (segment) => segment.text.trim().length > 0,
+  );
   const segmentIndex = segments.findIndex((segment) => segment.path === path);
   const segment = segments[segmentIndex];
   if (!segment) return [];
@@ -147,7 +139,7 @@ export function collectMobileAssistantTextSelectors(markdown: string, path: stri
 }
 
 export function captureMobileAssistantMessageOpening(markdown: string) {
-  const rendered = citationSegments(markdown, { includeFenceTitle: true })
+  const rendered = citationSegments(markdown, true)
     .map((segment) => segment.text)
     .filter((text) => text.trim().length > 0)
     .join("\n");

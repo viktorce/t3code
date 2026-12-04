@@ -50,13 +50,10 @@ export async function editPendingThreadMessage(message: QueuedThreadMessage): Pr
     if (attachmentIds.size > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
       throw new Error(m(msg("Remove attachments from the composer before editing this message.")));
     }
-    const extracted = extractReplyFromMessage(message.text, message.context);
     try {
       await mergeComposerDraftContent(draftKey, {
         ...message,
-        text: extracted.text,
-        context: extracted.context,
-        ...(extracted.replyTo ? { replyTo: extracted.replyTo } : {}),
+        ...extractReplyFromMessage(message.text, message.context),
       });
     } finally {
       rollback = { snapshot, merged: getComposerDraftSnapshot(draftKey) };

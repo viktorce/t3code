@@ -9,7 +9,6 @@ import {
   type ResponseContextRecord,
   type ScopedThreadRef,
   type ThreadContextRecord,
-  type ThreadId,
 } from "@t3tools/contracts";
 
 import type { Nodes } from "mdast";
@@ -96,14 +95,6 @@ export function isResponseContextRecord(
   return record.kind === "response" && "citation" in record;
 }
 
-export function responseContextReference(record: ResponseContextRecord): {
-  kind: "response";
-  contextId: ComposerContextId;
-  label: string;
-} {
-  return { kind: "response", contextId: record.contextId, label: record.label };
-}
-
 function responseContextLabel(text: string): string {
   const last = text.charCodeAt(RESPONSE_LABEL_MAX_CHARS - 1);
   const end =
@@ -114,11 +105,7 @@ function responseContextLabel(text: string): string {
 /** One record per response, so replying to it again reuses the same reference. */
 export function responseContextRecord(
   input: Pick<ResponseContextRecord, "citation" | "itemId"> & {
-    readonly subagents: ReadonlyArray<{
-      readonly threadId: ThreadId;
-      readonly title: string;
-      readonly environmentId?: EnvironmentId;
-    }>;
+    readonly subagents: NonNullable<ResponseContextRecord["subagents"]>;
   },
 ): ResponseContextRecord {
   return {
@@ -146,7 +133,7 @@ export function withReplyReference(prompt: string, replyTo: ResponseContextRecor
     !collectComposerContextReferences(prompt).some(
       (occurrence) => occurrence.contextId === replyTo.contextId,
     )
-    ? `${formatComposerContextReference(responseContextReference(replyTo))} ${prompt}`
+    ? `${formatComposerContextReference(replyTo)} ${prompt}`
     : prompt;
 }
 

@@ -25,7 +25,6 @@ import {
   ProviderInstanceId,
   RuntimeRequestId,
   ThreadId,
-  TurnItemId,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ShellSnapshot,
   type ModelSelection,
@@ -184,8 +183,8 @@ import type { DraftComposerAttachment } from "../lib/composerImages";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
-  responseContextRecord,
 } from "@t3tools/shared/composerContextReferences";
+import { makeReplyFixture } from "../test-fixtures";
 import { appAtomRegistry } from "./atom-registry";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import { questionAttachmentDraftKey } from "./question-attachments";
@@ -2934,29 +2933,10 @@ describe("mobile composer drafts", () => {
     expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
   });
 
-  const makeReply = (draftKey: string, messageId: string, text: string) => {
-    const [environmentId, threadId] = draftKey.split(":");
-    return responseContextRecord({
-      citation: {
-        version: 1,
-        environmentId: EnvironmentId.make(environmentId!),
-        threadId: ThreadId.make(threadId!),
-        messageId: MessageId.make(messageId),
-        text,
-        start: 0,
-        end: text.length,
-        prefix: "",
-        suffix: "",
-      },
-      itemId: TurnItemId.make(`item-${messageId}`),
-      subagents: [],
-    });
-  };
-
   it("persists, replaces, and clears pending replyTo state", () => {
     const draftKey = "reply-environment:reply-thread";
-    const first = makeReply(draftKey, "assistant-1", "First answer");
-    const second = makeReply(draftKey, "assistant-2", "Second answer");
+    const first = makeReplyFixture();
+    const second = makeReplyFixture("assistant-2", "Second answer");
 
     setComposerDraftReplyTo(draftKey, first);
     const saved = getComposerDraftSnapshot(draftKey);
@@ -2976,14 +2956,14 @@ describe("mobile composer drafts", () => {
     );
     expect(cleared[draftKey]).toBeUndefined();
 
-    setComposerDraftReplyTo(draftKey, null);
+    setComposerDraftReplyTo(draftKey, undefined);
     expect(getComposerDraftSnapshot(draftKey).replyTo).toBeUndefined();
   });
 
   it("preserves a conflicting incoming reply inline on merge and rolls it back on undo", () => {
     const draftKey = "reply-environment:reply-merge-thread";
-    const first = makeReply(draftKey, "assistant-1", "First answer");
-    const second = makeReply(draftKey, "assistant-2", "Second answer");
+    const first = makeReplyFixture();
+    const second = makeReplyFixture("assistant-2", "Second answer");
 
     const snapshot: ComposerDraft = { text: "", attachments: [] };
     const merged = mergeComposerDraftContentState({ [draftKey]: snapshot }, draftKey, {
@@ -3035,9 +3015,9 @@ describe("mobile composer drafts", () => {
     await waitForComposerDraftsLoaded();
     const plainKey = "reply-environment:cloud-plain";
     const repliedKey = "reply-environment:cloud-replied";
-    const saved = makeReply(plainKey, "assistant-1", "Saved answer");
-    const live = makeReply(repliedKey, "assistant-2", "Live answer");
-    const incoming = makeReply(repliedKey, "assistant-3", "Incoming answer");
+    const saved = makeReplyFixture("assistant-1", "Saved answer");
+    const live = makeReplyFixture("assistant-2", "Live answer");
+    const incoming = makeReplyFixture("assistant-3", "Incoming answer");
     appAtomRegistry.set(composerDraftsAtom, {
       [plainKey]: { text: "Live", attachments: [] },
       [repliedKey]: { text: "Live", attachments: [], replyTo: live },

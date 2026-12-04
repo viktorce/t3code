@@ -699,8 +699,7 @@ export function useThreadComposerState(input: {
       return null;
     }
 
-    const replyTo = draft.replyTo ?? null;
-    const messageForSend = withReplyMessage(text, draft.context, replyTo);
+    const messageForSend = withReplyMessage(text, draft.context, draft.replyTo);
     const contextBlockReason = composerContextSendBlockReason(messageForSend.context);
     if (contextBlockReason) {
       Dialog.alert(m(msg("Too much context")), contextBlockReason);
@@ -710,7 +709,11 @@ export function useThreadComposerState(input: {
     // A redirect's text answers its approval, so `/side` there is that text, not the command.
     const sideChatCommand = beforeDispatch === undefined ? parseSideChatCommand(text) : null;
     if (sideChatCommand) {
-      const sideChatMessage = withReplyMessage(sideChatCommand.prompt, draft.context, replyTo);
+      const sideChatMessage = withReplyMessage(
+        sideChatCommand.prompt,
+        draft.context,
+        draft.replyTo,
+      );
       if (sideChatUnavailableReason !== null) {
         Dialog.alert(m(msg("Side chat not started")), sideChatUnavailableReason);
       } else if (
@@ -770,7 +773,7 @@ export function useThreadComposerState(input: {
           await mergeComposerDraftContent(threadKey, {
             text: draft.text,
             context: draft.context,
-            ...(draft.replyTo ? { replyTo: draft.replyTo } : {}),
+            replyTo: draft.replyTo,
             attachments: [],
           }).catch(() => undefined);
           appendComposerDraftAttachments(threadKey, attachments, { restore: true });
@@ -794,7 +797,7 @@ export function useThreadComposerState(input: {
       thread.latestRun != null &&
       attachments.length === 0 &&
       draft.context === undefined &&
-      replyTo === null &&
+      draft.replyTo === undefined &&
       isClearComposerCommand(text)
     ) {
       setFreshSessionPending(threadKey, true);
@@ -834,7 +837,7 @@ export function useThreadComposerState(input: {
           clearDraft: () => {
             clearComposerDraftContent(threadKey);
             // The reply waits in the bar for the next message.
-            if (replyTo) setComposerDraftReplyTo(threadKey, replyTo);
+            if (draft.replyTo) setComposerDraftReplyTo(threadKey, draft.replyTo);
           },
           onUpdate: (submission) => {
             setFeedbackSubmissionsByThreadKey((current) => {
@@ -862,7 +865,7 @@ export function useThreadComposerState(input: {
     if (beforeDispatch !== undefined) {
       const response = await beforeDispatch(
         text,
-        attachments.length > 0 || draft.context !== undefined || replyTo !== null,
+        attachments.length > 0 || draft.context !== undefined || draft.replyTo !== undefined,
       );
       if (!response) return null;
       // A context paste still landing, or any draft or settings change while approvals were
@@ -948,7 +951,7 @@ export function useThreadComposerState(input: {
         void mergeComposerDraftContent(threadKey, {
           text,
           context: draft.context,
-          ...(draft.replyTo ? { replyTo: draft.replyTo } : {}),
+          replyTo: draft.replyTo,
           attachments: [],
         });
         appendComposerDraftAttachments(threadKey, attachments, { restore: true });

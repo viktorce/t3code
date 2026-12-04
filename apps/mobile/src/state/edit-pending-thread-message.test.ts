@@ -4,12 +4,12 @@ import {
   EnvironmentId,
   MessageId,
   ThreadId,
-  TurnItemId,
   type ResponseContextRecord,
 } from "@t3tools/contracts";
-import { responseContextRecord } from "@t3tools/shared/composerContextReferences";
 import { withReplyMessage } from "../lib/composerContext";
+import { makeReplyFixture } from "../test-fixtures";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
+import type { ComposerDraftContent } from "./use-composer-drafts";
 
 const state = vi.hoisted(() => ({
   dispatching: {} as Record<string, true>,
@@ -46,14 +46,7 @@ vi.mock("./thread-outbox-removal", () => ({ removeThreadOutboxMessage: state.rem
 vi.mock("./use-composer-drafts", () => ({
   waitForComposerDraftsLoaded: async () => {},
   getComposerDraftSnapshot: () => state.draft,
-  mergeComposerDraftContent: async (
-    _key: string,
-    message: {
-      readonly text: string;
-      readonly attachments: ReadonlyArray<{ id: string }>;
-      readonly replyTo?: ResponseContextRecord;
-    },
-  ) => {
+  mergeComposerDraftContent: async (_key: string, message: ComposerDraftContent) => {
     state.draft = {
       text: `${state.draft.text}\n\n${message.text}`,
       attachments: [...state.draft.attachments, ...message.attachments],
@@ -128,21 +121,7 @@ describe("editing a pending message", () => {
     expect(state.draft.text).toBe("Existing draft");
   });
   it("extracts a serialized reply into the draft's replyTo instead of leaving an inline chip", async () => {
-    const reply = responseContextRecord({
-      citation: {
-        version: 1,
-        environmentId: EnvironmentId.make("env"),
-        threadId: ThreadId.make("thread"),
-        messageId: MessageId.make("assistant-1"),
-        text: "First answer",
-        start: 0,
-        end: 12,
-        prefix: "",
-        suffix: "",
-      },
-      itemId: TurnItemId.make("item-1"),
-      subagents: [],
-    });
+    const reply = makeReplyFixture();
     const queuedReply: QueuedThreadMessage = {
       ...message,
       ...withReplyMessage("Queued follow up", undefined, reply),

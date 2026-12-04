@@ -8,7 +8,6 @@ import {
 import {
   formatComposerContextReference,
   responseContextRecord,
-  responseContextReference,
   threadContextRecord,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
@@ -1352,9 +1351,8 @@ describe("snapshotComposerSend", () => {
       itemId: TurnItemId.make("item-1"),
       subagents: [],
     });
-    const reference = responseContextReference(replyTo);
     const snapshot = snapshotComposerSend({
-      prompt: ensureInlineContextReferences("", [reference]) + " why there?",
+      prompt: ensureInlineContextReferences("", [replyTo]) + " why there?",
       images: [],
       files: [],
       terminalContexts: [],

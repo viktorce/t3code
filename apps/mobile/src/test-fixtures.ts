@@ -4,11 +4,14 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import {
   EnvironmentId,
+  MessageId,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
+import { responseContextRecord } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 
 const DEFAULT_TIMESTAMP = "2026-01-01T00:00:00.000Z";
@@ -69,4 +72,22 @@ export function makeThreadShellFixture(
     worktreePath: overrides.worktreePath,
   });
   return { ...presentThreadShell(environmentId, raw), ...overrides };
+}
+
+export function makeReplyFixture(messageId = "assistant-1", text = "First answer") {
+  return responseContextRecord({
+    citation: {
+      version: 1,
+      environmentId: EnvironmentId.make("environment-test"),
+      threadId: ThreadId.make("thread-test"),
+      messageId: MessageId.make(messageId),
+      text,
+      start: 0,
+      end: text.length,
+      prefix: "",
+      suffix: "",
+    },
+    itemId: TurnItemId.make(`item-${messageId}`),
+    subagents: [],
+  });
 }

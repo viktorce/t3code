@@ -12,10 +12,9 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-  TurnItemId,
 } from "@t3tools/contracts";
-import { responseContextRecord } from "@t3tools/shared/composerContextReferences";
 import { withReplyMessage } from "../lib/composerContext";
+import { makeReplyFixture } from "../test-fixtures";
 import { describe, expect, it } from "@effect/vitest";
 import { afterEach, beforeEach, vi } from "vite-plus/test";
 
@@ -984,27 +983,10 @@ describe("thread outbox recovery rollback", () => {
 
   it.effect("restores a rejected reply into draft.replyTo", () =>
     Effect.gen(function* () {
-      const reply = responseContextRecord({
-        citation: {
-          version: 1,
-          environmentId: EnvironmentId.make("environment-1"),
-          threadId: ThreadId.make("thread-1"),
-          messageId: MessageId.make("assistant-1"),
-          text: "First answer",
-          start: 0,
-          end: 12,
-          prefix: "",
-          suffix: "",
-        },
-        itemId: TurnItemId.make("item-1"),
-        subagents: [],
-      });
+      const reply = makeReplyFixture();
       const sent = withReplyMessage("Follow up", undefined, reply);
       const message = {
-        ...queuedMessage({
-          messageId: "message-reply-restore",
-          text: sent.text,
-        }),
+        ...queuedMessage({ messageId: "message-reply-restore", text: sent.text }),
         context: sent.context,
       };
       const threadKey = `${message.environmentId}:${message.threadId}`;

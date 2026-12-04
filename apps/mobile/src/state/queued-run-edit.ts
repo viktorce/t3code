@@ -43,7 +43,7 @@ export interface QueuedRunEdit {
   readonly runId: RunId;
   readonly messageId: MessageId;
   readonly originalText: string;
-  readonly originalReplyTo?: ResponseContextRecord | null;
+  readonly originalReplyTo?: ResponseContextRecord;
   readonly existingAttachments: ReadonlyArray<ChatAttachment>;
   readonly context?: OrchestrationMessageContext;
   /** Removing a server attachment changes the message even when the draft looks untouched. */
@@ -111,7 +111,7 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
       editDraft.text !== edit.originalText ||
       editDraft.attachments.length > 0 ||
       edit.removedExistingAttachment === true ||
-      !Equal.equals(editDraft.replyTo ?? null, edit.originalReplyTo ?? null),
+      !Equal.equals(editDraft.replyTo, edit.originalReplyTo),
     // A cleared edit has nothing to put back, so it can only be discarded.
     threadDraftEmpty:
       editRestorable &&
@@ -127,7 +127,7 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
       text: recoveredText,
       attachments: editDraft.attachments,
       ...(editDraft.context ? { context: editDraft.context } : {}),
-      ...(editDraft.replyTo ? { replyTo: editDraft.replyTo } : {}),
+      replyTo: editDraft.replyTo,
     }).catch((error: unknown) => {
       console.warn("[queued-run-edit] could not persist the recovered edit", error);
     });
@@ -155,25 +155,19 @@ export function beginQueuedRunEdit(
   // The composer moves off the thread draft, so a paste or pick still running for it is dropped.
   abortComposerDraftOperations(threadKey);
   const draftKey = queuedEditDraftKey(threadKey, edit.runId);
-  const extracted = extractReplyFromMessage(
+  const original = extractReplyFromMessage(
     stripAttachmentOnlyBootstrapPrompt(edit.originalText),
     edit.context,
   );
-  const originalText = extracted.text;
-  const originalReplyTo = extracted.replyTo ?? null;
   clearComposerDraft(draftKey);
-  setComposerDraftText(draftKey, originalText);
+  setComposerDraftText(draftKey, original.text);
   if (edit.modelSelection && !edit.followsThreadSelection)
     updateComposerDraftSettings(draftKey, { modelSelection: edit.modelSelection });
-  setComposerDraftContext(draftKey, extracted.context);
-  if (originalReplyTo) setComposerDraftReplyTo(draftKey, originalReplyTo);
+  setComposerDraftContext(draftKey, original.context);
+  if (original.replyTo) setComposerDraftReplyTo(draftKey, original.replyTo);
   queuedRunEdits.begin(
     threadKey,
-    {
-      ...edit,
-      originalText,
-      ...(originalReplyTo ? { originalReplyTo } : {}),
-    },
+    { ...edit, originalText: original.text, originalReplyTo: original.replyTo },
     { runs, onRunLeftQueue: exitQueuedRunEdit },
   );
 }

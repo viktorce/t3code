@@ -10,8 +10,7 @@ import { GlassSurface } from "./GlassSurface";
 export function Notice(props: {
   readonly message: string;
   readonly action?: {
-    readonly title?: string;
-    readonly accessibilityLabel: string;
+    readonly title: string;
     readonly onPress: () => void;
   };
   readonly tone?: "default" | "danger";
@@ -49,30 +48,17 @@ export function Notice(props: {
       {props.action ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={props.action.accessibilityLabel}
           onPress={props.action.onPress}
           className="min-w-0 flex-1 active:opacity-70"
         >
-          {props.action.title ? (
-            <AppText
-              textRole="caption"
-              className={cn(
-                "font-t3-medium",
-                danger ? "text-danger-foreground" : "text-foreground-muted",
-              )}
-              numberOfLines={1}
-            >
-              {props.action.title}
-            </AppText>
-          ) : null}
           <AppText
-            textRole="footnote"
-            numberOfLines={2}
-            className={cn(
-              danger ? "text-danger-foreground" : "text-foreground",
-              !props.floating && "font-t3-medium",
-            )}
+            textRole="caption"
+            className="font-t3-medium text-foreground-muted"
+            numberOfLines={1}
           >
+            {props.action.title}
+          </AppText>
+          <AppText textRole="footnote" numberOfLines={2} className="text-foreground">
             {props.message}
           </AppText>
         </Pressable>
