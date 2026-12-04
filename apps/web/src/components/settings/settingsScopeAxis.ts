@@ -60,14 +60,16 @@ export function settingsScopeReconnectMessage(
 function settingsScopeProjectMachines(
   group: SidebarProjectSnapshot,
   environments: readonly ScopeEnvironment[],
+  machine: string | undefined,
 ) {
-  const machines = group.memberProjects.map((member) => {
+  const machines = group.memberProjects.flatMap((member) => {
+    if (machine && member.environmentId !== machine) return [];
     const environment = environments.find((entry) => entry.environmentId === member.environmentId);
     return environment
       ? settingsScopeEnvironmentLabel(environment, environments)
       : (member.environmentLabel ?? member.environmentId);
   });
-  return Array.from(new Set(machines));
+  return Array.from(new Set(machines)).join(", ");
 }
 
 // Where a project lives on the chosen environment, or on all of them. The other checkouts are
@@ -104,17 +106,7 @@ export function settingsScopeProjectDistinction(
   const sameName = settingsScopeSameNameProjects(group, groups);
   if (sameName.length === 0) return null;
   const machinesOf = (candidate: SidebarProjectSnapshot) =>
-    settingsScopeProjectMachines(
-      machine
-        ? {
-            ...candidate,
-            memberProjects: candidate.memberProjects.filter(
-              (member) => member.environmentId === machine,
-            ),
-          }
-        : candidate,
-      environments,
-    ).join(", ");
+    settingsScopeProjectMachines(candidate, environments, machine);
   const machines = machinesOf(group);
   return sameName.some((other) => machinesOf(other) === machines)
     ? settingsScopeProjectPath(group, machine)

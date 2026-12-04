@@ -58,12 +58,11 @@ import {
   type SettingsSearchItem,
 } from "./settingsSearch";
 import { useAvailableSettingsSearchItems } from "./useAvailableSettingsSearchItems";
-import { validateSettingsScopeSearch } from "./settingsScope";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { useAllEnvironmentShellsBootstrapped } from "../../state/entities";
 import { projectListSearch } from "./settingsScopeNavigation";
 import { useSettingsSectionNavigation } from "./useSettingsSectionNavigation";
-import { requestWorkspaceFocus, workspaceAreaProps } from "../../lib/workspaceFocus";
+import { workspaceAreaProps } from "../../lib/workspaceFocus";
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
   [
@@ -136,11 +135,10 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const navArea = workspaceAreaProps("settings-nav", 0, "Settings sections");
   const navigate = useNavigate();
   const currentHash = useLocation({ select: (location) => location.hash });
-  const currentSearch = useLocation({ select: (location) => location.search });
-  const scopeSearch = validateSettingsScopeSearch(currentSearch);
-  // Results for project settings name the project they open, as the palette's do.
-  const shownScope = useOptionalSettingsScope()?.scope;
+  const settingsScope = useOptionalSettingsScope();
+  const shownScope = settingsScope?.scope;
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
+  // Results for project settings name the project they open, as the palette's do.
   const resultProjectName =
     shownScope?.kind === "project" || shownScope?.kind === "checkout"
       ? shownScope.group.displayName
@@ -210,7 +208,8 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
 
   const handleSectionClick = (to: SettingsPath) => {
     // The active Projects item leaves an open project for the list, like the header's arrow.
-    const toProjectList = to === "/settings/projects" && pathname === to && !!scopeSearch.project;
+    const toProjectList =
+      to === "/settings/projects" && pathname === to && !!settingsScope?.search.project;
     void navigate({
       to,
       hash: "",
@@ -238,10 +237,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       bootstrapped &&
       settingsSearchTargetFollowsProject(targetId);
     if (!dropMissingProject && pathname === item.to && currentHash.replace(/^#/, "") === targetId) {
-      // A result still waiting for its scope has no target, so focus returns to the choices.
-      if (!scrollToSettingsTarget(targetId)) {
-        requestWorkspaceFocus({ area: "settings", restore: false });
-      }
+      scrollToSettingsTarget(targetId);
       return;
     }
     void navigate({

@@ -94,19 +94,12 @@ let leftByLink:
   | { link: HTMLElement; visit: string | undefined; path: string; scrollTop: number }
   | undefined;
 
-// Going Back puts the link where it was and gives it the focus the page change dropped. A page
-// opened for a search target scrolls to that instead.
-function returnToLink(
-  link: HTMLElement | null,
-  path: string,
-  visit: string | undefined,
-  hash: string,
-) {
+// Going Back puts the link where it was and gives it the focus the page change dropped.
+function returnToLink(link: HTMLElement | null, path: string, visit: string | undefined) {
   const left = leftByLink;
   // Router links re-attach their ref on every render, so the clicked link itself is skipped:
   // only the page come back to has a new one.
-  if (!link || !left || left.link === link || left.visit !== visit || left.path !== path || hash)
-    return;
+  if (!link || !left || left.link === link || left.visit !== visit || left.path !== path) return;
   const scroller = link.closest<HTMLElement>("[data-settings-page-scroll]");
   if (scroller) scroller.scrollTop = left.scrollTop;
   leftByLink = undefined;
@@ -347,7 +340,6 @@ function ProjectDetail({
 }) {
   const noteId = useId();
   const navigate = useNavigate({ from: "/settings" });
-  const hash = useLocation({ select: (location) => location.hash });
   const visit = useLocation({ select: (location) => location.state.__TSR_key });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
@@ -381,10 +373,6 @@ function ProjectDetail({
       members.findIndex((other) => iconKey(other) === iconKey(member)) === index,
   );
   const mixedIcons = iconMembers.length > 1;
-  const scopeEnvironment = environmentById.get(representative.environmentId);
-  const scopeEnvironmentLabel = scopeEnvironment
-    ? settingsScopeEnvironmentLabel(scopeEnvironment, environments)
-    : "the selected environment";
   const pickProjectFavicon =
     typeof window !== "undefined" &&
     group.memberProjects.every(
@@ -410,12 +398,11 @@ function ProjectDetail({
     setIsOrganizing(false);
   };
 
-  /** False when the name was refused, so the field can show the saved one again. */
   const renameGroup = async (nextTitle: string, wasEdited: boolean) => {
     const title = nextTitle.trim();
     if (!title) {
       toastManager.add({ type: "warning", title: "Project name can't be empty" });
-      return false;
+      return;
     }
     if (
       !projectGroupTitleNeedsUpdate(
@@ -424,9 +411,9 @@ function ProjectDetail({
         wasEdited,
       )
     ) {
-      return true;
+      return;
     }
-    return (await updateAllMembers({ title }, "Failed to rename project"))._tag === "Success";
+    await updateAllMembers({ title }, "Failed to rename project");
   };
 
   const [faviconPickerOpen, setFaviconPickerOpen] = useComposerMenuState(!canEditGroup);
@@ -681,7 +668,7 @@ function ProjectDetail({
                 hasOtherMembers
                   ? checkoutPicked
                     ? "Name and icon change only for this checkout."
-                    : `Name and icon change only on ${scopeEnvironmentLabel}.`
+                    : `Name and icon change only on ${representative.environmentLabel ?? "this environment"}.`
                   : null,
                 canOrganize
                   ? "Pin and archive apply everywhere."
@@ -729,15 +716,7 @@ function ProjectDetail({
                   const value = input.value;
                   // An empty name has nothing to correct, so the saved one shows again at once.
                   if (!value.trim()) input.value = group.displayName;
-                  // Another refused name stays to be corrected while the field has focus.
-                  void renameGroup(value, wasEdited).then((saved) => {
-                    if (
-                      !saved &&
-                      projectNameEditedRef.current !== nameFieldKey &&
-                      document.activeElement !== input
-                    )
-                      input.value = group.displayName;
-                  });
+                  void renameGroup(value, wasEdited);
                 }}
                 onKeyDown={(event) => {
                   if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -877,7 +856,7 @@ function ProjectDetail({
               <InlineButton
                 tone="link"
                 touchTarget="inline"
-                ref={(link: HTMLElement | null) => returnToLink(link, path, visit, hash)}
+                ref={(link: HTMLElement | null) => returnToLink(link, path, visit)}
                 onClick={(event) => {
                   const link = event.currentTarget;
                   leftByLink = {

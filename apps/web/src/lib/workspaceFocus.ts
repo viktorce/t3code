@@ -262,16 +262,11 @@ export function createWorkspaceFocusController(doc: Document) {
             (label && element.getAttribute("aria-label") === label)) &&
           isWorkspaceElementVisible(element),
       );
-      if (remounted) {
-        remounted.focus({ preventScroll: true });
-        return;
-      }
       const fallback = fallbackId ? doc.getElementById(fallbackId) : null;
-      if (fallback && isWorkspaceElementVisible(fallback)) {
+      if (remounted) remounted.focus({ preventScroll: true });
+      else if (fallback && isWorkspaceElementVisible(fallback))
         fallback.focus({ preventScroll: true });
-        if (doc.activeElement === fallback) return;
-      }
-      if (!areaName || !focus(areaName)) focus("content");
+      else if (!areaName || !focus(areaName)) focus("content");
     });
   };
   doc.addEventListener("focusout", recover);

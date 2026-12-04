@@ -29,8 +29,8 @@ export function SettingsBreadcrumb({ pathname }: { pathname: string }) {
 
   if (openProjectKey) {
     const openProject = groups.find((group) => group.projectKey === openProjectKey);
-    // Until environments load, a missing project may only be pending, so it gets no crumb yet.
-    const projectLabel = openProject?.displayName ?? (bootstrapped ? "Unavailable project" : null);
+    const projectLabel =
+      openProject?.displayName ?? (bootstrapped ? "Unavailable project" : "Loading…");
     return (
       <WorkspaceBreadcrumb ariaLabel="Settings breadcrumb">
         {/* The root crumb gives way to the back link, so the arrow reads as "back to Projects". */}
@@ -51,19 +51,15 @@ export function SettingsBreadcrumb({ pathname }: { pathname: string }) {
             {sectionLabel}
           </InlineButton>
         </WorkspaceBreadcrumbItem>
-        {projectLabel === null ? null : (
-          <>
-            <WorkspaceBreadcrumbSeparator />
-            <WorkspaceBreadcrumbItem current className="gap-1.5">
-              {openProject ? (
-                <span aria-hidden className="flex shrink-0">
-                  <ProjectFavicon project={openProject} className="size-3.5" />
-                </span>
-              ) : null}
-              <WorkspaceBreadcrumbText>{projectLabel}</WorkspaceBreadcrumbText>
-            </WorkspaceBreadcrumbItem>
-          </>
-        )}
+        <WorkspaceBreadcrumbSeparator />
+        <WorkspaceBreadcrumbItem current className="gap-1.5">
+          {openProject ? (
+            <span aria-hidden className="flex shrink-0">
+              <ProjectFavicon project={openProject} className="size-3.5" />
+            </span>
+          ) : null}
+          <WorkspaceBreadcrumbText>{projectLabel}</WorkspaceBreadcrumbText>
+        </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
     );
   }

@@ -81,14 +81,8 @@ export function SettingsScopeSentence() {
     onlyEnvironmentId === null ||
     scope.search.checkout !== undefined ||
     (scope.search.machine !== undefined && scope.search.machine !== onlyEnvironmentId);
-  // Nor does a missing project's page, which offers its own way back to the list.
-  if (
-    !showEnvironment &&
-    pathname === "/settings/projects" &&
-    scope.scope.kind === "unavailable" &&
-    scope.scope.reason === "project-missing"
-  )
-    return null;
+  const onProjectsPage = pathname === "/settings/projects";
+  const listing = onProjectsPage && !scope.search.project;
   const props: SettingsScopeMenuProps = {
     value: scope.search,
     singleEnvironment: scope.singleEnvironment,
@@ -101,14 +95,20 @@ export function SettingsScopeSentence() {
       <span className="flex min-w-0 items-center gap-1.5">
         <span className="shrink-0">
           {/* The project list applies nothing; it only shows which projects it lists. */}
-          {pathname === "/settings/projects" && !scope.search.project ? "Showing" : "Settings for"}
+          {listing ? "Showing" : "Settings for"}
         </span>
         {/* The Projects page has its own focus targets: the list row and the project's card. */}
         <ProjectScopeMenu
           {...props}
-          focusDefault={pathname !== "/settings/projects"}
-          listing={pathname === "/settings/projects" && !scope.search.project}
-          pageLabel={SECTION_LABELS[pathname]}
+          focusDefault={!onProjectsPage}
+          // Focus can land here after a page change, so the name says which page it is on.
+          ariaLabel={
+            listing
+              ? "projects shown"
+              : !onProjectsPage && SECTION_LABELS[pathname]
+                ? `project for ${SECTION_LABELS[pathname]} settings`
+                : "project"
+          }
         />
       </span>
       {showEnvironment ? (
@@ -365,28 +365,15 @@ function ProjectScopeMenu({
   environments,
   onChange,
   focusDefault,
-  listing,
-  pageLabel,
-}: SettingsScopeMenuProps & {
-  readonly focusDefault: boolean;
-  /** The project list, where the visible lead-in reads "Showing". */
-  readonly listing: boolean;
-  readonly pageLabel: string | undefined;
-}) {
+  ariaLabel,
+}: SettingsScopeMenuProps & { readonly focusDefault: boolean; readonly ariaLabel: string }) {
   const selected = groups.find((group) => group.projectKey === value.project);
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   return (
     <ScopeMenu
       id="settings-scope-project"
       focusDefault={focusDefault}
-      // Focus can land here after a page change, so the name says which page it is on.
-      ariaLabel={
-        listing
-          ? "projects shown"
-          : focusDefault && pageLabel
-            ? `project for ${pageLabel} settings`
-            : "project"
-      }
+      ariaLabel={ariaLabel}
       icon={selected ? <ProjectFavicon project={selected} className="size-3.5 shrink-0" /> : null}
       label={
         selected?.displayName ??

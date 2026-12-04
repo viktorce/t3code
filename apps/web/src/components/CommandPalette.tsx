@@ -173,7 +173,7 @@ import {
   newProjectId,
 } from "../lib/utils";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { validateSettingsScopeSearch } from "./settings/settingsScope";
+import { validateSettingsScopeSearch, type SettingsScopeSearch } from "./settings/settingsScope";
 import { projectListSearch } from "./settings/settingsScopeNavigation";
 import { useAvailableSettingsSearchItems } from "./settings/useAvailableSettingsSearchItems";
 import {
@@ -252,9 +252,7 @@ import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
-import { scrollToSettingsTarget } from "./settings/settingsLayout";
 import {
-  revealSettingsSearchTarget,
   settingsForThisPlatform,
   settingsSearchTargetFollowsProject,
   SETTINGS_SECTION_LABELS,
@@ -410,7 +408,6 @@ function OpenCommandPaletteDialog(props: {
 }) {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
-  const currentHash = useLocation({ select: (location) => location.hash });
   const shellsBootstrapped = useAllEnvironmentShellsBootstrapped();
   const settingsProjectKey = useLocation({
     select: (location) =>
@@ -1670,30 +1667,26 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
-  // Every group, so an archived project's thread still opens its own settings.
-  const groupOf = (projectRef: ReturnType<typeof resolveThreadActionProjectRef>) =>
-    (projectRef
-      ? projectGroups.find((group) =>
-          group.memberProjectRefs.some(
-            (ref) =>
-              ref.environmentId === projectRef.environmentId &&
-              ref.projectId === projectRef.projectId,
-          ),
-        )
-      : null) ?? null;
   const inSettings = pathname.startsWith("/settings");
+  const viewedProjectRef = resolveThreadActionProjectRef({
+    activeDraftThread,
+    activeThread: activeThread ?? undefined,
+    defaultProjectRef: null,
+    handleNewThread,
+  });
   // Project commands act on the project in view: the page's inside Settings, else the thread's
   // or draft's. Never the fallback project a new thread would use.
-  const currentProjectGroup = inSettings
-    ? (projectGroups.find((group) => group.projectKey === settingsProjectKey) ?? null)
-    : groupOf(
-        resolveThreadActionProjectRef({
-          activeDraftThread,
-          activeThread: activeThread ?? undefined,
-          defaultProjectRef: null,
-          handleNewThread,
-        }),
-      );
+  // Every group, so an archived project's thread still opens its own settings.
+  const currentProjectGroup =
+    projectGroups.find((group) =>
+      inSettings
+        ? group.projectKey === settingsProjectKey
+        : group.memberProjectRefs.some(
+            (ref) =>
+              ref.environmentId === viewedProjectRef?.environmentId &&
+              ref.projectId === viewedProjectRef.projectId,
+          ),
+    ) ?? null;
   // A missing project's key in Settings, which results that follow the project drop. A project on
   // an environment still loading is not gone yet, so its key stays.
   const missingProject =
@@ -1779,34 +1772,18 @@ function OpenCommandPaletteDialog(props: {
         ...(item.secondary ? { secondary: true } : {}),
         icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
         run: async () => {
-          // The same result again changes no URL, so it takes focus here, as settings search does:
-          // its target, or the choices of a result still waiting for its scope.
-          if (
-            !(projectTarget && missingProject) &&
-            pathname === item.to &&
-            currentHash.replace(/^#/, "") === targetId
-          ) {
-            revealSettingsSearchTarget(targetId);
-            if (!scrollToSettingsTarget(targetId)) {
-              requestWorkspaceFocus({ area: "settings", restore: false });
-            }
-            return;
-          }
           // Inside Settings, retainSettingsScope already keeps the page's project. A missing
           // project's key is dropped so the result opens unscoped, as its description says.
           await navigate({
             to: item.to,
             ...(!projectTarget || (inSettings && !missingProject)
               ? {}
-              : projectGroup
-                ? {
-                    search: {
-                      project: projectGroup.projectKey,
-                      machine: undefined,
-                      checkout: undefined,
-                    },
-                  }
-                : { search: projectListSearch }),
+              : {
+                  search: (previous: SettingsScopeSearch) => ({
+                    ...projectListSearch(previous),
+                    project: projectGroup?.projectKey,
+                  }),
+                }),
             hash: targetId,
             replace: pathname === item.to,
             hashScrollIntoView: false,

@@ -37,7 +37,6 @@ const state = vi.hoisted(() => ({
   sessions: new Map<EnvironmentId, Atom.Writable<SessionResult>>(),
   projects: [] as Project[],
   unloaded: new Set<EnvironmentId>(),
-  connecting: new Set<EnvironmentId>(),
   oneEnvironment: false,
   update:
     vi.fn<
@@ -90,17 +89,12 @@ vi.mock(import("~/state/entities"), async (original) => ({
       environments.map((environment) => [environment.environmentId, environment.serverConfig]),
     )) as never,
   waitForProjectRemoval: async () => true,
-  useAllEnvironmentShellsBootstrapped: () => state.connecting.size === 0,
+  useAllEnvironmentShellsBootstrapped: () => true,
 }));
 // Environments that never loaded a snapshot; tests add one to stand for a failed first connection.
-// A connecting environment has no snapshot yet either, but has not settled as disconnected.
 vi.mock(import("~/state/shell"), async (original) => ({
   ...(await original()),
   useUnloadedShellEnvironmentIds: (() => state.unloaded) as never,
-  useEnvironmentShellsBootstrapped: ((environmentId: EnvironmentId | null) =>
-    environmentId === null
-      ? state.connecting.size === 0
-      : !state.connecting.has(environmentId)) as never,
 }));
 vi.mock(import("~/state/projects"), async (original) => {
   const actual = await original();
@@ -155,9 +149,8 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { ProjectsSettings } from "./ProjectsSettings";
-import { SettingsScopeProvider } from "./SettingsScopeContext";
+import { SettingsScopeProvider, useSettingsScope } from "./SettingsScopeContext";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
-import { SettingsScopeUnavailable } from "./SettingsScopeStatus";
 import { validateSettingsScopeSearch, type SettingsScopeSearch } from "./settingsScope";
 import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
 
@@ -199,7 +192,6 @@ function setup() {
   vi.clearAllMocks();
   state.sessions.clear();
   state.unloaded = new Set();
-  state.connecting = new Set();
   state.oneEnvironment = false;
   for (const id of [primaryId, remoteId])
     state.sessions.set(id, Atom.make<SessionResult>(writable()).pipe(Atom.keepAlive));
@@ -296,20 +288,49 @@ async function mountPanel(search: Omit<SettingsScopeSearch, "project"> = {}) {
   return { ...screen, router };
 }
 
-async function mountSettings(search: SettingsScopeSearch, hash = "") {
+// Projects arrive without a navigation, the way an environment's snapshot does.
+let projectsArrived: (() => void) | undefined;
+const onProjectsArrived = (listener: () => void) => {
+  projectsArrived = listener;
+  return () => (projectsArrived = undefined);
+};
+// Stands in for the settings route, which lists projects while a search needs one.
+function ProjectsOrWaitingSearch() {
+  const { groups } = useSettingsScope();
+  const hash = useLocation({ select: (location) => location.hash });
+  return (
+    <>
+      <input aria-label="Search settings" />
+      {hash && groups.length > 0 ? (
+        <SettingsScopeNotice key={hash} target="project" targetId={hash}>
+          Choose a project to jump to "Remove project".
+        </SettingsScopeNotice>
+      ) : (
+        <ProjectsSettings />
+      )}
+    </>
+  );
+}
+
+async function mountSettings(search: SettingsScopeSearch, hash = "", Page = ProjectsSettings) {
   const searchParams = new URLSearchParams(
     Object.entries(search).flatMap(([key, value]) => (value === undefined ? [] : [[key, value]])),
   );
   const route = createRootRoute({
     validateSearch: validateSettingsScopeSearch,
-    component: () => (
-      <SettingsScopeProvider
-        search={route.useSearch()}
-        onChange={(next) => void router.navigate({ to: "/settings/projects", search: () => next })}
-      >
-        <ProjectsSettings />
-      </SettingsScopeProvider>
-    ),
+    component: function SettingsRoute() {
+      useSyncExternalStore(onProjectsArrived, () => state.projects);
+      return (
+        <SettingsScopeProvider
+          search={route.useSearch()}
+          onChange={(next) =>
+            void router.navigate({ to: "/settings/projects", search: () => next })
+          }
+        >
+          <Page />
+        </SettingsScopeProvider>
+      );
+    },
   });
   const router = createRouter({
     routeTree: route,
@@ -632,16 +653,6 @@ describe("project settings scope", () => {
     await expect.element(page.getByRole("link", { name: "Open Environments" })).toBeVisible();
   });
 
-  it("says an environment has no projects while another is still connecting", async () => {
-    setup();
-    state.projects = [];
-    state.unloaded = new Set([remoteId]);
-    state.connecting = new Set([remoteId]);
-    await using _screen = await mountSettings({ machine: primaryId });
-
-    await expect.element(page.getByText("No projects on primary.")).toBeVisible();
-  });
-
   it("offers to add a project when the only environment has none", async () => {
     setup();
     state.oneEnvironment = true;
@@ -675,53 +686,14 @@ describe("project settings scope", () => {
       repositoryIdentity: null,
     };
     state.projects = [];
-    // Projects arrive without a navigation, the way an environment's snapshot does.
-    const listeners = new Set<() => void>();
-    const subscribe = (listener: () => void) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    };
-    const root = createRootRoute({
-      validateSearch: validateSettingsScopeSearch,
-      component: function WaitingSearch() {
-        // Stands in for the settings route, which shows the empty list's note until projects load.
-        const hash = useLocation({ select: (location) => location.hash });
-        useSyncExternalStore(subscribe, () => state.projects);
-        return (
-          <SettingsScopeProvider search={root.useSearch()} onChange={() => {}}>
-            <input aria-label="Search settings" />
-            {hash && state.projects.length > 0 ? (
-              <SettingsScopeNotice key={hash} target="project" targetId={hash}>
-                Choose a project to jump to "Remove project".
-              </SettingsScopeNotice>
-            ) : (
-              <ProjectsSettings />
-            )}
-          </SettingsScopeProvider>
-        );
-      },
-    });
-    const router = createRouter({
-      routeTree: root,
-      history: createMemoryHistory({ initialEntries: ["/settings/projects"] }),
-    });
-    await router.load();
-    // The settings route tree above validates scope search params, which the default router lacks.
-    await using _screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <RouterProvider router={router} />
-      </RegistryContext.Provider>,
-      { router: false },
-    );
-    await router.navigate({ to: "/settings/projects", search: {}, hash: "project-remove" });
+    await using screen = await mountSettings({}, "", ProjectsOrWaitingSearch);
+    await screen.router.navigate({ to: "/settings/projects", search: {}, hash: "project-remove" });
     await expect.element(page.getByRole("button", { name: "Cancel" })).toHaveFocus();
     const search = page.getByRole("textbox", { name: "Search settings" });
     await userEvent.click(search);
 
     state.projects = [bravo];
-    await act(async () => {
-      for (const listener of listeners) listener();
-    });
+    await act(async () => projectsArrived?.());
 
     await expect.element(page.getByRole("button", { name: "Bravo", exact: true })).toBeVisible();
     await expect.element(search).toHaveFocus();
@@ -729,95 +701,20 @@ describe("project settings scope", () => {
 
   it("focuses a new search's first project after returning to the list", async () => {
     setup();
-    const root = createRootRoute({
-      validateSearch: validateSettingsScopeSearch,
-      component: function ProjectsWithSearch() {
-        // Stands in for the settings route, which lists projects while a search needs one.
-        const hash = useLocation({ select: (location) => location.hash });
-        return (
-          <SettingsScopeProvider search={root.useSearch()} onChange={() => {}}>
-            {hash ? (
-              <SettingsScopeNotice key={hash} target="project" targetId={hash}>
-                Choose a project to jump to "Remove project".
-              </SettingsScopeNotice>
-            ) : (
-              <ProjectsSettings />
-            )}
-          </SettingsScopeProvider>
-        );
-      },
-    });
-    const router = createRouter({
-      routeTree: root,
-      history: createMemoryHistory({
-        initialEntries: [`/settings/projects?${new URLSearchParams({ project: projectKey() })}`],
-      }),
-    });
-    await router.load();
-    // The settings route tree above validates scope search params, which the default router lacks.
-    await using _screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <RouterProvider router={router} />
-      </RegistryContext.Provider>,
-      { router: false },
+    await using screen = await mountSettings(
+      { project: projectKey() },
+      "",
+      ProjectsOrWaitingSearch,
     );
     await expect.element(page.getByRole("textbox", { name: "Project name" })).toBeVisible();
     const row = page.getByRole("button", { name: "Shared repo", exact: true });
 
-    await router.navigate({ to: "/settings/projects", search: {} });
+    await screen.router.navigate({ to: "/settings/projects", search: {} });
     await expect.element(row).toBeVisible();
-    await router.navigate({ to: "/settings/projects", search: {}, hash: "project-remove" });
+    await screen.router.navigate({ to: "/settings/projects", search: {}, hash: "project-remove" });
 
     await expect.element(page.getByText(/^Choose a project to jump to/)).toBeVisible();
     await expect.element(row).toHaveFocus();
-  });
-
-  it("leaves focus where the user moved it when a search's project list re-sorts", async () => {
-    setup();
-    const project = (title: string) => ({
-      ...state.projects[0]!,
-      id: ProjectId.make(`project-${title}`),
-      title,
-      workspaceRoot: `/work/${title}`,
-      repositoryIdentity: null,
-    });
-    state.projects = [project("Bravo"), project("Charlie")];
-    const root = createRootRoute({
-      validateSearch: validateSettingsScopeSearch,
-      component: function SearchList() {
-        // A hash change re-renders the list, standing in for another environment's projects arriving.
-        useLocation({ select: (location) => location.hash });
-        return (
-          <SettingsScopeProvider search={root.useSearch()} onChange={() => {}}>
-            <SettingsScopeNotice target="project" targetId="project-remove">
-              Choose a project to jump to "Remove project".
-            </SettingsScopeNotice>
-          </SettingsScopeProvider>
-        );
-      },
-    });
-    const router = createRouter({
-      routeTree: root,
-      history: createMemoryHistory({ initialEntries: ["/settings/projects"] }),
-    });
-    await router.load();
-    // The settings route tree above validates scope search params, which the default router lacks.
-    await using _screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <RouterProvider router={router} />
-      </RegistryContext.Provider>,
-      { router: false },
-    );
-    const row = (name: string) => page.getByRole("button", { name, exact: true });
-    await expect.element(row("Bravo")).toHaveFocus();
-    await userEvent.tab();
-    await expect.element(row("Charlie")).toHaveFocus();
-
-    state.projects = [project("Alpha"), ...state.projects];
-    await router.navigate({ to: "/settings/projects", hash: "loaded" });
-
-    await expect.element(row("Alpha")).toBeVisible();
-    await expect.element(row("Charlie")).toHaveFocus();
   });
 
   it.each([
@@ -858,47 +755,17 @@ describe("project settings scope", () => {
     await expect
       .element(page.getByText("This project was removed, or the link to it is out of date."))
       .not.toBeInTheDocument();
-    const back = page.getByRole("link", { name: "Back to projects" });
-    await expect.element(back).toBeVisible();
-    // The list shares the project page's path, so a loose match would call the way back the current page.
-    await expect.element(back).not.toHaveAttribute("aria-current");
   });
 
-  it("offers every project when a missing project is chosen on another settings page", async () => {
+  it("offers every project when the chosen one is missing", async () => {
     setup();
-    const root = createRootRoute({
-      validateSearch: validateSettingsScopeSearch,
-      component: function WorktreesPage() {
-        return (
-          <SettingsScopeProvider
-            search={root.useSearch()}
-            onChange={(next) => void router.navigate({ to: ".", search: () => next })}
-          >
-            <SettingsScopeUnavailable />
-          </SettingsScopeProvider>
-        );
-      },
-    });
-    const router = createRouter({
-      routeTree: root,
-      history: createMemoryHistory({
-        initialEntries: ["/settings/worktrees?project=removed-project"],
-      }),
-    });
-    await router.load();
-    // The settings route tree above validates scope search params, which the default router lacks.
-    await using _screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <RouterProvider router={router} />
-      </RegistryContext.Provider>,
-      { router: false },
-    );
+    await using screen = await mountSettings({ project: "removed-project" });
 
     await expect
       .element(page.getByText("This project was removed, or the link to it is out of date."))
       .toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Show all projects" }));
-    await vi.waitFor(() => expect(router.state.location.search).toEqual({}));
+    await vi.waitFor(() => expect(screen.router.state.location.search).toEqual({}));
   });
 
   it("keeps an unknown project recoverable from any environment", async () => {

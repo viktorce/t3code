@@ -1,13 +1,11 @@
-import { Link, useLocation } from "@tanstack/react-router";
-import { ArrowLeftIcon, LayersIcon, PlusIcon } from "lucide-react";
+import { useLocation } from "@tanstack/react-router";
+import { LayersIcon, PlusIcon } from "lucide-react";
 import { useId } from "react";
 
 import { openCommandPalette } from "../../commandPaletteBus";
+import { useAllEnvironmentShellsBootstrapped } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
-import {
-  useEnvironmentShellsBootstrapped,
-  useUnloadedShellEnvironmentIds,
-} from "../../state/shell";
+import { useUnloadedShellEnvironmentIds } from "../../state/shell";
 import { Button } from "../ui/button";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
@@ -24,7 +22,6 @@ import {
   selectProjectAxis,
   settingsScopeReconnectMessage,
 } from "./settingsScopeAxis";
-import { projectListSearch } from "./settingsScopeNavigation";
 
 /** A page-sized note for a selection that shows nothing, with each way on that it allows. */
 export function SettingsScopeStatus({
@@ -36,24 +33,16 @@ export function SettingsScopeStatus({
 }) {
   const { search, scope, selectScope } = useSettingsScope();
   const { environments } = useEnvironments();
-  const pathname = useLocation({ select: (location) => location.pathname });
   const hash = useLocation({ select: (location) => location.hash });
   const searchTarget = getSettingsSearchTargetScope(hash);
   // An empty project list still shows a waiting search result's message and a way to drop it,
   // since choosing a project later would finish that search.
   const pendingProjectSearch =
-    pathname === "/settings/projects" &&
-    scope.kind !== "unavailable" &&
-    searchTarget?.scope === "project"
-      ? searchTarget.title
-      : null;
+    scope.kind !== "unavailable" && searchTarget?.scope === "project" ? searchTarget.title : null;
   const projectMissing = scope.kind === "unavailable" && scope.reason === "project-missing";
-  // A pending environment cannot prove that a project is gone or that a list is empty. A note
-  // about one environment waits only for it; a missing project could be on any of them.
-  const environment = projectMissing
-    ? undefined
-    : environments.find((entry) => entry.environmentId === search.machine);
-  const bootstrapped = useEnvironmentShellsBootstrapped(environment?.environmentId ?? null);
+  const environment = environments.find((entry) => entry.environmentId === search.machine);
+  // A pending environment cannot prove that a project is gone or that a list is empty.
+  const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const messageId = useId();
   // A new search result that waits here takes focus once, as a list's first choice would;
   // loading and later updates, including the list that replaces this note, leave it alone.
@@ -64,13 +53,8 @@ export function SettingsScopeStatus({
   // The project lookup ignores the environment, so dropping it cannot bring a project back. A
   // filter on the only environment already shows all there is.
   const offerAllEnvironments =
-    Boolean(search.machine || search.checkout) &&
     !projectMissing &&
-    !(
-      environments.length === 1 &&
-      !search.checkout &&
-      search.machine === environment?.environmentId
-    );
+    (search.checkout || (search.machine && !(environment && environments.length === 1)));
   // Every note offers a way on, and its first button takes focus that the page change drops.
   return (
     <SettingsPageContainer className="gap-6">
@@ -99,36 +83,16 @@ export function SettingsScopeStatus({
         {bootstrapped ? (
           <div className="flex flex-wrap gap-2">
             {projectMissing ? (
-              pathname === "/settings/projects" ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  data-workspace-focus-default
-                  aria-describedby={messageId}
-                  render={
-                    <Link
-                      to="/settings/projects"
-                      search={projectListSearch}
-                      // The list shares this page's path; only an exact match is the current page.
-                      activeOptions={{ exact: true }}
-                    />
-                  }
-                >
-                  <ArrowLeftIcon />
-                  Back to projects
-                </Button>
-              ) : (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  data-workspace-focus-default
-                  aria-describedby={messageId}
-                  onClick={() => selectScope(selectProjectAxis(search, ALL_PROJECTS_VALUE))}
-                >
-                  <LayersIcon />
-                  Show all projects
-                </Button>
-              )
+              <Button
+                variant="outline"
+                size="sm"
+                data-workspace-focus-default
+                aria-describedby={messageId}
+                onClick={() => selectScope(selectProjectAxis(search, ALL_PROJECTS_VALUE))}
+              >
+                <LayersIcon />
+                Show all projects
+              </Button>
             ) : null}
             {offerAllEnvironments ? (
               <Button
@@ -176,23 +140,16 @@ export function SettingsScopeUnavailable() {
   // A disconnected environment that never loaded cannot prove a project is gone either.
   const unloadedIds = useUnloadedShellEnvironmentIds();
   if (scope.kind !== "unavailable") return null;
-  const unloaded = environments.filter((entry) => unloadedIds.has(entry.environmentId));
-  const environment = environments.find((entry) => entry.environmentId === search.machine);
-  if (scope.reason === "project-missing" && unloaded.length > 0)
+  const unloaded = environments.filter(
+    (entry) =>
+      unloadedIds.has(entry.environmentId) &&
+      (scope.reason === "project-missing" ||
+        (scope.reason === "checkout-missing" && entry.environmentId === search.machine)),
+  );
+  if (unloaded.length > 0)
     return (
       <SettingsScopeStatus
         message={settingsScopeReconnectMessage(unloaded, environments)}
-        action="reconnect"
-      />
-    );
-  if (
-    scope.reason === "checkout-missing" &&
-    environment &&
-    unloadedIds.has(environment.environmentId)
-  )
-    return (
-      <SettingsScopeStatus
-        message={settingsScopeReconnectMessage([environment], environments)}
         action="reconnect"
       />
     );

@@ -76,15 +76,15 @@ let listScrollTop: number | undefined;
 let focusedSearchVisit: string | undefined;
 /** Whether a search result opened by this navigation may still take focus; claims it if so. */
 export function claimSearchFocus(visit: string | undefined): boolean {
-  if (visit !== undefined && visit === focusedSearchVisit) return false;
+  if (visit === focusedSearchVisit) return false;
   focusedSearchVisit = visit;
   return true;
 }
 
 // Scrolls only the settings page: scrollIntoView would also move clipped modal containers.
-function revealChoice(row: HTMLElement | null) {
-  const scroller = row?.closest<HTMLElement>("[data-settings-page-scroll]");
-  if (!row || !scroller) return;
+function revealChoice(row: HTMLElement) {
+  const scroller = row.closest<HTMLElement>("[data-settings-page-scroll]");
+  if (!scroller) return;
   if (listScrollTop !== undefined) scroller.scrollTop = listScrollTop;
   listScrollTop = undefined;
   const box = scroller.getBoundingClientRect();
@@ -92,14 +92,6 @@ function revealChoice(row: HTMLElement | null) {
   // Centered like a settings search target, so a row coming from above clears the page's top fade.
   if (rect.top < box.top || rect.bottom > box.bottom)
     scroller.scrollTop += rect.top + rect.height / 2 - (box.top + box.height / 2);
-}
-
-// Search results take focus, so one that first needs a project focuses the list instead.
-function focusChoice(row: HTMLElement | null) {
-  if (!row) return;
-  listScrollTop = undefined;
-  row.focus({ preventScroll: true });
-  revealChoice(row);
 }
 
 export function SettingsScopeNotice({
@@ -139,21 +131,21 @@ export function SettingsScopeNotice({
       : bootstrapped
         ? settingsScopeReconnectMessage(unloaded, environments)
         : `Loading projects from ${settingsScopeEnvironmentNames(unloaded, environments)}…`;
-  // With no environment to choose, the way on is connecting or updating one.
-  const noEnvironment =
-    target === "environment" &&
-    !environments.some(
-      (entry) =>
-        eligibleEnvironmentIds === undefined ||
-        eligibleEnvironmentIds.includes(entry.environmentId),
-    );
+  const eligibleEnvironments = environments.filter(
+    (entry) => eligibleEnvironmentIds?.includes(entry.environmentId) ?? true,
+  );
   // Rows re-sort as environments load, so only the first row to take the mark gets placed.
   const placed = useRef(false);
   const place = (row: HTMLElement | null) => {
     if (!row || placed.current) return;
     placed.current = true;
-    if (returnedFromProject) revealChoice(row);
-    else if (claimSearchFocus(visit)) focusChoice(row);
+    if (!returnedFromProject) {
+      // Search results take focus, so one that first needs a project focuses the list instead.
+      if (!claimSearchFocus(visit)) return;
+      listScrollTop = undefined;
+      row.focus({ preventScroll: true });
+    }
+    revealChoice(row);
   };
   const environmentIcon = (environment: EnvironmentPresentation | undefined) =>
     environment ? (
@@ -216,21 +208,15 @@ export function SettingsScopeNotice({
             };
           })
         : target === "environment"
-          ? environments
-              .filter(
-                (entry) =>
-                  eligibleEnvironmentIds === undefined ||
-                  eligibleEnvironmentIds.includes(entry.environmentId),
-              )
-              .map((entry) => {
-                const { primary, secondary } = settingsScopeEnvironmentLabels(entry, environments);
-                return {
-                  label: primary,
-                  secondary: secondary || settingsScopeEnvironmentAddress(entry),
-                  icon: environmentIcon(entry),
-                  search: { machine: entry.environmentId },
-                };
-              })
+          ? eligibleEnvironments.map((entry) => {
+              const { primary, secondary } = settingsScopeEnvironmentLabels(entry, environments);
+              return {
+                label: primary,
+                secondary: secondary || settingsScopeEnvironmentAddress(entry),
+                icon: environmentIcon(entry),
+                search: { machine: entry.environmentId },
+              };
+            })
           : [
               {
                 // Named for the scope it opens, as the scope line names it.
@@ -250,20 +236,14 @@ export function SettingsScopeNotice({
             ];
     // Focus recovery and F6 land on the project just left, else the first project. A fresh
     // search result starts at the first choice of any list, so its message stays in view.
-    const focusProject =
-      target === "project"
-        ? (targetId && !returnedFromProject
-            ? choices[0]
-            : (choices.find(
-                (choice) => choice.search.project === (removedNeighbor ?? lastProject),
-              ) ?? choices[0])
-          )?.search.project
-        : undefined;
+    const returnIndex = targetId
+      ? 0
+      : choices.findIndex((choice) => choice.search.project === (removedNeighbor ?? lastProject));
     return choices.map((choice, index) => {
       const focusRow =
-        target === "project"
-          ? focusProject !== undefined && choice.search.project === focusProject
-          : Boolean(targetId) && groupIndex === 0 && index === 0;
+        (target === "project" || targetId !== undefined) &&
+        groupIndex === 0 &&
+        index === Math.max(returnIndex, 0);
       return (
         <button
           key={JSON.stringify(choice.search)}
@@ -367,7 +347,7 @@ export function SettingsScopeNotice({
           <OpenEnvironmentsButton aria-describedby={`${rowId}-message`} />
         </div>
       ) : null}
-      {noEnvironment ? (
+      {target === "environment" && eligibleEnvironments.length === 0 ? (
         <div className="px-3 sm:px-4">
           <OpenEnvironmentsButton
             data-workspace-focus-default
@@ -375,25 +355,24 @@ export function SettingsScopeNotice({
             {...(targetId ? { ref: place } : {})}
           />
         </div>
-      ) : null}
-      <div className="space-y-4">
-        {choiceGroups.map((group, groupIndex) => {
-          const rows = renderChoices(group, groupIndex);
-          if (rows.length === 0) return null;
-          return group?.displayName ? (
-            <SettingsSection key={group.projectKey} title={group.displayName}>
-              {rows}
-            </SettingsSection>
-          ) : (
-            <SettingsGroup
-              key={group?.projectKey ?? target}
-              {...(target === "project" ? { role: "group", "aria-label": "Projects" } : {})}
-            >
-              {rows}
-            </SettingsGroup>
-          );
-        })}
-      </div>
+      ) : (
+        <div className="space-y-4">
+          {choiceGroups.map((group, groupIndex) =>
+            group?.displayName ? (
+              <SettingsSection key={group.projectKey} title={group.displayName}>
+                {renderChoices(group, groupIndex)}
+              </SettingsSection>
+            ) : (
+              <SettingsGroup
+                key={group?.projectKey ?? target}
+                {...(target === "project" ? { role: "group", "aria-label": "Projects" } : {})}
+              >
+                {renderChoices(group, groupIndex)}
+              </SettingsGroup>
+            ),
+          )}
+        </div>
+      )}
     </div>
   );
   return inline ? (

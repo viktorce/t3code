@@ -91,11 +91,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
         ? searchTarget.scope
         : "all";
     // With nothing to choose, the project list's own empty state offers the way out.
-    if (
-      pathname === "/settings/projects" &&
-      target === "project" &&
-      projectScopeMenuGroups(groups, search).length === 0
-    ) {
+    if (target === "project" && projectScopeMenuGroups(groups, search).length === 0) {
       return children;
     }
     // The scope line hides a lone environment, so a result that only needs it goes straight there.
