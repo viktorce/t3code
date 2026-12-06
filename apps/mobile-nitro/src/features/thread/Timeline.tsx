@@ -13,6 +13,7 @@ import {
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
+  deriveResponseSubagents,
   type SubagentThreadTarget,
   subagentThreadTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
@@ -44,6 +45,7 @@ import {
   isThreadMoveMessage,
   MessageId,
   type OrchestrationV2ProjectedTurnItem,
+  type ResponseContextRecord,
   type RunId,
   type ScopedThreadRef,
   type ThreadGuestMessage,
@@ -51,9 +53,13 @@ import {
 import {
   assistantCitationLabel,
   assistantCitationsToPlainText,
+  captureAssistantTextOpening,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  replaceComposerContextReferences,
+  responseContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
@@ -89,7 +95,7 @@ import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
-import { userMessageMarkdown } from "./userMessageText.ts";
+import { splitLeadingReply, userMessageMarkdown } from "./userMessageText.ts";
 import { TimelineHtmlRender } from "./HtmlRender.tsx";
 import { TimelineMcpApp } from "./McpApp.tsx";
 import { useMcpSignIn } from "./McpSignInSheet.tsx";
@@ -108,6 +114,7 @@ export interface TimelineActions {
   readonly workspaceRoot: string | null;
   readonly canQuote: boolean;
   readonly onQuote: (citation: AssistantCitation) => void;
+  readonly onReply: (response: ResponseContextRecord) => void;
   readonly toggleRow: (rowId: string, groupId?: string) => void;
   readonly toggleGroup: (groupId: string) => void;
   readonly toggleFold: (runId: RunId) => void;
@@ -462,16 +469,17 @@ const UserMessage = memo(function UserMessage(props: {
       ? message.projectedItem.item.modelSwitch
       : undefined;
   const presentation = resolveUserMessagePresentation(message);
-  const citations = collectAssistantCitations(presentation.text);
+  const sent = splitLeadingReply(presentation.text, message.context?.records);
+  const citations = collectAssistantCitations(sent.text);
   // Context chips, such as review comments, read as their labels.
   const withoutRefs = replaceComposerContextReferences(
-    presentation.text,
+    sent.text,
     (reference) => reference.label || reference.kind,
   );
   const shown = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
   const text = shown.trim();
   // Null for text that markdown would draw the same, which keeps its plain text node.
-  const markdown = text.length > 0 ? userMessageMarkdown(presentation.text, shown) : null;
+  const markdown = text.length > 0 ? userMessageMarkdown(sent.text, shown) : null;
   const attachments = message.attachments ?? [];
   const images = attachments.filter(isImage);
   const files = attachments.filter((attachment) => !isImage(attachment));
@@ -510,9 +518,25 @@ const UserMessage = memo(function UserMessage(props: {
             ))}
           </View>
         ) : null}
-        {text.length > 0 || files.length > 0 || citations.length > 0 ? (
+        {text.length > 0 ||
+        files.length > 0 ||
+        citations.length > 0 ||
+        sent.replyTo !== undefined ? (
           <View layout={USER_BUBBLE_LAYOUT} style={styles.userBubble}>
             {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
+            {sent.replyTo ? (
+              <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Icon name="arrowshape.turn.up.left" size={11} color={theme.userBubbleForeground} />
+                <Text
+                  fontSize={12}
+                  color={theme.userBubbleForeground}
+                  numberOfLines={2}
+                  layout={FLEX_SHRINK}
+                >
+                  {assistantCitationLabel(sent.replyTo.citation)}
+                </Text>
+              </View>
+            ) : null}
             {citations.length > 0 ? (
               <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                 {citations.map((match) => (
@@ -576,7 +600,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   readonly showMeta: boolean;
 }) {
   const theme = useTheme();
-  const { threadRef, canQuote, onQuote } = useActions();
+  const { threadRef, canQuote, onQuote, onReply } = useActions();
   const { message } = props.entry;
   const itemId = message.projectedItem?.item.id;
   const liveText = useAtomValue(
@@ -627,6 +651,33 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           ) : null}
           {message.projectedItem ? (
             <ForkButton threadRef={threadRef} projectedItem={message.projectedItem} />
+          ) : null}
+          {canQuote && hasText && message.projectedItem ? (
+            <Pressable
+              onPress={() => {
+                const opening = captureAssistantTextOpening(message.text);
+                const replyItemId = message.projectedItem?.sourceItemId;
+                if (!opening || replyItemId === undefined) return;
+                onReply(
+                  responseContextRecord({
+                    citation: { version: 1, ...threadRef, messageId: message.id, ...opening },
+                    itemId: replyItemId,
+                    subagents: deriveResponseSubagents(
+                      appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))
+                        ?.projection,
+                      threadRef.environmentId,
+                      replyItemId,
+                      (ref) =>
+                        appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(ref))
+                          ?.title,
+                    ),
+                  }),
+                );
+              }}
+              layout={COPY_LAYOUT_30}
+            >
+              <Icon name="arrowshape.turn.up.left" size={13} color={theme.iconSubtle} />
+            </Pressable>
           ) : null}
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
             {formatMessageTime(message.updatedAt)}

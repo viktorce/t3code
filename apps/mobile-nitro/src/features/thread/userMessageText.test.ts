@@ -1,6 +1,11 @@
+import { EnvironmentId, MessageId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import {
+  formatComposerContextReference,
+  responseContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
-import { userMessageMarkdown } from "./userMessageText.ts";
+import { splitLeadingReply, userMessageMarkdown } from "./userMessageText.ts";
 
 const markdown = (text: string) => userMessageMarkdown(text, text);
 
@@ -20,5 +25,33 @@ describe("userMessageMarkdown", () => {
     expect(userMessageMarkdown(source, "look at a_b*.ts and https://example.com")).toBe(
       "look at a\\_b\\*.ts and https://example.com",
     );
+  });
+});
+
+describe("splitLeadingReply", () => {
+  it("takes a leading reply out of the text and leaves a later one in place", () => {
+    const reply = responseContextRecord({
+      citation: {
+        version: 1,
+        environmentId: EnvironmentId.make("env"),
+        threadId: ThreadId.make("thread"),
+        messageId: MessageId.make("message"),
+        text: "The build fails because the cache is stale.",
+        start: 0,
+        end: 43,
+        prefix: "",
+        suffix: "",
+      },
+      itemId: TurnItemId.make("item"),
+      subagents: [],
+    });
+    const reference = formatComposerContextReference(reply);
+    expect(splitLeadingReply(`${reference} why?`, [reply])).toEqual({
+      replyTo: reply,
+      text: "why?",
+    });
+    expect(splitLeadingReply(`why ${reference}?`, [reply])).toEqual({
+      text: `why ${reference}?`,
+    });
   });
 });

@@ -3,8 +3,12 @@ import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   type ComposerContextRecord,
   OrchestrationMessageContext,
+  ResponseContextRecord,
 } from "@t3tools/contracts";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  withReplyReference,
+} from "@t3tools/shared/composerContextReferences";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
@@ -22,6 +26,7 @@ const SAVE_DELAY_MS = 300;
 export interface ComposerDraft {
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
+  readonly replyTo?: ResponseContextRecord;
 }
 
 const EMPTY_DRAFT: ComposerDraft = { text: "", records: [] };
@@ -30,7 +35,11 @@ const DraftsDocument = Schema.Struct({
   version: Schema.Literal(1),
   drafts: Schema.Record(
     Schema.String,
-    Schema.Struct({ text: Schema.String, context: Schema.optional(OrchestrationMessageContext) }),
+    Schema.Struct({
+      text: Schema.String,
+      context: Schema.optional(OrchestrationMessageContext),
+      replyTo: Schema.optional(ResponseContextRecord),
+    }),
   ),
 });
 const decodeDocument = Schema.decodeUnknownOption(Schema.fromJsonString(DraftsDocument));
@@ -53,8 +62,8 @@ function load() {
       const document = raw === undefined ? undefined : decodeDocument(raw);
       const saved: Record<string, ComposerDraft> = {};
       if (document?._tag === "Some") {
-        for (const [key, draft] of Object.entries(document.value.drafts)) {
-          saved[key] = { text: draft.text, records: draft.context?.records ?? [] };
+        for (const [key, { context, ...draft }] of Object.entries(document.value.drafts)) {
+          saved[key] = { ...draft, records: context?.records ?? [] };
         }
       }
       // Edits made before the file was read win over what it holds.
@@ -73,7 +82,7 @@ function scheduleSave() {
       .then(() => {
         const drafts = Object.fromEntries(
           Object.entries(appAtomRegistry.get(state).drafts).flatMap(([key, draft]) =>
-            draft.text.trim() === "" && draft.records.length === 0
+            draft.text.trim() === "" && draft.records.length === 0 && !draft.replyTo
               ? []
               : [
                   [
@@ -83,6 +92,7 @@ function scheduleSave() {
                       ...(draft.records.length > 0
                         ? { context: { version: 1 as const, records: draft.records } }
                         : {}),
+                      ...(draft.replyTo ? { replyTo: draft.replyTo } : {}),
                     },
                   ] as const,
                 ],
@@ -147,10 +157,11 @@ export function composerDraftContext(
   );
 }
 
+/** Empties the text and records; a pending reply waits for the message that carries it. */
 export function clearComposerDraft(key: string): void {
   const draft = readComposerDraft(key);
   if (draft.text === "" && draft.records.length === 0) return;
-  update(key, () => EMPTY_DRAFT);
+  update(key, ({ replyTo }) => (replyTo ? { ...EMPTY_DRAFT, replyTo } : EMPTY_DRAFT));
 }
 
 /** Puts a failed send's text and records back, keeping records added since. */
@@ -160,6 +171,7 @@ export function restoreComposerDraft(
   records: ReadonlyArray<ComposerContextRecord>,
 ): void {
   update(key, (draft) => ({
+    ...draft,
     text,
     records: [
       ...records,
@@ -168,6 +180,35 @@ export function restoreComposerDraft(
       ),
     ],
   }));
+}
+
+export function setComposerDraftReplyTo(
+  key: string,
+  replyTo: ResponseContextRecord | undefined,
+): void {
+  update(key, ({ text, records }) => ({ text, records, ...(replyTo ? { replyTo } : {}) }));
+}
+
+export function useComposerDraftReplyTo(key: string) {
+  return useAtomValue(state, (value) => value.drafts[key]?.replyTo);
+}
+
+/** Ends the reply a send carried; one started while it was in flight stays. */
+export function finishComposerDraftReply(key: string, sent: ResponseContextRecord): void {
+  if (readComposerDraft(key).replyTo === sent) setComposerDraftReplyTo(key, undefined);
+}
+
+/** A send's text and records with the pending reply leading them, its record carried once. */
+export function withDraftReply(
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord>,
+  replyTo: ResponseContextRecord | undefined,
+) {
+  if (!replyTo) return { text, records };
+  return {
+    text: withReplyReference(text, replyTo).trim(),
+    records: [replyTo, ...records.filter((record) => record.contextId !== replyTo.contextId)],
+  };
 }
 
 const freshSessionFamily = Atom.family((_key: string) => Atom.make(false).pipe(Atom.keepAlive));

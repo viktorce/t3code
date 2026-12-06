@@ -172,6 +172,7 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   "arrow.up.right.circle": sym_arrow_up_right_circle,
   "arrow.uturn.backward": sym_arrow_back_up,
   "arrow.uturn.forward": sym_arrow_forward_up,
+  "arrowshape.turn.up.left": sym_arrow_back_up,
   atom: sym_atom,
   "bell.badge": sym_bell_ringing,
   "bolt.circle": sym_bolt,
