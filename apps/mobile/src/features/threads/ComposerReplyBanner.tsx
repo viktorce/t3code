@@ -32,8 +32,8 @@ export function ComposerReplyBanner(props: {
         floating
         action={{
           title: titles
-            ? gt("Replying to {titles}", { titles })
-            : gt("Replying to", { $context: "banner title; the message being replied to follows" }),
+            ? gt`Replying to ${{ titles }}`
+            : gt({ context: "banner title; the message being replied to follows" })`Replying to`,
           onPress: () => {
             const responseThreadKey = scopedThreadKey(replyTo.citation);
             requestThreadMessageJump(responseThreadKey, replyTo.citation.messageId);
@@ -43,7 +43,7 @@ export function ComposerReplyBanner(props: {
         onDismiss={
           props.disabled ? undefined : () => setComposerDraftReplyTo(props.draftKey, undefined)
         }
-        dismissLabel={gt("Cancel reply")}
+        dismissLabel={gt`Cancel reply`}
       />
     </Animated.View>
   );

@@ -111,7 +111,7 @@ function ResponseContextSection(props: {
   return (
     <View className="gap-3">
       <ContextField
-        label={gt("Agents", { $context: "the subagents a response reported on" })}
+        label={gt({ context: "the subagents a response reported on" })`Agents`}
         value={subagents?.map((subagent) => subagent.title).join(", ")}
         numberOfLines={2}
       />
@@ -129,7 +129,7 @@ function ResponseContextSection(props: {
         </Text>
       </View>
       <Button
-        label={gt("Go to message")}
+        label={gt`Go to message`}
         tone="secondary"
         onPress={() => {
           props.onClose();

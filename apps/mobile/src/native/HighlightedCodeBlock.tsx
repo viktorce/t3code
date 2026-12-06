@@ -47,7 +47,7 @@ const CODE_MENU_ACTIONS = [
 
 const REPLY_MENU_ACTION = {
   id: "reply",
-  title: msg("Reply", { $context: "verb, reply to an assistant response" }),
+  title: msg({ context: "verb, reply to an assistant response" })`Reply`,
   image: "arrowshape.turn.up.left",
 };
 

@@ -474,7 +474,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
                   ...(onReply
                     ? [
                         {
-                          text: gt("Reply", { $context: "verb, reply to an assistant response" }),
+                          text: gt({ context: "verb, reply to an assistant response" })`Reply`,
                           icon: "arrowshape.turn.up.left",
                           onPress: onReply,
                         },
