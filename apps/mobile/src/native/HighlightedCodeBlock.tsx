@@ -29,7 +29,8 @@ const FENCE_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   xml: "XML",
 };
 
-/** Provided around a markdown view so code blocks read the reply handler without changing `renderers.code`. */
+/** Provided around a response, so its text menu and code blocks read the reply handler without
+ * changing `renderers.code`. */
 export const CodeBlockReplyContext = createContext<(() => void) | undefined>(undefined);
 
 // The native block's long-press menu, with its labels and iOS symbols.

@@ -112,7 +112,7 @@ describe("editing a pending message", () => {
   it("rolls back the draft if removing the queued message fails", async () => {
     state.remove.mockRejectedValueOnce(new Error("disk error"));
     await expect(editPendingThreadMessage(message)).rejects.toThrow("disk error");
-    expect(state.draft).toEqual({ text: "Existing draft", attachments: [], replyTo: undefined });
+    expect(state.draft).toEqual({ text: "Existing draft", attachments: [] });
     expect(state.held).toEqual({});
   });
   it("rolls back when a newer queue revision wins", async () => {

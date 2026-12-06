@@ -19,6 +19,7 @@ import {
   type ResponseContextRecord,
 } from "@t3tools/contracts";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
+import { CodeBlockReplyContext } from "../../native/HighlightedCodeBlock";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import {
@@ -1442,7 +1443,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   };
 
   return (
-    <>
+    <CodeBlockReplyContext value={onReply}>
       <AssistantMarkdownBlocks
         markdown={liveMarkdown}
         onCiteText={
@@ -1471,7 +1472,6 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
               }
             : undefined
         }
-        onReply={onReply}
         markdownStyles={props.markdownStyles}
         linkHandlers={linkHandlers}
         onUseArtifactTemplate={props.onUseArtifactTemplate}
@@ -1503,7 +1503,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
           </ScrollView>
         </Sheet>
       ) : null}
-    </>
+    </CodeBlockReplyContext>
   );
 });
 
@@ -1512,7 +1512,6 @@ function AssistantMarkdownBlocks(props: {
   readonly markdown: string;
   readonly citationPath?: string;
   readonly onCiteText?: (text: string, path: string) => void;
-  readonly onReply?: () => void;
   /** The reply's reference definitions, passed down by the enclosing fold. */
   readonly definitions?: ReadonlyArray<string> | undefined;
   readonly markdownStyles: MarkdownStyleSet;
@@ -1584,7 +1583,6 @@ function AssistantMarkdownBlocks(props: {
                   )
               : undefined
           }
-          onReply={props.onReply}
           {...props.linkHandlers}
           renderImage={props.renderImage}
         />

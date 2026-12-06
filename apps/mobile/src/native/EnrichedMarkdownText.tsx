@@ -13,7 +13,7 @@ import {
   markdownWithTextDirection,
 } from "../lib/markdownDocument";
 import { useGT } from "gt-react-native";
-import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
+import { isValidElement, use, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { Platform, Share, StyleSheet, useWindowDimensions, View } from "react-native";
 import {
   EnrichedMarkdownText,
@@ -235,6 +235,7 @@ function codeBlockElement(
 export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const { renderImage, resolveImageSource, fileEmbedLabel } = props;
   const gt = useGT();
+  const onReply = use(CodeBlockReplyContext);
   const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
   // The library fills in {n}, {content} and {speech} itself when VoiceOver or TalkBack speaks.
   const accessibilityLabels = useMemo<AccessibilityLabels>(
@@ -460,66 +461,64 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           marginBottom: props.marginBottom,
         }}
       >
-        <CodeBlockReplyContext value={props.onReply}>
-          <EnrichedMarkdownText
-            markdown={markdown}
-            markdownStyle={markdownStyle}
-            writingDirection={props.writingDirection}
-            onLinksChange={onLinksChange}
-            renderers={renderers}
-            resolveImageSource={resolveNativeImageSource}
-            onImagePress={
-              props.onImagePress || props.onLinkPress
-                ? ({ url }) => (props.onImagePress ?? props.onLinkPress)?.(url)
-                : undefined
-            }
-            linkRecognition={linkRecognition}
-            containerStyle={{ flexShrink: 1, minWidth: 0 }}
-            flavor="github"
-            selectable
-            contextMenuItems={
-              props.onCiteText
-                ? [
-                    {
-                      text: gt("Cite", { $context: "verb, quote selected text" }),
-                      icon: "quote.bubble",
-                      onPress: ({ text }) => props.onCiteText?.(text),
-                    },
-                    ...(props.onReply
-                      ? [
-                          {
-                            text: gt("Reply", { $context: "verb, reply to an assistant response" }),
-                            icon: "arrowshape.turn.up.left",
-                            onPress: props.onReply,
-                          },
-                        ]
-                      : []),
-                  ]
-                : undefined
-            }
-            selectionClipboard={selectionClipboard}
-            selectionMenuConfig={selectionMenuConfig}
-            selectionColor={props.textStyle.selectionColor}
-            selectionHandleColor={props.textStyle.selectionHandleColor}
-            md4cFlags={{
-              latexMath: mathRenderingEnabled,
-              hardSoftBreaks: props.preserveSoftBreaks ?? false,
-              admonitions: true,
-              preserveWindowsPaths: true,
-            }}
-            enableTaskListItemToggle={props.onTaskListItemPress !== undefined}
-            onTaskListItemPress={props.onTaskListItemPress}
-            enableCodeBlockWrapToggle
-            spoilerOverlay="solid"
-            onLinkPress={
-              props.onLinkPress || props.onImagePress ? ({ url }) => onLinkPress(url) : undefined
-            }
-            onLinkLongPress={onLinkLongPress}
-            linkContextMenuItems={linkContextMenuItems}
-            linkPillContent={linkPillContent}
-            accessibilityLabels={accessibilityLabels}
-          />
-        </CodeBlockReplyContext>
+        <EnrichedMarkdownText
+          markdown={markdown}
+          markdownStyle={markdownStyle}
+          writingDirection={props.writingDirection}
+          onLinksChange={onLinksChange}
+          renderers={renderers}
+          resolveImageSource={resolveNativeImageSource}
+          onImagePress={
+            props.onImagePress || props.onLinkPress
+              ? ({ url }) => (props.onImagePress ?? props.onLinkPress)?.(url)
+              : undefined
+          }
+          linkRecognition={linkRecognition}
+          containerStyle={{ flexShrink: 1, minWidth: 0 }}
+          flavor="github"
+          selectable
+          contextMenuItems={
+            props.onCiteText
+              ? [
+                  {
+                    text: gt("Cite", { $context: "verb, quote selected text" }),
+                    icon: "quote.bubble",
+                    onPress: ({ text }) => props.onCiteText?.(text),
+                  },
+                  ...(onReply
+                    ? [
+                        {
+                          text: gt("Reply", { $context: "verb, reply to an assistant response" }),
+                          icon: "arrowshape.turn.up.left",
+                          onPress: onReply,
+                        },
+                      ]
+                    : []),
+                ]
+              : undefined
+          }
+          selectionClipboard={selectionClipboard}
+          selectionMenuConfig={selectionMenuConfig}
+          selectionColor={props.textStyle.selectionColor}
+          selectionHandleColor={props.textStyle.selectionHandleColor}
+          md4cFlags={{
+            latexMath: mathRenderingEnabled,
+            hardSoftBreaks: props.preserveSoftBreaks ?? false,
+            admonitions: true,
+            preserveWindowsPaths: true,
+          }}
+          enableTaskListItemToggle={props.onTaskListItemPress !== undefined}
+          onTaskListItemPress={props.onTaskListItemPress}
+          enableCodeBlockWrapToggle
+          spoilerOverlay="solid"
+          onLinkPress={
+            props.onLinkPress || props.onImagePress ? ({ url }) => onLinkPress(url) : undefined
+          }
+          onLinkLongPress={onLinkLongPress}
+          linkContextMenuItems={linkContextMenuItems}
+          linkPillContent={linkPillContent}
+          accessibilityLabels={accessibilityLabels}
+        />
       </View>
     );
   };

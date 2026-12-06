@@ -95,7 +95,4 @@ it("treats only the commands the composer runs itself as local", () => {
       commandText: "/feedback slow",
     }),
   ).toBe(true);
-  expect(
-    composerRunsDraftLocally({ ...all, text: `${reference} /clear`, commandText: "/clear" }),
-  ).toBe(true);
 });

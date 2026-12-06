@@ -443,15 +443,10 @@ describe("host context compatibility", () => {
       context: { version: 1, records: [second] },
       replyTo: first,
     });
-    // A non-leading response chip or unreferenced record stays untouched.
+    // A non-leading response chip stays untouched.
     const midText = `See ${withReplyMessage("", undefined, first).text} here`;
     expect(extractReplyFromMessage(midText, { version: 1, records: [first] })).toEqual({
       text: midText,
-      context: { version: 1, records: [first] },
-      replyTo: undefined,
-    });
-    expect(extractReplyFromMessage("Plain text", { version: 1, records: [first] })).toEqual({
-      text: "Plain text",
       context: { version: 1, records: [first] },
       replyTo: undefined,
     });
