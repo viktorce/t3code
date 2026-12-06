@@ -661,7 +661,8 @@ export function Composer(props: {
   // `/side`, `/clear`, `/usage` and Codex's `/feedback` run here, so they never queue or steer.
   const draftRunsLocally = composerRunsDraftLocally({
     text: draft,
-    holdsOnlyText: attachments.length === 0,
+    holdsNoAttachedContext: attachments.length === 0,
+    replyPending: false,
     sideChat: props.run !== undefined && props.onSend === undefined && !redirectsApproval,
     usageLimits: local.offersUsageLimits,
     codexFeedback: local.codexFeedback && !redirectsApproval,
