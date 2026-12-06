@@ -1,10 +1,5 @@
-import type { ComposerContextRecord, ResponseContextRecord } from "@t3tools/contracts";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
-import {
-  collectComposerContextReferences,
-  isResponseContextRecord,
-  replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
+import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 
 // Anything markdown would draw differently from plain text: inline syntax, links and bare URLs,
 // mail addresses, model mentions, list items, setext underlines and rules, indented code.
@@ -45,20 +40,4 @@ export function userMessageMarkdown(source: string, shown: string): string | nul
     cache.set(source, markdown);
   }
   return markdown;
-}
-
-/** A reply reference that opens a sent message, taken out so the bubble draws it above the text. */
-export function splitLeadingReply(
-  text: string,
-  records: ReadonlyArray<ComposerContextRecord> | undefined,
-): { readonly replyTo?: ResponseContextRecord; readonly text: string } {
-  const first = collectComposerContextReferences(text)[0];
-  if (first?.start !== 0) return { text };
-  const replyTo = records
-    ?.filter(isResponseContextRecord)
-    .find((record) => record.contextId === first.contextId);
-  if (!replyTo) return { text };
-  // `withReplyReference` joins the reference to the text with one space.
-  const rest = text.slice(first.end);
-  return { replyTo, text: rest.startsWith(" ") ? rest.slice(1) : rest };
 }

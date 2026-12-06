@@ -5,10 +5,7 @@ import {
   OrchestrationMessageContext,
   ResponseContextRecord,
 } from "@t3tools/contracts";
-import {
-  formatComposerContextReference,
-  withReplyReference,
-} from "@t3tools/shared/composerContextReferences";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
@@ -204,19 +201,6 @@ export function finishComposerDraftReply(key: string, sent: ResponseContextRecor
 /** Puts back the reply a failed send carried, unless another was chosen since. */
 export function restoreComposerDraftReply(key: string, sent: ResponseContextRecord): void {
   if (!readComposerDraft(key).replyTo) setComposerDraftReplyTo(key, sent);
-}
-
-/** A send's text and records with the pending reply leading them, its record carried once. */
-export function withDraftReply(
-  text: string,
-  records: ReadonlyArray<ComposerContextRecord>,
-  replyTo: ResponseContextRecord | undefined,
-) {
-  if (!replyTo) return { text, records };
-  return {
-    text: withReplyReference(text, replyTo).trim(),
-    records: [replyTo, ...records.filter((record) => record.contextId !== replyTo.contextId)],
-  };
 }
 
 const freshSessionFamily = Atom.family((_key: string) => Atom.make(false).pipe(Atom.keepAlive));

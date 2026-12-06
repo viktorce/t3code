@@ -35,6 +35,7 @@ import {
   collectComposerContextReferences,
   isInsideMarkdownCode,
   restoreAttachmentOnlyBootstrapPrompt,
+  withLeadingReply,
 } from "@t3tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
@@ -95,7 +96,6 @@ import {
   setKeepFullHistory,
   useComposerDraftReplyTo,
   useComposerDraftsReady,
-  withDraftReply,
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
@@ -727,7 +727,7 @@ export function Composer(props: {
     const text = trimMessageText(draftRef.current);
     const records = composerDraftContext(composerKey, text);
     const reply = queuedEdit === null ? readComposerDraft(composerKey).replyTo : undefined;
-    const outgoing = withDraftReply(text, records, reply);
+    const outgoing = withLeadingReply(text, records, reply);
     const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
     const threadCommand =
@@ -834,7 +834,7 @@ export function Composer(props: {
       const started = await startSideChat({
         source: props.threadRef,
         prompt: restoreAttachmentOnlyBootstrapPrompt(
-          withDraftReply(sideChat.prompt, records, reply).text,
+          withLeadingReply(sideChat.prompt, records, reply).text,
           references.length > 0,
         ),
         attachments: references,

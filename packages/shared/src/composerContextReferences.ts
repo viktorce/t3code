@@ -137,6 +137,36 @@ export function withReplyReference(prompt: string, replyTo: ResponseContextRecor
     : prompt;
 }
 
+/** A send's text and records with the reply leading them, its record carried once. */
+export function withLeadingReply(
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord>,
+  replyTo: ResponseContextRecord | undefined,
+) {
+  if (!replyTo) return { text, records };
+  return {
+    text: withReplyReference(text, replyTo).trim(),
+    // A pasted reply chip already brought this record, and the agent gets neither of two copies.
+    records: [replyTo, ...records.filter((record) => record.contextId !== replyTo.contextId)],
+  };
+}
+
+/** A reply reference that opens a sent message, taken out so it can show above the text. */
+export function splitLeadingReply(
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord> | undefined,
+): { readonly replyTo?: ResponseContextRecord; readonly text: string } {
+  const first = collectComposerContextReferences(text)[0];
+  if (first?.start !== 0) return { text };
+  const replyTo = records
+    ?.filter(isResponseContextRecord)
+    .find((record) => record.contextId === first.contextId);
+  if (!replyTo) return { text };
+  // `withReplyReference` joins the reference to the text with one space.
+  const rest = text.slice(first.end);
+  return { replyTo, text: rest.startsWith(" ") ? rest.slice(1) : rest };
+}
+
 export function removeComposerContextReference(
   prompt: string,
   contextId: string,

@@ -328,8 +328,8 @@ import {
   WORKSPACE_BASENAME_LOOKUP_LIMIT,
   workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
+import { deriveResponseSubagents } from "@t3tools/client-runtime/state/thread-subagents";
 import {
-  readResponseSubagents,
   resolveThreadLink,
   useEnvironmentPreviewTunnelOff,
   useLiveThreadLinkLabels,
@@ -1466,9 +1466,16 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
                 ...opening,
               },
               itemId: replyItemId,
-              subagents: readResponseSubagents(
-                scopeThreadRef(props.environmentId, replyThreadId),
+              subagents: deriveResponseSubagents(
+                appAtomRegistry.get(
+                  environmentThreadDetails.quietThreadAtom(
+                    scopeThreadRef(props.environmentId, replyThreadId),
+                  ),
+                )?.projection,
+                props.environmentId,
                 replyItemId,
+                (ref) =>
+                  appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(ref))?.title,
               ),
             }),
           );

@@ -25,7 +25,6 @@ import {
   restoreComposerDraftReply,
   setComposerDraftReplyTo,
   setComposerDraftText,
-  withDraftReply,
 } from "./composerDrafts.ts";
 
 const reply = (messageId: string) =>
@@ -105,13 +104,4 @@ it("saves a draft that holds only a reply", async () => {
   setComposerDraftReplyTo("saved", pending);
   await vi.runAllTimersAsync();
   expect(JSON.parse(files.written.at(-1)!).drafts.saved).toEqual({ text: "", replyTo: pending });
-});
-
-it("leads a send with the reply and carries its record once", () => {
-  const pending = reply("m4");
-  const reference = formatComposerContextReference(pending);
-  expect(withDraftReply("why?", [pending], pending)).toEqual({
-    text: `${reference} why?`,
-    records: [pending],
-  });
 });

@@ -28,9 +28,9 @@ import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
   isImageReferencesOnly,
-  isResponseContextRecord,
   sanitizeComposerContextLabel,
-  withReplyReference,
+  splitLeadingReply,
+  withLeadingReply,
 } from "@t3tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
@@ -262,12 +262,8 @@ export function withReplyMessage(
   replyTo: ResponseContextRecord | undefined,
 ) {
   if (!replyTo) return { text, context };
-  // A pasted reply chip already brought this record, and the agent gets neither of two copies.
-  const others = context?.records.filter((record) => record.contextId !== replyTo.contextId) ?? [];
-  return {
-    text: withReplyReference(text, replyTo).trim(),
-    context: { version: 1 as const, records: [replyTo, ...others] },
-  };
+  const reply = withLeadingReply(text, context?.records ?? [], replyTo);
+  return { text: reply.text, context: { version: 1 as const, records: reply.records } };
 }
 
 /**
@@ -278,15 +274,7 @@ export function extractReplyFromMessage(
   text: string,
   context: OrchestrationMessageContext | undefined,
 ) {
-  const leading = collectComposerContextReferences(text)[0];
-  const replyTo =
-    leading?.start === 0
-      ? context?.records
-          .filter(isResponseContextRecord)
-          .find((record) => record.contextId === leading.contextId)
-      : undefined;
-  if (!leading || !replyTo) return { text, context, replyTo };
-  // `withReplyReference` joins the reference to the text with one space.
-  const rest = text.slice(leading.end).replace(/^ /, "");
+  const { replyTo, text: rest } = splitLeadingReply(text, context?.records);
+  if (!replyTo) return { text, context, replyTo };
   return { text: rest, context: referencedComposerContext(rest, context), replyTo };
 }
