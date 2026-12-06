@@ -52,11 +52,11 @@ export function splitLeadingReply(
   text: string,
   records: ReadonlyArray<ComposerContextRecord> | undefined,
 ): { readonly replyTo?: ResponseContextRecord; readonly text: string } {
-  const responses = records?.filter(isResponseContextRecord) ?? [];
-  if (responses.length === 0) return { text };
   const first = collectComposerContextReferences(text)[0];
   if (first?.start !== 0) return { text };
-  const replyTo = responses.find((record) => record.contextId === first.contextId);
+  const replyTo = records
+    ?.filter(isResponseContextRecord)
+    .find((record) => record.contextId === first.contextId);
   if (!replyTo) return { text };
   // `withReplyReference` joins the reference to the text with one space.
   const rest = text.slice(first.end);
