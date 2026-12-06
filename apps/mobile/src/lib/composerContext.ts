@@ -29,7 +29,6 @@ import {
   collectComposerContextReferences,
   isImageReferencesOnly,
   isResponseContextRecord,
-  removeComposerContextReference,
   sanitizeComposerContextLabel,
   withReplyReference,
 } from "@t3tools/shared/composerContextReferences";
@@ -286,7 +285,8 @@ export function extractReplyFromMessage(
           .filter(isResponseContextRecord)
           .find((record) => record.contextId === leading.contextId)
       : undefined;
-  if (!replyTo) return { text, context, replyTo };
-  const rest = removeComposerContextReference(text, replyTo.contextId).prompt.trimStart();
+  if (!leading || !replyTo) return { text, context, replyTo };
+  // `withReplyReference` joins the reference to the text with one space.
+  const rest = text.slice(leading.end).replace(/^ /, "");
   return { text: rest, context: referencedComposerContext(rest, context), replyTo };
 }

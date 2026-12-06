@@ -296,4 +296,16 @@ describe("host context compatibility", () => {
       replyTo: undefined,
     });
   });
+
+  it("keeps body indentation and a later chip of the same response when extracting a reply", () => {
+    const reply = makeReplyFixture();
+    const chip = withReplyMessage("", undefined, reply).text;
+    expect(
+      extractReplyFromMessage(`${chip}   indented ${chip} again`, { version: 1, records: [reply] }),
+    ).toEqual({
+      text: `  indented ${chip} again`,
+      context: { version: 1, records: [reply] },
+      replyTo: reply,
+    });
+  });
 });
