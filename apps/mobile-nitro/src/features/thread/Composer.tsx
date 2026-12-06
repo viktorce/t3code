@@ -88,6 +88,7 @@ import {
   freshSessionAtom,
   readComposerDraft,
   restoreComposerDraft,
+  restoreComposerDraftReply,
   setComposerDraftReplyTo,
   setComposerDraftText,
   setFreshSessionPending,
@@ -103,6 +104,7 @@ import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
 import {
   endQueuedRunEdit,
+  isEditingQueuedRun,
   removeQueuedRunEditAttachment,
   saveQueuedRunEdit,
   type ThreadRunControls,
@@ -422,6 +424,8 @@ export function insertComposerCitation(ref: ScopedThreadRef, citation: Assistant
 
 /** Sets the response the thread's next message replies to and focuses its composer. */
 export function startComposerReply(ref: ScopedThreadRef, replyTo: ResponseContextRecord): void {
+  // A queued edit hides the reply bar and saves without it, so the pending reply waits.
+  if (isEditingQueuedRun(ref)) return;
   setComposerDraftReplyTo(draftKeyOf(ref), replyTo);
   composerFocusers.get(draftKeyOf(ref))?.();
 }
@@ -811,6 +815,7 @@ export function Composer(props: {
         replaceDraft(text);
         restoreComposerDraft(composerKey, text, records);
       }
+      if (reply) restoreComposerDraftReply(composerKey, reply);
       restoreDraftAttachments(composerKey, environmentId, sending);
     };
     if (queuedEdit !== null) {
@@ -820,6 +825,8 @@ export function Composer(props: {
       return;
     }
     clearDraft();
+    // Off the draft while in flight, so another send can't carry it twice.
+    if (reply) finishComposerDraftReply(composerKey, reply);
     editor.current?.blur();
     const context: OrchestrationMessageContext | undefined =
       outgoing.records.length > 0 ? { version: 1, records: outgoing.records } : undefined;
@@ -840,7 +847,6 @@ export function Composer(props: {
         return;
       }
       settle(null);
-      if (reply) finishComposerDraftReply(composerKey, reply);
       navigation.push("Thread", {
         ...started.ref,
         title: m(msg("Side chat")),
@@ -860,6 +866,7 @@ export function Composer(props: {
       // Feedback answered the request with the text alone, so the attachments stay for later.
       if (declined === "responded") {
         release();
+        if (reply) restoreComposerDraftReply(composerKey, reply);
         restoreDraftAttachments(composerKey, environmentId, sending);
         return;
       }
@@ -867,6 +874,7 @@ export function Composer(props: {
         release();
         replaceDraft(text);
         restoreComposerDraft(composerKey, text, records);
+        if (reply) restoreComposerDraftReply(composerKey, reply);
         restoreDraftAttachments(composerKey, environmentId, sending);
         return;
       }
@@ -902,7 +910,6 @@ export function Composer(props: {
     else {
       if (freshContext) setFreshSessionPending(composerKey, false);
       setKeepFullHistory(composerKey, false);
-      if (reply) finishComposerDraftReply(composerKey, reply);
       const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(props.threadRef));
       const project = shell
         ? appAtomRegistry
@@ -1229,7 +1236,7 @@ export function Composer(props: {
         <ComposerNotice
           icon="arrowshape.turn.up.left"
           text={
-            replyTo.subagents
+            replyTo.subagents?.length
               ? m(
                   msg`Replying to ${{ titles: replyTo.subagents.map((subagent) => subagent.title).join(", ") }}`,
                 )
@@ -1240,7 +1247,7 @@ export function Composer(props: {
                 )
           }
           detail={assistantCitationLabel(replyTo.citation)}
-          onDismiss={() => setComposerDraftReplyTo(composerKey, undefined)}
+          onDismiss={uploading ? undefined : () => setComposerDraftReplyTo(composerKey, undefined)}
         />
       ) : null}
       {usageOpenedAt === null ? null : (

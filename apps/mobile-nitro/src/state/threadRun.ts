@@ -174,6 +174,11 @@ export function useQueuedRunEdit(ref: ThreadRef | null): QueuedRunEdit | null {
   return useAtomValue(ref === null ? NO_EDIT : editAtomFamily(threadKey(ref)));
 }
 
+/** Whether a queued message is open in the thread's composer, read once. */
+export function isEditingQueuedRun(ref: ThreadRef): boolean {
+  return queuedRunEdits.get(threadKey(ref)) !== null;
+}
+
 export function useQueuedRunEditSaving(ref: ThreadRef): boolean {
   return useAtomValue(savingAtomFamily(threadKey(ref)));
 }

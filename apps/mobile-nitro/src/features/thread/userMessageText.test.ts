@@ -50,6 +50,10 @@ describe("splitLeadingReply", () => {
       replyTo: reply,
       text: "why?",
     });
+    expect(splitLeadingReply(`${reference}     run()\nas ${reference} said`, [reply])).toEqual({
+      replyTo: reply,
+      text: `    run()\nas ${reference} said`,
+    });
     expect(splitLeadingReply(`why ${reference}?`, [reply])).toEqual({
       text: `why ${reference}?`,
     });

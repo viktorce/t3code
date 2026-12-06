@@ -51,6 +51,8 @@ const state = Atom.make<{
 }>({ drafts: {}, ready: false }).pipe(Atom.keepAlive, Atom.withLabel("nitro:composer-drafts"));
 
 let loading: Promise<void> | undefined;
+// Edits made before the file was read, applied over what it holds once it is.
+let early: Array<readonly [string, (draft: ComposerDraft) => ComposerDraft]> | undefined = [];
 let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -66,9 +68,9 @@ function load() {
           saved[key] = { ...draft, records: context?.records ?? [] };
         }
       }
-      // Edits made before the file was read win over what it holds.
-      const current = appAtomRegistry.get(state).drafts;
-      appAtomRegistry.set(state, { drafts: { ...saved, ...current }, ready: true });
+      for (const [key, transform] of early ?? []) saved[key] = transform(saved[key] ?? EMPTY_DRAFT);
+      early = undefined;
+      appAtomRegistry.set(state, { drafts: saved, ready: true });
     });
   return loading;
 }
@@ -107,6 +109,7 @@ function scheduleSave() {
 
 function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft) {
   void load();
+  early?.push([key, transform]);
   const current = appAtomRegistry.get(state);
   appAtomRegistry.set(state, {
     ...current,
@@ -157,7 +160,7 @@ export function composerDraftContext(
   );
 }
 
-/** Empties the text and records; a pending reply waits for the message that carries it. */
+/** Empties the text and records; a pending reply stays for the next message. */
 export function clearComposerDraft(key: string): void {
   const draft = readComposerDraft(key);
   if (draft.text === "" && draft.records.length === 0) return;
@@ -193,9 +196,14 @@ export function useComposerDraftReplyTo(key: string) {
   return useAtomValue(state, (value) => value.drafts[key]?.replyTo);
 }
 
-/** Ends the reply a send carried; one started while it was in flight stays. */
+/** Takes the reply a send carries off the draft; one chosen while the send was set up stays. */
 export function finishComposerDraftReply(key: string, sent: ResponseContextRecord): void {
   if (readComposerDraft(key).replyTo === sent) setComposerDraftReplyTo(key, undefined);
+}
+
+/** Puts back the reply a failed send carried, unless another was chosen since. */
+export function restoreComposerDraftReply(key: string, sent: ResponseContextRecord): void {
+  if (!readComposerDraft(key).replyTo) setComposerDraftReplyTo(key, sent);
 }
 
 /** A send's text and records with the pending reply leading them, its record carried once. */

@@ -3,7 +3,6 @@ import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitation
 import {
   collectComposerContextReferences,
   isResponseContextRecord,
-  removeComposerContextReference,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 
@@ -56,13 +55,10 @@ export function splitLeadingReply(
   const responses = records?.filter(isResponseContextRecord) ?? [];
   if (responses.length === 0) return { text };
   const first = collectComposerContextReferences(text)[0];
-  const replyTo =
-    first?.start === 0
-      ? responses.find((record) => record.contextId === first.contextId)
-      : undefined;
+  if (first?.start !== 0) return { text };
+  const replyTo = responses.find((record) => record.contextId === first.contextId);
   if (!replyTo) return { text };
-  return {
-    replyTo,
-    text: removeComposerContextReference(text, replyTo.contextId).prompt.trimStart(),
-  };
+  // `withReplyReference` joins the reference to the text with one space.
+  const rest = text.slice(first.end);
+  return { replyTo, text: rest.startsWith(" ") ? rest.slice(1) : rest };
 }

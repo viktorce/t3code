@@ -74,7 +74,11 @@ import { MACHINE_SYMBOLS } from "../settings/EnvironmentRows.tsx";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { randomUUID } from "../../platform/native.ts";
-import { addComposerDraftRecord, setFreshSessionPending } from "../../state/composerDrafts.ts";
+import {
+  addComposerDraftRecord,
+  setFreshSessionPending,
+  useComposerDraftReplyTo,
+} from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
@@ -942,7 +946,10 @@ export const ComposerCommandMenu = memo(
     readonly onEdit: ComposerMenuEdit;
   }) {
     const picks = useThreadPicks(props.threadRef);
-    const local = useComposerLocalCommands(props.threadRef, props.hasThread);
+    const commands = useComposerLocalCommands(props.threadRef, props.hasThread);
+    // A pending reply sends `/clear` as text, as typing it does, so only the provider's is offered.
+    const replyPending = useComposerDraftReplyTo(props.draftKey) !== undefined;
+    const local = replyPending ? { ...commands, offersFreshSession: false } : commands;
     const environmentId = props.threadRef.environmentId;
     const { project, cwd } = useComposerWorkspace(props.threadRef, props.hasThread);
     const providers = picks.config?.providers ?? [];
