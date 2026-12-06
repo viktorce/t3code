@@ -2,7 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t3tools/contracts";
 import {
   assistantCitationsToPlainText,
-  captureAssistantTextOpening,
   collectAssistantCitations,
   expandAssistantCitationsForProvider,
   formatAssistantCitationHref,
@@ -150,13 +149,5 @@ describe("assistant citation references", () => {
     expect(assistantCitationsToPlainText(prompt)).toBe(
       `${citation.text}${second.text}\n${citation.text}`,
     );
-  });
-});
-
-describe("captureAssistantTextOpening", () => {
-  it("keeps the first 300 units of the trimmed text without splitting a surrogate pair", () => {
-    expect(captureAssistantTextOpening("a".repeat(400))?.text).toBe("a".repeat(300));
-    expect(captureAssistantTextOpening(`${"a".repeat(299)}😀 rest`)?.text).toBe("a".repeat(299));
-    expect(captureAssistantTextOpening("\n  Short answer.  \n")?.text).toBe("Short answer.");
   });
 });

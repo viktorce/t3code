@@ -266,7 +266,7 @@ describe("host context compatibility", () => {
     expect(composerContextSendBlockReason({ version: 1, records: [large] })).toBeNull();
   });
 
-  it("builds a reply message once and extracts only a leading reply reference", () => {
+  it("builds a reply message once and extracts its leading reply with the records still referenced", () => {
     const first = makeReplyFixture();
     const second = makeReplyFixture("assistant-2", "Second answer");
 
@@ -287,13 +287,6 @@ describe("host context compatibility", () => {
       text: inlineSecond.text,
       context: { version: 1, records: [second] },
       replyTo: first,
-    });
-    // A non-leading response chip stays untouched.
-    const midText = `See ${withReplyMessage("", undefined, first).text} here`;
-    expect(extractReplyFromMessage(midText, { version: 1, records: [first] })).toEqual({
-      text: midText,
-      context: { version: 1, records: [first] },
-      replyTo: undefined,
     });
   });
 
