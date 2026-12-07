@@ -33,7 +33,12 @@ import { shortcutLabelForCommand } from "../../keybindings";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { OrchestrationTeamPicker } from "../orchestrationPicker/OrchestrationTeamPicker";
+import { TeamIcon } from "../orchestrationPicker/OrchestrationTeamIcon";
+import {
+  OrchestrationTeamPicker,
+  useTeamTrigger,
+} from "../orchestrationPicker/OrchestrationTeamPicker";
+import { teamMenuLabel } from "../orchestrationPicker/orchestrationTeamMock";
 
 /** Holds the page still behind the open picker; its lifetime is the popup element's. */
 function lockBackgroundScroll(popup: HTMLElement | null) {
@@ -159,6 +164,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const size = props.size ?? "sm";
   const docked = props.effortColumn !== undefined;
+  const team = useTeamTrigger(docked);
 
   const activeEntry =
     props.instanceEntries.find((entry) => entry.instanceId === props.activeInstanceId) ?? null;
@@ -293,7 +299,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     .filter(Boolean)
     .join(" · ");
 
-  const triggerText = props.triggerLabel ?? multipleLabel ?? triggerTitle;
+  const triggerText = team?.name ?? props.triggerLabel ?? multipleLabel ?? triggerTitle;
   const triggerTextProps = {
     className: cn(
       "min-w-0 flex-1 overflow-hidden truncate",
@@ -372,12 +378,16 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         render={
           <ComposerControl
             ref={triggerRef}
-            aria-label={[
-              props.triggerAriaLabel ?? props.triggerLabel ?? allModelNames ?? triggerLabel,
-              props.triggerDetail,
-            ]
-              .filter(Boolean)
-              .join(", ")}
+            aria-label={
+              team
+                ? teamMenuLabel(team.name)
+                : [
+                    props.triggerAriaLabel ?? props.triggerLabel ?? allModelNames ?? triggerLabel,
+                    props.triggerDetail,
+                  ]
+                    .filter(Boolean)
+                    .join(", ")
+            }
             size={size}
             data-chat-provider-model-picker="true"
             data-composer-shortcut={props.triggerShortcuts}
@@ -405,7 +415,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         <span
           className={cn("flex min-w-0 flex-1 items-center", size === "xs" ? "gap-1" : "gap-1.5")}
         >
-          {selectedEntries && props.triggerLabel === undefined ? (
+          {team ? (
+            <span data-chat-provider-model-picker-icon className="contents">
+              <TeamIcon config={team} />
+            </span>
+          ) : selectedEntries && props.triggerLabel === undefined ? (
             <span
               data-chat-provider-model-picker-icon
               className="flex shrink-0 items-center -space-x-1"
@@ -463,8 +477,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               {triggerText}
             </SharedTooltipTrigger>
           )}
-          {props.triggerSuffix}
-          {selectedModel?.isUnavailable && !selectedEntries && props.triggerLabel === undefined ? (
+          {team ? null : props.triggerSuffix}
+          {!team &&
+          selectedModel?.isUnavailable &&
+          !selectedEntries &&
+          props.triggerLabel === undefined ? (
             <Badge variant="outline" size="sm">
               <T context="badge on a model that cannot be selected">Unavailable</T>
             </Badge>

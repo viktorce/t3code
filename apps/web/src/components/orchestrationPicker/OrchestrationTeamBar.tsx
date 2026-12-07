@@ -38,6 +38,8 @@ import {
   teamMenuLabel,
   unsavedChangesLabel,
 } from "./orchestrationTeamMock";
+import { TeamIcon, TeamIconMenu } from "./OrchestrationTeamIcon";
+import { stopRowActivation } from "./OrchestrationTeamModelMenu";
 import {
   activeTeam,
   deleteTeam,
@@ -74,6 +76,9 @@ function NewTeamForm({
       className="flex min-w-0 items-center gap-1.5"
       onSubmit={(event) => {
         event.preventDefault();
+        // The picker sits inside the composer's form, which must not submit a message.
+        event.stopPropagation();
+        if (!name.trim()) return;
         saveTeamAs(name);
         onDone();
       }}
@@ -118,81 +123,94 @@ export function OrchestrationTeamBar(props: {
   const dirty = isTeamDirty(team);
   const [naming, setNaming] = useState(false);
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const hasCustom = state.teams.some((entry) => !entry.builtIn);
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/70 px-3 py-2">
-      <Menu modal={false}>
-        <MenuTrigger
-          render={<ComposerControl size="xs" className="max-w-40 border-border" />}
-          aria-label={teamMenuLabel(team.draft.name)}
-        >
-          <span data-composer-control-label className="min-w-0 truncate text-foreground">
-            {team.draft.name}
-          </span>
-          <ChevronDownIcon data-composer-control-chevron className="size-3 opacity-60" />
-        </MenuTrigger>
-        <MenuPopup
-          align="start"
-          className="w-64"
-          data-model-picker-option-menu
-          {...composerFloatingLayerProps}
-          // Save as new team closes the menu into the name field, not back onto the trigger.
-          finalFocus={() => nameInputRef.current ?? true}
-        >
-          <MenuGroup>
-            <MenuGroupLabel>{COPY.teamsGroup}</MenuGroupLabel>
-            <MenuRadioGroup
-              value={team.id}
-              onValueChange={(id: string) => {
-                selectTeam(id);
-                setNaming(false);
-              }}
+    <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/70 px-3 py-2 sm:flex-nowrap">
+      <span className="flex min-w-0 items-center gap-1">
+        <TeamIconMenu config={team.draft} />
+        <Menu modal={false}>
+          {/* Hidden, not unmounted, while naming so the menu can still hand focus to the field. */}
+          <span className={cn("flex min-w-0", naming && "hidden")}>
+            <MenuTrigger
+              render={<ComposerControl size="xs" className="max-w-40 border-border" />}
+              aria-label={teamMenuLabel(team.draft.name)}
             >
-              {state.teams.map((entry) => (
-                <MenuRadioItem key={entry.id} value={entry.id} closeOnClick>
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <span className="flex w-4 shrink-0">
-                      <MenuRadioItemIndicator />
-                    </span>
-                    <span className="min-w-0 truncate">{entry.draft.name}</span>
-                    {isTeamDirty(entry) ? (
-                      <DirtyDot label={unsavedChangesLabel(entry.draft.name)} />
-                    ) : null}
-                    <MenuItemDetail>{roleCountLabel(entry.draft.roles.length)}</MenuItemDetail>
-                    {entry.builtIn ? null : (
-                      <span className="flex opacity-60 hover:opacity-100">
-                        <Button
-                          size="icon-xs"
-                          variant="ghost-destructive"
-                          aria-label={deleteTeamLabel(entry.draft.name)}
-                          onClick={(event) => {
-                            // Deletes the team without selecting it.
-                            event.stopPropagation();
-                            deleteTeam(entry.id);
-                          }}
-                          onKeyDown={(event) => event.stopPropagation()}
-                        >
-                          <Trash2Icon />
-                        </Button>
+              <span data-composer-control-label className="min-w-0 truncate text-foreground">
+                {team.draft.name}
+              </span>
+              <ChevronDownIcon data-composer-control-chevron className="size-3 opacity-60" />
+            </MenuTrigger>
+          </span>
+          <MenuPopup
+            align="start"
+            className="w-72"
+            data-model-picker-option-menu
+            {...composerFloatingLayerProps}
+            // Save as new team closes the menu into the name field, not back onto the trigger.
+            finalFocus={() => nameInputRef.current ?? true}
+          >
+            <MenuGroup>
+              <MenuGroupLabel>{COPY.teamsGroup}</MenuGroupLabel>
+              <MenuRadioGroup
+                value={team.id}
+                onValueChange={(id: string) => {
+                  selectTeam(id);
+                  setNaming(false);
+                }}
+              >
+                {state.teams.map((entry) => (
+                  <MenuRadioItem key={entry.id} value={entry.id} closeOnClick>
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className="flex w-4 shrink-0">
+                        <MenuRadioItemIndicator />
                       </span>
-                    )}
-                  </span>
-                </MenuRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </MenuGroup>
-          <MenuSeparator />
-          <MenuItem onClick={() => setNaming(true)}>
-            <PlusIcon />
-            {COPY.saveAsNew}
-          </MenuItem>
-          {dirty ? (
-            <MenuItem onClick={discardTeamChanges}>
-              <RotateCcwIcon />
-              {COPY.discardChanges}
+                      <TeamIcon config={entry.draft} />
+                      <span className="min-w-0 truncate">{entry.draft.name}</span>
+                      {isTeamDirty(entry) ? (
+                        <DirtyDot label={unsavedChangesLabel(entry.draft.name)} />
+                      ) : null}
+                      <MenuItemDetail>{roleCountLabel(entry.draft.roles.length)}</MenuItemDetail>
+                      {/* Every row keeps the trash slot once any team has one, so counts line up. */}
+                      {hasCustom ? (
+                        <span className="flex w-7 shrink-0 justify-end sm:w-6">
+                          {entry.builtIn ? null : (
+                            <span className="flex opacity-60 hover:opacity-100">
+                              <Button
+                                size="icon-xs"
+                                variant="ghost-destructive"
+                                aria-label={deleteTeamLabel(entry.draft.name)}
+                                onClick={(event) => {
+                                  // Deletes the team without selecting it.
+                                  event.stopPropagation();
+                                  deleteTeam(entry.id);
+                                }}
+                                onKeyDown={stopRowActivation}
+                              >
+                                <Trash2Icon />
+                              </Button>
+                            </span>
+                          )}
+                        </span>
+                      ) : null}
+                    </span>
+                  </MenuRadioItem>
+                ))}
+              </MenuRadioGroup>
+            </MenuGroup>
+            <MenuSeparator />
+            <MenuItem onClick={() => setNaming(true)}>
+              <PlusIcon />
+              {COPY.saveAsNew}
             </MenuItem>
-          ) : null}
-        </MenuPopup>
-      </Menu>
+            {dirty ? (
+              <MenuItem onClick={discardTeamChanges}>
+                <RotateCcwIcon />
+                {COPY.discardChanges}
+              </MenuItem>
+            ) : null}
+          </MenuPopup>
+        </Menu>
+      </span>
       {naming ? (
         <NewTeamForm inputRef={nameInputRef} onDone={() => setNaming(false)} />
       ) : dirty ? (

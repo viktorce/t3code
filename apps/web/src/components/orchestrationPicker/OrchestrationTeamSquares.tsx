@@ -32,7 +32,7 @@ function SquareBelow(props: {
       render={
         <button
           type="button"
-          aria-pressed={props.selected}
+          aria-pressed={props.removable ? undefined : props.selected}
           aria-label={props.label}
           onClick={props.onClick}
           className="flex w-10 cursor-pointer flex-col items-center gap-0.5 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"

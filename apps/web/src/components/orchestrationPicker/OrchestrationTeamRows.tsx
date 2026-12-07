@@ -32,6 +32,7 @@ function RoleNameInput(props: { role: TeamRole; autoFocus: boolean }) {
       autoFocus={props.autoFocus}
       value={props.role.name}
       dir="auto"
+      spellCheck={false}
       placeholder={COPY.roleName}
       aria-label={COPY.roleName}
       onChange={(event) => renameRole(props.role.id, event.target.value)}

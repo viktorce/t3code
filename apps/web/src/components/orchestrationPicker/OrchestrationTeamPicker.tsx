@@ -6,34 +6,43 @@ import { Button } from "../ui/button";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { COPY, DEFAULT_TEAM_PROMPT, roleCountLabel } from "./orchestrationTeamMock";
 import { OrchestrationTeamBar } from "./OrchestrationTeamBar";
-import { OrchestrationTeamPrompt, type PromptScope } from "./OrchestrationTeamPrompt";
+import { OrchestrationTeamPrompt } from "./OrchestrationTeamPrompt";
 import { TeamRoleRow } from "./OrchestrationTeamRows";
 import {
   activeOrchestrationTeamSlug,
   activeTeam,
   addRole,
-  setRolePrompt,
+  setPickerMode,
   setTeamPrompt,
   useOrchestrationTeam,
 } from "./orchestrationTeamState";
 
+/** The active team for the composer trigger while Team mode is on; `null` keeps the stock trigger. */
+export function useTeamTrigger(docked: boolean) {
+  const inComposer = useComposerHandleContext() !== null;
+  const state = useOrchestrationTeam();
+  if (!docked || !inComposer || state.mode !== "team") return null;
+  return activeTeam(state).draft;
+}
+
 function TeamPanel() {
   const state = useOrchestrationTeam();
-  const { draft } = activeTeam(state);
+  const team = activeTeam(state);
+  const { draft } = team;
   const [view, setView] = useState<"roles" | "prompt">("roles");
-  const [promptScope, setPromptScope] = useState<PromptScope>("team");
-  const role = draft.roles.find((entry) => entry.id === promptScope);
   const favorites = state.frozenFavorites ?? state.favorites;
-  const defaultPrompt = role ? role.stockPrompt : DEFAULT_TEAM_PROMPT;
   return (
     <>
       {/* The model picker's width and height, so switching views or teams never resizes it. */}
       <div className="flex h-86.5 min-h-0 w-screen max-w-[34.5rem] flex-col max-sm:w-full max-sm:max-w-none">
         <OrchestrationTeamBar view={view} onViewChange={setView} />
         {view === "prompt" ? (
-          <OrchestrationTeamPrompt draft={draft} role={role} onScopeChange={setPromptScope} />
+          <OrchestrationTeamPrompt teamId={team.id} prompt={draft.prompt} />
         ) : (
-          <div data-model-picker-content className="min-h-0 flex-1 overflow-y-auto px-3 py-1">
+          <div
+            data-model-picker-content
+            className="scrollbar-gutter-stable min-h-0 flex-1 overflow-y-auto px-3 py-1"
+          >
             {draft.roles.map((entry) => (
               <TeamRoleRow
                 key={entry.id}
@@ -53,20 +62,16 @@ function TeamPanel() {
               <ArrowLeftIcon />
               {COPY.backToRoles}
             </Button>
-            {defaultPrompt === undefined ? null : (
-              <span className="ms-auto">
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  disabled={(role ? role.prompt : draft.prompt) === defaultPrompt}
-                  onClick={() =>
-                    role ? setRolePrompt(role.id, defaultPrompt) : setTeamPrompt(defaultPrompt)
-                  }
-                >
-                  {COPY.resetToDefault}
-                </Button>
-              </span>
-            )}
+            <span className="ms-auto flex">
+              <Button
+                variant="ghost"
+                size="xs"
+                disabled={draft.prompt === DEFAULT_TEAM_PROMPT}
+                onClick={() => setTeamPrompt(DEFAULT_TEAM_PROMPT)}
+              >
+                {COPY.resetToDefault}
+              </Button>
+            </span>
           </>
         ) : (
           <>
@@ -90,7 +95,7 @@ function TeamPanel() {
  */
 export function OrchestrationTeamPicker({ children }: { children: ReactNode }) {
   const inComposer = useComposerHandleContext() !== null;
-  const [mode, setMode] = useState<"model" | "team">("team");
+  const { mode } = useOrchestrationTeam();
   if (!inComposer || activeOrchestrationTeamSlug === null) return children;
   return (
     <div className="flex max-h-(--available-height) flex-col *:min-h-0">
@@ -101,7 +106,7 @@ export function OrchestrationTeamPicker({ children }: { children: ReactNode }) {
           value={[mode]}
           onValueChange={(next) => {
             const value = next[0];
-            if (value === "model" || value === "team") setMode(value);
+            if (value === "model" || value === "team") setPickerMode(value);
           }}
         >
           <Toggle value="model">{COPY.modelMode}</Toggle>

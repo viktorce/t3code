@@ -1,5 +1,25 @@
 /* oxlint-disable t3code/no-untranslated-copy -- dev-only UI exploration; its copy never ships */
 import { ProviderDriverKind } from "@t3tools/contracts";
+import {
+  BotIcon,
+  BugIcon,
+  CodeIcon,
+  CompassIcon,
+  CpuIcon,
+  CrownIcon,
+  EyeIcon,
+  FlameIcon,
+  FlaskConicalIcon,
+  GitBranchIcon,
+  LayersIcon,
+  RocketIcon,
+  ShieldIcon,
+  TargetIcon,
+  TelescopeIcon,
+  TerminalIcon,
+  WrenchIcon,
+  ZapIcon,
+} from "lucide-react";
 
 export type RoleEffort = "low" | "medium" | "high" | "max";
 
@@ -16,13 +36,35 @@ export interface TeamRole {
   readonly name: string;
   readonly modelIds: ReadonlyArray<string>;
   readonly effort: RoleEffort;
-  readonly prompt: string;
-  /** The built-in prompt that Reset restores; roles the user adds have none. */
-  readonly stockPrompt?: string;
 }
+
+export const TEAM_ICONS = [
+  { id: "rocket", label: "Rocket", Glyph: RocketIcon },
+  { id: "zap", label: "Bolt", Glyph: ZapIcon },
+  { id: "flame", label: "Flame", Glyph: FlameIcon },
+  { id: "crown", label: "Crown", Glyph: CrownIcon },
+  { id: "shield", label: "Shield", Glyph: ShieldIcon },
+  { id: "target", label: "Target", Glyph: TargetIcon },
+  { id: "bot", label: "Bot", Glyph: BotIcon },
+  { id: "cpu", label: "Chip", Glyph: CpuIcon },
+  { id: "terminal", label: "Terminal", Glyph: TerminalIcon },
+  { id: "code", label: "Code", Glyph: CodeIcon },
+  { id: "git-branch", label: "Branch", Glyph: GitBranchIcon },
+  { id: "layers", label: "Layers", Glyph: LayersIcon },
+  { id: "wrench", label: "Wrench", Glyph: WrenchIcon },
+  { id: "bug", label: "Bug", Glyph: BugIcon },
+  { id: "flask", label: "Flask", Glyph: FlaskConicalIcon },
+  { id: "eye", label: "Eye", Glyph: EyeIcon },
+  { id: "compass", label: "Compass", Glyph: CompassIcon },
+  { id: "telescope", label: "Telescope", Glyph: TelescopeIcon },
+] as const;
+
+export type TeamIconId = (typeof TEAM_ICONS)[number]["id"];
 
 export interface TeamConfig {
   readonly name: string;
+  /** `null` is Auto: the icon of the model that runs the team. */
+  readonly icon: TeamIconId | null;
   readonly prompt: string;
   readonly roles: ReadonlyArray<TeamRole>;
 }
@@ -56,52 +98,41 @@ export const TEAM_MODELS: ReadonlyArray<TeamModel> = [
 
 export const DEFAULT_FAVORITES: ReadonlyArray<string> = ["neon", "fable", "opus", "sol", "haiku"];
 
-export const DEFAULT_TEAM_PROMPT = `Run this team on the user's request.
+export const DEFAULT_TEAM_PROMPT =
+  "Neon is orchestrator, Fable is oracle, Opus writes code, Sol runs browser checks. Separate Fable, separate Opus and Sol are reviewers.";
 
-The Orchestrator owns the plan. It splits the work, hands each task to the role that fits, and waits for that role's report before moving on.
-Plan before code. Review before reporting. When reviewers disagree, the lowest grade decides.
-Report back to the user only when the work passes review, or when a decision is theirs to make.`;
+/** Model ids in catalog order, so toggling a model off and on again restores the saved array. */
+export const inCatalogOrder = (ids: ReadonlyArray<string>) =>
+  TEAM_MODELS.map((model) => model.id).filter((id) => ids.includes(id));
 
-type StockRole = Omit<TeamRole, "id" | "prompt">;
+/** The model behind an Auto team icon: the Orchestrator's first model, else any staffed role's. */
+export function teamIconSource(config: TeamConfig) {
+  const staffed = config.roles.filter((role) => role.modelIds.length > 0);
+  const role =
+    staffed.find((entry) => entry.name.trim().toLowerCase() === "orchestrator") ?? staffed[0];
+  const model = TEAM_MODELS.find((entry) => entry.id === role?.modelIds[0]);
+  return role && model ? { role, model } : null;
+}
+
+type StockRole = Omit<TeamRole, "id">;
 
 const orchestrator = (modelId: string, effort: RoleEffort): StockRole => ({
   name: "Orchestrator",
   modelIds: [modelId],
   effort,
-  stockPrompt:
-    "Split the request into tasks and hand each one to the role that fits. Do not write code yourself.",
 });
-const coder: StockRole = {
-  name: "Coder",
-  modelIds: ["opus"],
-  effort: "medium",
-  stockPrompt: "Implement the plan in small steps. Run the checks before you report back.",
-};
+const coder: StockRole = { name: "Coder", modelIds: ["opus"], effort: "medium" };
 const reviewers = (modelIds: ReadonlyArray<string>): StockRole => ({
   name: "Reviewers",
   modelIds,
   effort: "high",
-  stockPrompt:
-    "Review the diff on your own. Grade it from 1 to 10 and list blocking findings first.",
 });
 
 const TEAM_RUN_ROLES: ReadonlyArray<StockRole> = [
   orchestrator("neon", "high"),
-  {
-    name: "Oracle",
-    modelIds: ["fable"],
-    effort: "high",
-    stockPrompt:
-      "Design the approach before any code is written. Answer hard questions from the other roles.",
-  },
+  { name: "Oracle", modelIds: ["fable"], effort: "high" },
   coder,
-  {
-    name: "Computer use",
-    modelIds: ["sol"],
-    effort: "high",
-    stockPrompt:
-      "Drive the browser and simulators to check the change as a user would. Capture screenshots as proof.",
-  },
+  { name: "Computer use", modelIds: ["sol"], effort: "high" },
   reviewers(["fable", "sol", "opus"]),
 ];
 
@@ -116,32 +147,11 @@ export const BUILT_IN_TEAMS: ReadonlyArray<{
     name: "Full crew",
     roles: [
       ...TEAM_RUN_ROLES,
-      {
-        name: "Writer",
-        modelIds: ["fable"],
-        effort: "medium",
-        stockPrompt: "Write the PR text and user-facing copy. Keep it short and plain.",
-      },
+      { name: "Writer", modelIds: ["fable"], effort: "medium" },
       // A model outside the favorites, so every Full crew capture shows how one renders.
-      {
-        name: "Researcher",
-        modelIds: ["flash"],
-        effort: "high",
-        stockPrompt: "Find the facts the plan depends on. Cite the file or page for each one.",
-      },
-      {
-        name: "Tester",
-        modelIds: ["sol"],
-        effort: "medium",
-        stockPrompt:
-          "Reproduce the bug first, then prove the fix with the smallest test that fails without it.",
-      },
-      {
-        name: "Debloater",
-        modelIds: ["opus"],
-        effort: "low",
-        stockPrompt: "Trim the diff. Fewer lines, same behavior.",
-      },
+      { name: "Researcher", modelIds: ["flash"], effort: "high" },
+      { name: "Tester", modelIds: ["sol"], effort: "medium" },
+      { name: "Debloater", modelIds: ["opus"], effort: "low" },
     ],
   },
   {
@@ -172,10 +182,10 @@ export const COPY = {
   newTeamName: "New team name",
   prompt: "Prompt",
   teamPrompt: "Team prompt",
-  teamPromptHint: "Every role reads this first",
-  rolePromptHint: "Added after the team prompt",
-  promptPlaceholder: "Describe what this role does",
-  promptScopes: "Prompt for",
+  teamPromptHint: "Sent to every role in this team",
+  teamIcon: "Team icon",
+  autoIcon: "Auto",
+  noModels: "No models yet",
   backToRoles: "Back to roles",
   resetToDefault: "Reset to default",
   pickStyle: "How to pick models",
@@ -206,6 +216,7 @@ export const toggleModelLabel = (roleName: string, modelName: string) =>
 export const removeModelLabel = (roleName: string, modelName: string) =>
   `Remove ${modelName} from ${named(roleName)}`;
 export const addOtherModelLabel = (roleName: string) => `Add another model to ${named(roleName)}`;
+export const teamIconLabel = (teamName: string) => `Team icon: ${teamName}`;
 export const teamMenuLabel = (teamName: string) => `${COPY.team}: ${teamName}`;
 export const deleteTeamLabel = (teamName: string) => `Delete ${teamName}`;
 export const unsavedChangesLabel = (teamName: string) => `${teamName} has unsaved changes`;

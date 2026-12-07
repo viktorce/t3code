@@ -1,6 +1,6 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { StarIcon } from "lucide-react";
-import { type ReactElement, type ReactNode, useState } from "react";
+import { type KeyboardEvent, type ReactElement, type ReactNode, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { composerFloatingLayerProps } from "../chat/composerEventScope";
@@ -23,11 +23,19 @@ import {
   type TeamRole,
 } from "./orchestrationTeamMock";
 import {
-  freezeFavorites,
+  holdFavorites,
   toggleFavorite,
   toggleRoleModel,
   useOrchestrationTeam,
 } from "./orchestrationTeamState";
+
+/** Keeps Enter and Space on a nested button from also activating its menu row. */
+export const stopRowActivation = (event: KeyboardEvent) => {
+  if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+};
+
+// Starring moves nothing while the list is mounted; the hold ends with it, however the menu closes.
+const holdWhileMounted = (node: HTMLElement | null) => (node ? holdFavorites() : undefined);
 
 export function ModelIcon(props: { model: TeamModel; size: "sm" | "xs" }) {
   const size = props.size === "sm" ? "size-4" : "size-3.5";
@@ -62,7 +70,7 @@ function ModelMenuItem(props: { model: TeamModel; role: TeamRole; isFavorite: bo
             event.stopPropagation();
             toggleFavorite(model.id);
           }}
-          onKeyDown={(event) => event.stopPropagation()}
+          onKeyDown={stopRowActivation}
         >
           <StarIcon
             className={cn(
@@ -111,7 +119,6 @@ export function OrchestrationTeamModelMenu(props: {
       <Menu
         modal={false}
         onOpenChange={(open) => {
-          freezeFavorites(open);
           if (!open) setSearch("");
         }}
       >
@@ -133,7 +140,7 @@ export function OrchestrationTeamModelMenu(props: {
             onChange={(event) => setSearch(event.currentTarget.value)}
           />
           <MenuPrimitive.List>
-            <div className="max-h-80 overflow-y-auto">
+            <div ref={holdWhileMounted} className="max-h-80 overflow-y-auto">
               {groups.map((group) => (
                 <MenuGroup key={group.label}>
                   <MenuGroupLabel>{group.label}</MenuGroupLabel>

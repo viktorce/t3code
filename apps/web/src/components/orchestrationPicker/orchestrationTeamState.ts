@@ -4,9 +4,11 @@ import {
   BUILT_IN_TEAMS,
   DEFAULT_FAVORITES,
   DEFAULT_TEAM_PROMPT,
+  inCatalogOrder,
   type RoleEffort,
   type Team,
   type TeamConfig,
+  type TeamIconId,
   type TeamRole,
 } from "./orchestrationTeamMock";
 
@@ -37,6 +39,7 @@ function readActiveSlug(): OrchestrationTeamSlug | null {
 export const activeOrchestrationTeamSlug = readActiveSlug();
 
 interface TeamState {
+  readonly mode: "model" | "team";
   readonly teams: ReadonlyArray<Team>;
   readonly activeTeamId: string;
   readonly pickStyle: PickStyle;
@@ -52,13 +55,19 @@ let roleCount = 0;
 const builtInTeams = BUILT_IN_TEAMS.map(({ id, name, roles }): Team => {
   const config: TeamConfig = {
     name,
+    icon: null,
     prompt: DEFAULT_TEAM_PROMPT,
-    roles: roles.map((role) => ({ ...role, id: roleCount++, prompt: role.stockPrompt ?? "" })),
+    roles: roles.map((role) => ({
+      ...role,
+      id: roleCount++,
+      modelIds: inCatalogOrder(role.modelIds),
+    })),
   };
   return { id, builtIn: true, saved: config, draft: config };
 });
 
 let state: TeamState = {
+  mode: activeOrchestrationTeamSlug === null ? "model" : "team",
   teams: builtInTeams,
   activeTeamId: builtInTeams[0]!.id,
   pickStyle: activeOrchestrationTeamSlug === "dropdown" ? "list" : "favorites",
@@ -148,20 +157,29 @@ export function setTeamPrompt(prompt: string) {
   editDraft(() => ({ prompt }));
 }
 
-export function setRolePrompt(id: number, prompt: string) {
-  editRole(id, () => ({ prompt }));
+export function setTeamIcon(icon: TeamIconId | null) {
+  editDraft(() => ({ icon }));
+}
+
+export function setPickerMode(mode: TeamState["mode"]) {
+  setState({ mode });
 }
 
 export function setPickStyle(pickStyle: PickStyle) {
   setState({ pickStyle });
 }
 
-export function freezeFavorites(open: boolean) {
-  setState({ frozenFavorites: open ? state.favorites : null });
+/** Holds favorites still while a model menu is mounted; the returned cleanup lets them go. */
+export function holdFavorites() {
+  const held = [...state.favorites];
+  setState({ frozenFavorites: held });
+  return () => {
+    if (state.frozenFavorites === held) setState({ frozenFavorites: null });
+  };
 }
 
 export function addRole() {
-  const role: TeamRole = { id: state.nextId, name: "", modelIds: [], effort: "medium", prompt: "" };
+  const role: TeamRole = { id: state.nextId, name: "", modelIds: [], effort: "medium" };
   editDraft((draft) => ({ roles: [...draft.roles, role] }));
   setState({ focusRoleId: role.id, nextId: role.id + 1 });
 }
@@ -183,7 +201,7 @@ const toggled = (ids: ReadonlyArray<string>, id: string) =>
   ids.includes(id) ? ids.filter((existing) => existing !== id) : [...ids, id];
 
 export function toggleRoleModel(id: number, modelId: string) {
-  editRole(id, (role) => ({ modelIds: toggled(role.modelIds, modelId) }));
+  editRole(id, (role) => ({ modelIds: inCatalogOrder(toggled(role.modelIds, modelId)) }));
 }
 
 export function setRoleEffort(id: number, effort: RoleEffort) {
