@@ -2,7 +2,6 @@
 import { ProviderDriverKind } from "@t3tools/contracts";
 
 export type RoleEffort = "low" | "medium" | "high" | "max";
-export type TeamPreset = "team-run" | "full-crew" | "custom";
 
 export interface TeamModel {
   readonly id: string;
@@ -17,8 +16,22 @@ export interface TeamRole {
   readonly name: string;
   readonly modelIds: ReadonlyArray<string>;
   readonly effort: RoleEffort;
-  /** Set on a role the user just added, so its name field takes focus once on mount. */
-  readonly isNew?: boolean;
+  readonly prompt: string;
+  /** The built-in prompt that Reset restores; roles the user adds have none. */
+  readonly stockPrompt?: string;
+}
+
+export interface TeamConfig {
+  readonly name: string;
+  readonly prompt: string;
+  readonly roles: ReadonlyArray<TeamRole>;
+}
+
+export interface Team {
+  readonly id: string;
+  readonly builtIn: boolean;
+  readonly saved: TeamConfig;
+  readonly draft: TeamConfig;
 }
 
 const antigravity = {
@@ -43,34 +56,100 @@ export const TEAM_MODELS: ReadonlyArray<TeamModel> = [
 
 export const DEFAULT_FAVORITES: ReadonlyArray<string> = ["neon", "fable", "opus", "sol", "haiku"];
 
-const TEAM_RUN_ROLES: ReadonlyArray<Omit<TeamRole, "id">> = [
-  { name: "Orchestrator", modelIds: ["neon"], effort: "high" },
-  { name: "Oracle", modelIds: ["fable"], effort: "high" },
-  { name: "Coder", modelIds: ["opus"], effort: "medium" },
-  { name: "Computer use", modelIds: ["sol"], effort: "high" },
-  { name: "Reviewers", modelIds: ["fable", "sol", "opus"], effort: "high" },
+export const DEFAULT_TEAM_PROMPT = `Run this team on the user's request.
+
+The Orchestrator owns the plan. It splits the work, hands each task to the role that fits, and waits for that role's report before moving on.
+Plan before code. Review before reporting. When reviewers disagree, the lowest grade decides.
+Report back to the user only when the work passes review, or when a decision is theirs to make.`;
+
+type StockRole = Omit<TeamRole, "id" | "prompt">;
+
+const orchestrator = (modelId: string, effort: RoleEffort): StockRole => ({
+  name: "Orchestrator",
+  modelIds: [modelId],
+  effort,
+  stockPrompt:
+    "Split the request into tasks and hand each one to the role that fits. Do not write code yourself.",
+});
+const coder: StockRole = {
+  name: "Coder",
+  modelIds: ["opus"],
+  effort: "medium",
+  stockPrompt: "Implement the plan in small steps. Run the checks before you report back.",
+};
+const reviewers = (modelIds: ReadonlyArray<string>): StockRole => ({
+  name: "Reviewers",
+  modelIds,
+  effort: "high",
+  stockPrompt:
+    "Review the diff on your own. Grade it from 1 to 10 and list blocking findings first.",
+});
+
+const TEAM_RUN_ROLES: ReadonlyArray<StockRole> = [
+  orchestrator("neon", "high"),
+  {
+    name: "Oracle",
+    modelIds: ["fable"],
+    effort: "high",
+    stockPrompt:
+      "Design the approach before any code is written. Answer hard questions from the other roles.",
+  },
+  coder,
+  {
+    name: "Computer use",
+    modelIds: ["sol"],
+    effort: "high",
+    stockPrompt:
+      "Drive the browser and simulators to check the change as a user would. Capture screenshots as proof.",
+  },
+  reviewers(["fable", "sol", "opus"]),
 ];
 
-export const PRESET_ROLES: Record<
-  Exclude<TeamPreset, "custom">,
-  ReadonlyArray<Omit<TeamRole, "id">>
-> = {
-  "team-run": TEAM_RUN_ROLES,
-  "full-crew": [
-    ...TEAM_RUN_ROLES,
-    { name: "Writer", modelIds: ["fable"], effort: "medium" },
-    // A model outside the favorites, so every Full crew capture shows how one renders.
-    { name: "Researcher", modelIds: ["flash"], effort: "high" },
-    { name: "Tester", modelIds: ["sol"], effort: "medium" },
-    { name: "Debloater", modelIds: ["opus"], effort: "low" },
-  ],
-};
-
-export const PRESET_LABELS: Record<TeamPreset, string> = {
-  "team-run": "Team run",
-  "full-crew": "Full crew",
-  custom: "Custom",
-};
+export const BUILT_IN_TEAMS: ReadonlyArray<{
+  id: string;
+  name: string;
+  roles: ReadonlyArray<StockRole>;
+}> = [
+  { id: "team-run", name: "Team run", roles: TEAM_RUN_ROLES },
+  {
+    id: "full-crew",
+    name: "Full crew",
+    roles: [
+      ...TEAM_RUN_ROLES,
+      {
+        name: "Writer",
+        modelIds: ["fable"],
+        effort: "medium",
+        stockPrompt: "Write the PR text and user-facing copy. Keep it short and plain.",
+      },
+      // A model outside the favorites, so every Full crew capture shows how one renders.
+      {
+        name: "Researcher",
+        modelIds: ["flash"],
+        effort: "high",
+        stockPrompt: "Find the facts the plan depends on. Cite the file or page for each one.",
+      },
+      {
+        name: "Tester",
+        modelIds: ["sol"],
+        effort: "medium",
+        stockPrompt:
+          "Reproduce the bug first, then prove the fix with the smallest test that fails without it.",
+      },
+      {
+        name: "Debloater",
+        modelIds: ["opus"],
+        effort: "low",
+        stockPrompt: "Trim the diff. Fewer lines, same behavior.",
+      },
+    ],
+  },
+  {
+    id: "fast-review",
+    name: "Fast review",
+    roles: [orchestrator("haiku", "low"), coder, reviewers(["fable", "sol"])],
+  },
+];
 
 export const EFFORT_LEVELS: ReadonlyArray<{ value: RoleEffort; label: string; bars: number }> = [
   { value: "low", label: "Low", bars: 1 },
@@ -83,15 +162,28 @@ export const COPY = {
   pickerMode: "Picker mode",
   modelMode: "Model",
   teamMode: "Team",
-  preset: "Team preset",
+  team: "Team",
+  teamsGroup: "Teams",
+  modified: "Modified",
+  save: "Save",
+  cancel: "Cancel",
+  saveAsNew: "Save as new team…",
+  discardChanges: "Discard changes",
+  newTeamName: "New team name",
+  prompt: "Prompt",
+  teamPrompt: "Team prompt",
+  teamPromptHint: "Every role reads this first",
+  rolePromptHint: "Added after the team prompt",
+  promptPlaceholder: "Describe what this role does",
+  promptScopes: "Prompt for",
+  backToRoles: "Back to roles",
+  resetToDefault: "Reset to default",
   pickStyle: "How to pick models",
   pickList: "All models",
   pickFavorites: "Favorite squares",
   addRole: "Add role",
   roleName: "Role name",
-  roleColumn: "Role",
   otherColumn: "Other",
-  otherModels: "Other models",
   chooseModels: "Choose models",
   searchModels: "Search models",
   favoritesGroup: "Favorites",
@@ -103,7 +195,7 @@ export const COPY = {
 
 export const roleCountLabel = (count: number) => (count === 1 ? "1 role" : `${count} roles`);
 
-const named = (roleName: string) => roleName || COPY.untitledRole;
+export const named = (roleName: string) => roleName || COPY.untitledRole;
 export const removeRoleLabel = (roleName: string) => `Remove ${named(roleName)}`;
 export const roleModelsLabel = (roleName: string, modelNames: string) =>
   `${named(roleName)} models: ${modelNames || COPY.chooseModels}`;
@@ -114,3 +206,6 @@ export const toggleModelLabel = (roleName: string, modelName: string) =>
 export const removeModelLabel = (roleName: string, modelName: string) =>
   `Remove ${modelName} from ${named(roleName)}`;
 export const addOtherModelLabel = (roleName: string) => `Add another model to ${named(roleName)}`;
+export const teamMenuLabel = (teamName: string) => `${COPY.team}: ${teamName}`;
+export const deleteTeamLabel = (teamName: string) => `Delete ${teamName}`;
+export const unsavedChangesLabel = (teamName: string) => `${teamName} has unsaved changes`;

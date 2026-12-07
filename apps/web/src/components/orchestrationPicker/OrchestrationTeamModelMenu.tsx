@@ -22,7 +22,12 @@ import {
   type TeamModel,
   type TeamRole,
 } from "./orchestrationTeamMock";
-import { toggleFavorite, toggleRoleModel } from "./orchestrationTeamState";
+import {
+  freezeFavorites,
+  toggleFavorite,
+  toggleRoleModel,
+  useOrchestrationTeam,
+} from "./orchestrationTeamState";
 
 export function ModelIcon(props: { model: TeamModel; size: "sm" | "xs" }) {
   const size = props.size === "sm" ? "size-4" : "size-3.5";
@@ -73,37 +78,43 @@ function ModelMenuItem(props: { model: TeamModel; role: TeamRole; isFavorite: bo
 
 /**
  * Every model, favorites first and then by provider, as checkboxes that stay open for picking
- * several. Each row's star adds or drops the model from the favorite squares everywhere.
+ * several. Each row's star adds or drops the model from the favorite squares everywhere, once
+ * the menu closes: groups and squares read the favorites frozen at open, the stars the live ones.
  */
 export function OrchestrationTeamModelMenu(props: {
   role: TeamRole;
-  favorites: ReadonlyArray<string>;
   trigger: ReactElement;
   triggerLabel: string;
   children: ReactNode;
 }) {
+  const { favorites, frozenFavorites } = useOrchestrationTeam();
+  const grouped = frozenFavorites ?? favorites;
   const [search, setSearch] = useState("");
   const needle = search.trim().toLowerCase();
   const matches = TEAM_MODELS.filter((model) =>
     `${model.name} ${model.shortName} ${model.providerName}`.toLowerCase().includes(needle),
   );
   // Favorites list in starring order, so a newly starred model lands last like its square.
-  const favoriteMatches = props.favorites.flatMap((id) =>
-    matches.filter((model) => model.id === id),
-  );
+  const favoriteMatches = grouped.flatMap((id) => matches.filter((model) => model.id === id));
   const groups = [
     { label: COPY.favoritesGroup, models: favoriteMatches },
     ...PROVIDER_NAMES.map((provider) => ({
       label: provider,
       models: matches.filter(
-        (model) => model.providerName === provider && !props.favorites.includes(model.id),
+        (model) => model.providerName === provider && !grouped.includes(model.id),
       ),
     })),
   ].filter((group) => group.models.length > 0);
 
   return (
     <MenuPrimitive.FilterProvider filter={null}>
-      <Menu modal={false} onOpenChange={(open) => (open ? undefined : setSearch(""))}>
+      <Menu
+        modal={false}
+        onOpenChange={(open) => {
+          freezeFavorites(open);
+          if (!open) setSearch("");
+        }}
+      >
         <MenuTrigger render={props.trigger} aria-label={props.triggerLabel}>
           {props.children}
         </MenuTrigger>
@@ -131,7 +142,7 @@ export function OrchestrationTeamModelMenu(props: {
                       key={model.id}
                       model={model}
                       role={props.role}
-                      isFavorite={props.favorites.includes(model.id)}
+                      isFavorite={favorites.includes(model.id)}
                     />
                   ))}
                 </MenuGroup>

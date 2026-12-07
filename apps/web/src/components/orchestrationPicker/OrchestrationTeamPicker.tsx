@@ -1,92 +1,84 @@
-import { LayoutGridIcon, ListIcon, PlusIcon } from "lucide-react";
+import { ArrowLeftIcon, PlusIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
-import { cn } from "~/lib/utils";
 import { useComposerHandleContext } from "../../composerHandleContext";
-import { composerFloatingLayerProps } from "../chat/composerEventScope";
 import { Button } from "../ui/button";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { COPY, PRESET_LABELS, roleCountLabel, type TeamPreset } from "./orchestrationTeamMock";
+import { COPY, DEFAULT_TEAM_PROMPT, roleCountLabel } from "./orchestrationTeamMock";
+import { OrchestrationTeamBar } from "./OrchestrationTeamBar";
+import { OrchestrationTeamPrompt, type PromptScope } from "./OrchestrationTeamPrompt";
 import { TeamRoleRow } from "./OrchestrationTeamRows";
-import { MatrixHeader } from "./OrchestrationTeamSquares";
 import {
   activeOrchestrationTeamSlug,
+  activeTeam,
   addRole,
-  favoritesLayout,
-  selectPreset,
-  setPickStyle,
+  setRolePrompt,
+  setTeamPrompt,
   useOrchestrationTeam,
 } from "./orchestrationTeamState";
 
-const PRESETS = Object.keys(PRESET_LABELS) as TeamPreset[];
-
 function TeamPanel() {
-  const team = useOrchestrationTeam();
-  const layout = team.pickStyle === "list" ? "list" : favoritesLayout;
+  const state = useOrchestrationTeam();
+  const { draft } = activeTeam(state);
+  const [view, setView] = useState<"roles" | "prompt">("roles");
+  const [promptScope, setPromptScope] = useState<PromptScope>("team");
+  const role = draft.roles.find((entry) => entry.id === promptScope);
+  const favorites = state.frozenFavorites ?? state.favorites;
+  const defaultPrompt = role ? role.stockPrompt : DEFAULT_TEAM_PROMPT;
   return (
     <>
-      {/* The model picker's width; the height follows the roles up to the model list's. */}
-      <div className="flex max-h-86.5 w-screen max-w-[34.5rem] flex-col">
-        <div className="flex shrink-0 items-center gap-2 border-b border-border/70 px-3 py-2">
-          <Select value={team.preset} onValueChange={(value) => value && selectPreset(value)}>
-            <SelectTrigger size="xs" className="w-28" aria-label={COPY.preset}>
-              <SelectValue>{PRESET_LABELS[team.preset]}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup alignItemWithTrigger={false} {...composerFloatingLayerProps}>
-              {PRESETS.map((preset) => (
-                <SelectItem hideIndicator key={preset} value={preset}>
-                  {PRESET_LABELS[preset]}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-          <ToggleGroup
-            aria-label={COPY.pickStyle}
-            className="ms-auto"
-            value={[team.pickStyle]}
-            onValueChange={(next) => {
-              const value = next[0];
-              if (value === "list" || value === "favorites") setPickStyle(value);
-            }}
-          >
-            <SharedTooltipTrigger
-              render={<Toggle value="list" aria-label={COPY.pickList} />}
-              label={COPY.pickList}
-            >
-              <ListIcon />
-            </SharedTooltipTrigger>
-            <SharedTooltipTrigger
-              render={<Toggle value="favorites" aria-label={COPY.pickFavorites} />}
-              label={COPY.pickFavorites}
-            >
-              <LayoutGridIcon />
-            </SharedTooltipTrigger>
-          </ToggleGroup>
-        </div>
-        {layout === "matrix" ? <MatrixHeader favorites={team.favorites} /> : null}
-        <div
-          data-model-picker-content
-          // The matrix header reserves the same gutter, so its columns line up with the cells.
-          className={cn(
-            "min-h-0 flex-1 overflow-y-auto px-3 py-1",
-            layout === "matrix" && "[scrollbar-gutter:stable]",
-          )}
-        >
-          {team.roles.map((role) => (
-            <TeamRoleRow key={role.id} role={role} layout={layout} favorites={team.favorites} />
-          ))}
-        </div>
+      {/* The model picker's width and height, so switching views or teams never resizes it. */}
+      <div className="flex h-86.5 min-h-0 w-screen max-w-[34.5rem] flex-col max-sm:w-full max-sm:max-w-none">
+        <OrchestrationTeamBar view={view} onViewChange={setView} />
+        {view === "prompt" ? (
+          <OrchestrationTeamPrompt draft={draft} role={role} onScopeChange={setPromptScope} />
+        ) : (
+          <div data-model-picker-content className="min-h-0 flex-1 overflow-y-auto px-3 py-1">
+            {draft.roles.map((entry) => (
+              <TeamRoleRow
+                key={entry.id}
+                role={entry}
+                pickStyle={state.pickStyle}
+                favorites={favorites}
+                autoFocus={state.focusRoleId === entry.id}
+              />
+            ))}
+          </div>
+        )}
       </div>
       <div className="flex shrink-0 items-center gap-2 border-t border-border/70 bg-muted/40 px-3 py-2">
-        <Button variant="ghost" size="xs" onClick={addRole}>
-          <PlusIcon />
-          {COPY.addRole}
-        </Button>
-        <span className="ms-auto text-xs text-muted-foreground">
-          {roleCountLabel(team.roles.length)}
-        </span>
+        {view === "prompt" ? (
+          <>
+            <Button variant="ghost" size="xs" onClick={() => setView("roles")}>
+              <ArrowLeftIcon />
+              {COPY.backToRoles}
+            </Button>
+            {defaultPrompt === undefined ? null : (
+              <span className="ms-auto">
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  disabled={(role ? role.prompt : draft.prompt) === defaultPrompt}
+                  onClick={() =>
+                    role ? setRolePrompt(role.id, defaultPrompt) : setTeamPrompt(defaultPrompt)
+                  }
+                >
+                  {COPY.resetToDefault}
+                </Button>
+              </span>
+            )}
+          </>
+        ) : (
+          <>
+            <Button variant="ghost" size="xs" onClick={addRole}>
+              <PlusIcon />
+              {COPY.addRole}
+            </Button>
+            <span className="ms-auto text-xs text-muted-foreground">
+              {roleCountLabel(draft.roles.length)}
+            </span>
+          </>
+        )}
       </div>
     </>
   );

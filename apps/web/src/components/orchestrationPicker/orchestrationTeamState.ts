@@ -1,24 +1,23 @@
 import { useSyncExternalStore } from "react";
 
 import {
+  BUILT_IN_TEAMS,
   DEFAULT_FAVORITES,
-  PRESET_ROLES,
+  DEFAULT_TEAM_PROMPT,
   type RoleEffort,
-  type TeamPreset,
+  type Team,
+  type TeamConfig,
   type TeamRole,
 } from "./orchestrationTeamMock";
 
-const SLUGS = ["dropdown", "squares-below", "squares-inside", "matrix"] as const;
-type OrchestrationTeamSlug = (typeof SLUGS)[number];
-export type FavoritesLayout = Exclude<OrchestrationTeamSlug, "dropdown">;
-type PickStyle = "list" | "favorites";
+type PickStyle = "favorites" | "list";
+type OrchestrationTeamSlug = "on" | "dropdown";
 
 const QUERY_PARAM = "orchestrationTeam";
 const STORAGE_KEY = "t3code:dev:orchestration-team";
 
-function isSlug(value: string | null): value is OrchestrationTeamSlug {
-  return SLUGS.some((slug) => slug === value);
-}
+const isSlug = (value: string | null): value is OrchestrationTeamSlug =>
+  value === "on" || value === "dropdown";
 
 // Session storage keeps the flag on routes that drop unknown search params.
 function readActiveSlug(): OrchestrationTeamSlug | null {
@@ -37,29 +36,36 @@ function readActiveSlug(): OrchestrationTeamSlug | null {
 
 export const activeOrchestrationTeamSlug = readActiveSlug();
 
-/** The favorites layout the flag names; `dropdown` falls back to squares under the label. */
-export const favoritesLayout: FavoritesLayout =
-  activeOrchestrationTeamSlug === null || activeOrchestrationTeamSlug === "dropdown"
-    ? "squares-below"
-    : activeOrchestrationTeamSlug;
-
 interface TeamState {
-  readonly preset: TeamPreset;
+  readonly teams: ReadonlyArray<Team>;
+  readonly activeTeamId: string;
   readonly pickStyle: PickStyle;
   readonly favorites: ReadonlyArray<string>;
-  readonly roles: ReadonlyArray<TeamRole>;
+  /** Favorites as they were when a model menu opened, so starring moves nothing until it closes. */
+  readonly frozenFavorites: ReadonlyArray<string> | null;
+  /** A role the user just added, so its name field takes focus once on mount. */
+  readonly focusRoleId: number | null;
   readonly nextId: number;
 }
 
-function presetState(preset: Exclude<TeamPreset, "custom">, nextId: number) {
-  const roles = PRESET_ROLES[preset].map((role, index) => ({ ...role, id: nextId + index }));
-  return { preset, roles, nextId: nextId + roles.length };
-}
+let roleCount = 0;
+const builtInTeams = BUILT_IN_TEAMS.map(({ id, name, roles }): Team => {
+  const config: TeamConfig = {
+    name,
+    prompt: DEFAULT_TEAM_PROMPT,
+    roles: roles.map((role) => ({ ...role, id: roleCount++, prompt: role.stockPrompt ?? "" })),
+  };
+  return { id, builtIn: true, saved: config, draft: config };
+});
 
 let state: TeamState = {
-  ...presetState("team-run", 0),
+  teams: builtInTeams,
+  activeTeamId: builtInTeams[0]!.id,
   pickStyle: activeOrchestrationTeamSlug === "dropdown" ? "list" : "favorites",
   favorites: DEFAULT_FAVORITES,
+  frozenFavorites: null,
+  focusRoleId: null,
+  nextId: roleCount,
 };
 
 const listeners = new Set<() => void>();
@@ -73,72 +79,117 @@ function subscribe(listener: () => void) {
 
 const getState = () => state;
 
-function setState(next: TeamState) {
-  state = next;
+function setState(next: Partial<TeamState>) {
+  state = { ...state, ...next };
   for (const listener of listeners) listener();
 }
 
-/** Lives for the page, so closing and reopening the picker keeps the team; a reload resets it. */
+/** Lives for the page, so closing and reopening the picker keeps the teams; a reload resets them. */
 export function useOrchestrationTeam() {
   return useSyncExternalStore(subscribe, getState, getState);
 }
 
-function editRole(id: number, edit: (role: TeamRole) => TeamRole) {
+export const activeTeam = (current: TeamState) =>
+  current.teams.find((team) => team.id === current.activeTeamId)!;
+
+export const isTeamDirty = (team: Team) =>
+  JSON.stringify(team.draft) !== JSON.stringify(team.saved);
+
+function updateActive(update: (team: Team) => Partial<Team>) {
   setState({
-    ...state,
-    preset: "custom",
-    roles: state.roles.map((role) => (role.id === id ? edit(role) : role)),
+    teams: state.teams.map((team) =>
+      team.id === state.activeTeamId ? { ...team, ...update(team) } : team,
+    ),
   });
 }
 
-export function selectPreset(preset: TeamPreset) {
-  if (preset === "custom") setState({ ...state, preset });
-  else setState({ ...state, ...presetState(preset, state.nextId) });
+const editDraft = (edit: (draft: TeamConfig) => Partial<TeamConfig>) =>
+  updateActive((team) => ({ draft: { ...team.draft, ...edit(team.draft) } }));
+
+const editRole = (id: number, edit: (role: TeamRole) => Partial<TeamRole>) =>
+  editDraft((draft) => ({
+    roles: draft.roles.map((role) => (role.id === id ? { ...role, ...edit(role) } : role)),
+  }));
+
+/** Switches teams; every team keeps its unsaved draft. */
+export function selectTeam(id: string) {
+  setState({ activeTeamId: id });
+}
+
+export function saveTeam() {
+  updateActive((team) => ({ saved: team.draft }));
+}
+
+/** Saves the active draft as a new team and returns the source team to its saved state. */
+export function saveTeamAs(name: string) {
+  const source = activeTeam(state);
+  const config = { ...source.draft, name: name.trim() };
+  const id = `team-${state.nextId}`;
+  setState({
+    teams: [
+      ...state.teams.map((team) => (team.id === source.id ? { ...team, draft: team.saved } : team)),
+      { id, builtIn: false, saved: config, draft: config },
+    ],
+    activeTeamId: id,
+    nextId: state.nextId + 1,
+  });
+}
+
+export function discardTeamChanges() {
+  updateActive((team) => ({ draft: team.saved }));
+}
+
+export function deleteTeam(id: string) {
+  const teams = state.teams.filter((team) => team.id !== id);
+  setState({ teams, activeTeamId: id === state.activeTeamId ? teams[0]!.id : state.activeTeamId });
+}
+
+export function setTeamPrompt(prompt: string) {
+  editDraft(() => ({ prompt }));
+}
+
+export function setRolePrompt(id: number, prompt: string) {
+  editRole(id, () => ({ prompt }));
 }
 
 export function setPickStyle(pickStyle: PickStyle) {
-  setState({ ...state, pickStyle });
+  setState({ pickStyle });
+}
+
+export function freezeFavorites(open: boolean) {
+  setState({ frozenFavorites: open ? state.favorites : null });
 }
 
 export function addRole() {
-  const role: TeamRole = {
-    id: state.nextId,
-    name: "",
-    modelIds: [],
-    effort: "medium",
-    isNew: true,
-  };
-  setState({ ...state, preset: "custom", roles: [...state.roles, role], nextId: state.nextId + 1 });
+  const role: TeamRole = { id: state.nextId, name: "", modelIds: [], effort: "medium", prompt: "" };
+  editDraft((draft) => ({ roles: [...draft.roles, role] }));
+  setState({ focusRoleId: role.id, nextId: role.id + 1 });
 }
 
 export function removeRole(id: number) {
-  setState({ ...state, preset: "custom", roles: state.roles.filter((role) => role.id !== id) });
+  editDraft((draft) => ({ roles: draft.roles.filter((role) => role.id !== id) }));
 }
 
 export function renameRole(id: number, name: string) {
-  editRole(id, (role) => ({ ...role, name }));
+  editRole(id, () => ({ name }));
 }
 
-/** Clears the new-role mark once its field has focus, so a remount does not steal focus again. */
+/** Clears the focus mark once the new role's field has focus, so a remount does not steal focus. */
 export function settleRole(id: number) {
-  if (!state.roles.some((role) => role.id === id && role.isNew)) return;
-  setState({
-    ...state,
-    roles: state.roles.map((role) => (role.id === id ? { ...role, isNew: false } : role)),
-  });
+  if (state.focusRoleId === id) setState({ focusRoleId: null });
 }
 
 const toggled = (ids: ReadonlyArray<string>, id: string) =>
   ids.includes(id) ? ids.filter((existing) => existing !== id) : [...ids, id];
 
 export function toggleRoleModel(id: number, modelId: string) {
-  editRole(id, (role) => ({ ...role, modelIds: toggled(role.modelIds, modelId) }));
+  editRole(id, (role) => ({ modelIds: toggled(role.modelIds, modelId) }));
 }
 
 export function setRoleEffort(id: number, effort: RoleEffort) {
-  editRole(id, (role) => ({ ...role, effort }));
+  editRole(id, () => ({ effort }));
 }
 
 export function toggleFavorite(modelId: string) {
-  setState({ ...state, favorites: toggled(state.favorites, modelId) });
+  setState({ favorites: toggled(state.favorites, modelId) });
 }

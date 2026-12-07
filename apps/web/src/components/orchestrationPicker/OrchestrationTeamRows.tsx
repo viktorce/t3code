@@ -22,29 +22,14 @@ import {
   type TeamRole,
 } from "./orchestrationTeamMock";
 import { ModelIcon, OrchestrationTeamModelMenu } from "./OrchestrationTeamModelMenu";
-import {
-  FavoriteModels,
-  MatrixCell,
-  matrixColumns,
-  modelsById,
-  OtherModelsButton,
-  OtherSelectedModels,
-} from "./OrchestrationTeamSquares";
-import {
-  type FavoritesLayout,
-  removeRole,
-  renameRole,
-  setRoleEffort,
-  settleRole,
-} from "./orchestrationTeamState";
+import { FavoriteModels, modelsById } from "./OrchestrationTeamSquares";
+import { removeRole, renameRole, setRoleEffort, settleRole } from "./orchestrationTeamState";
 
-type RowLayout = "list" | FavoritesLayout;
-
-function RoleNameInput(props: { role: TeamRole }) {
+function RoleNameInput(props: { role: TeamRole; autoFocus: boolean }) {
   return (
     // Reads as plain text until focused, like the sidebar's inline thread rename.
     <input
-      autoFocus={props.role.isNew}
+      autoFocus={props.autoFocus}
       value={props.role.name}
       dir="auto"
       placeholder={COPY.roleName}
@@ -59,7 +44,7 @@ function RoleNameInput(props: { role: TeamRole }) {
   );
 }
 
-function RoleEffortMenu(props: { role: TeamRole; showLabel: boolean }) {
+function RoleEffortMenu(props: { role: TeamRole }) {
   const level = EFFORT_LEVELS.find((entry) => entry.value === props.role.effort)!;
   return (
     <Menu modal={false}>
@@ -67,17 +52,14 @@ function RoleEffortMenu(props: { role: TeamRole; showLabel: boolean }) {
         render={
           <ComposerControl
             size="xs"
-            // A fixed width in the list keeps every row's bars in one column.
-            className={cn(
-              "text-muted-foreground",
-              props.showLabel && "w-20 justify-start max-sm:w-auto",
-            )}
+            // A fixed width keeps every row's bars in one column.
+            className="w-20 justify-start text-muted-foreground max-sm:w-auto"
           />
         }
         aria-label={roleEffortLabel(props.role.name, level.label)}
       >
         <EffortGlyph count={EFFORT_LEVELS.length} filled={level.bars} size="xs" />
-        {props.showLabel ? <span className="max-sm:hidden">{level.label}</span> : null}
+        <span className="max-sm:hidden">{level.label}</span>
       </MenuTrigger>
       <MenuPopup align="end" data-model-picker-option-menu {...composerFloatingLayerProps}>
         <MenuRadioGroup
@@ -99,38 +81,13 @@ function RoleEffortMenu(props: { role: TeamRole; showLabel: boolean }) {
   );
 }
 
-function RoleTrailing(props: { role: TeamRole; layout: RowLayout }) {
-  return (
-    <span
-      className={cn(
-        "flex shrink-0 items-center justify-end gap-0.5",
-        props.layout === "list" ? "w-26 max-sm:w-13" : "w-13",
-      )}
-    >
-      <RoleEffortMenu role={props.role} showLabel={props.layout === "list"} />
-      {/* Hidden until the row is hovered or focused; always shown on touch. */}
-      <span className="flex opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100">
-        <Button
-          variant="ghost-destructive"
-          size="icon-micro"
-          aria-label={removeRoleLabel(props.role.name)}
-          onClick={() => removeRole(props.role.id)}
-        >
-          <XIcon />
-        </Button>
-      </span>
-    </span>
-  );
-}
-
-/** A: one chip per role that opens every model. */
-function ListModelsChip(props: { role: TeamRole; favorites: ReadonlyArray<string> }) {
+/** One chip per role that opens every model. */
+function ListModelsChip(props: { role: TeamRole }) {
   const models = modelsById(props.role.modelIds);
   const names = models.map((model) => model.name).join(", ");
   return (
     <OrchestrationTeamModelMenu
       role={props.role}
-      favorites={props.favorites}
       triggerLabel={roleModelsLabel(props.role.name, names)}
       trigger={<ComposerControl size="xs" className="min-w-0 flex-1 justify-start" />}
     >
@@ -157,37 +114,33 @@ function ListModelsChip(props: { role: TeamRole; favorites: ReadonlyArray<string
 
 export function TeamRoleRow(props: {
   role: TeamRole;
-  layout: RowLayout;
+  pickStyle: "favorites" | "list";
   favorites: ReadonlyArray<string>;
+  autoFocus: boolean;
 }) {
-  const { role, layout, favorites } = props;
-  if (layout === "matrix") {
-    return (
-      <div
-        className="group/row grid items-center gap-x-1 rounded-md py-1 hover:bg-accent/40"
-        style={matrixColumns(favorites.length)}
-      >
-        <RoleNameInput role={role} />
-        {modelsById(favorites).map((model) => (
-          <MatrixCell key={model.id} role={role} model={model} />
-        ))}
-        <span className="flex min-w-0 flex-wrap items-center gap-1">
-          <OtherModelsButton role={role} favorites={favorites} below={false} />
-          <OtherSelectedModels role={role} favorites={favorites} below={false} />
-        </span>
-        <RoleTrailing role={role} layout={layout} />
-      </div>
-    );
-  }
+  const { role } = props;
   return (
     <div className="group/row flex min-w-0 items-center gap-1.5 rounded-md py-1 hover:bg-accent/40">
-      <RoleNameInput role={role} />
-      {layout === "list" ? (
-        <ListModelsChip role={role} favorites={favorites} />
+      <RoleNameInput role={role} autoFocus={props.autoFocus} />
+      {props.pickStyle === "list" ? (
+        <ListModelsChip role={role} />
       ) : (
-        <FavoriteModels role={role} favorites={favorites} below={layout === "squares-below"} />
+        <FavoriteModels role={role} favorites={props.favorites} />
       )}
-      <RoleTrailing role={role} layout={layout} />
+      <span className="flex w-26 shrink-0 items-center justify-end gap-0.5 max-sm:w-13">
+        <RoleEffortMenu role={role} />
+        {/* Hidden until the row is hovered or focused; always shown on touch. */}
+        <span className="flex opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100">
+          <Button
+            variant="ghost-destructive"
+            size="icon-micro"
+            aria-label={removeRoleLabel(role.name)}
+            onClick={() => removeRole(role.id)}
+          >
+            <XIcon />
+          </Button>
+        </span>
+      </span>
     </div>
   );
 }
