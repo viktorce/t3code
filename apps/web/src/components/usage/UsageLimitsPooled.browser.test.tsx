@@ -64,6 +64,8 @@ it.each([
     <RegistryContext.Provider value={appAtomRegistry}>
       <UsageLimitsPooled
         now={now}
+        shownLimitGroups={new Set()}
+        onShowLimitGroup={() => {}}
         presentations={
           new Map([
             [
