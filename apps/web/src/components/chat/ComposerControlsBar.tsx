@@ -31,6 +31,7 @@ import {
 } from "./ComposerModelEffort";
 import type { useComposerProviderModel } from "./useComposerProviderModel";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
+import { OrchestrationPickerFooterChip } from "../orchestrationPicker/OrchestrationPickerPlacements";
 
 /**
  * The composer footer controls: the model picker (which also holds effort, speed and
@@ -269,6 +270,7 @@ export function ComposerControlsBar(props: {
   ) : (
     <>
       {composerModelPicker}
+      <OrchestrationPickerFooterChip />
 
       <>
         {restingBlockDefs.map((def, index) => {
