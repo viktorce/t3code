@@ -40,7 +40,6 @@ import {
   type ThreadDetailsBlockId,
 } from "./threadDetailsItems";
 import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";
-import { OrchestrationPickerThreadDetailsSection } from "../orchestrationPicker/OrchestrationPickerPlacements";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useProject, useServerConfigs } from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
@@ -331,7 +330,6 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           <>
             <div className="group/details-items">
               <ThreadDetailsBlocks order={order} blocks={blocks} density={density} />
-              <OrchestrationPickerThreadDetailsSection />
 
               {/* Shown only when no section above has content, so an emptied card can be refilled. */}
               <div className="p-2 group-has-[[data-thread-details-block]:not(:empty)]/details-items:hidden">

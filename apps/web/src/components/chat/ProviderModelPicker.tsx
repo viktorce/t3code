@@ -33,7 +33,7 @@ import { shortcutLabelForCommand } from "../../keybindings";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { OrchestrationPickerModelPopup } from "../orchestrationPicker/OrchestrationPickerPlacements";
+import { OrchestrationTeamPicker } from "../orchestrationPicker/OrchestrationTeamPicker";
 
 /** Holds the page still behind the open picker; its lifetime is the popup element's. */
 function lockBackgroundScroll(popup: HTMLElement | null) {
@@ -493,11 +493,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         touchBackdrop
       >
         {props.effortColumn ? (
-          <OrchestrationPickerModelPopup>
+          <OrchestrationTeamPicker>
             <DockedPickerContext value={{ modelLabel: triggerTitle }}>
               <div className="flex max-h-(--available-height) flex-col">
                 {/* One fixed height, so a model with more options never resizes the popup. Short
-                  windows shrink it and keep the footer. */}
+                    windows shrink it and keep the footer. */}
                 <div className="flex h-86.5 min-h-0 max-sm:h-auto max-sm:flex-col">
                   {picker}
                   <div
@@ -522,7 +522,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                 {props.footer}
               </div>
             </DockedPickerContext>
-          </OrchestrationPickerModelPopup>
+          </OrchestrationTeamPicker>
         ) : (
           picker
         )}

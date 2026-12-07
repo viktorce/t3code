@@ -246,11 +246,6 @@ import {
 } from "./chat/ThreadHandoffBanner";
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
-import {
-  OrchestrationPickerComposerTopBar,
-  OrchestrationPickerContextChip,
-  OrchestrationPickerDraftHeroPanel,
-} from "./orchestrationPicker/OrchestrationPickerPlacements";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
 import { hasPresentedActiveVoiceInput } from "../speech/voiceInputSession";
@@ -4246,7 +4241,6 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
-                    {!embedded && !isDraftHeroState ? <OrchestrationPickerComposerTopBar /> : null}
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
@@ -4504,24 +4498,21 @@ export default function ChatView(props: ChatViewProps) {
                                     ? {}
                                     : {
                                         trailing: (
-                                          <>
-                                            <ComposerContextPermissions
-                                              environmentId={environmentId}
-                                              runtimeMode={runtimeMode}
-                                              supportedRuntimeModes={draftSupportedRuntimeModes(
-                                                activeProviderStatus?.supportedRuntimeModes,
-                                                multipleModelSelections,
-                                                providerStatuses,
-                                              )}
-                                              instanceId={draftRuntimeModeLimitsInstance(
-                                                activeProviderStatus?.instanceId,
-                                                multipleModelSelections,
-                                              )}
-                                              cwd={gitCwd}
-                                              onRuntimeModeChange={handleRuntimeModeChangeStable}
-                                            />
-                                            {embedded ? null : <OrchestrationPickerContextChip />}
-                                          </>
+                                          <ComposerContextPermissions
+                                            environmentId={environmentId}
+                                            runtimeMode={runtimeMode}
+                                            supportedRuntimeModes={draftSupportedRuntimeModes(
+                                              activeProviderStatus?.supportedRuntimeModes,
+                                              multipleModelSelections,
+                                              providerStatuses,
+                                            )}
+                                            instanceId={draftRuntimeModeLimitsInstance(
+                                              activeProviderStatus?.instanceId,
+                                              multipleModelSelections,
+                                            )}
+                                            cwd={gitCwd}
+                                            onRuntimeModeChange={handleRuntimeModeChangeStable}
+                                          />
                                         ),
                                       })}
                                 />
@@ -4536,9 +4527,6 @@ export default function ChatView(props: ChatViewProps) {
                         <div className="absolute inset-x-0 top-full flex flex-col gap-1 pt-4 [@media(max-height:34rem)]:static">
                           <ComposerBannerStack items={composerBannerItems} detached />
                         </div>
-                      ) : null}
-                      {isDraftHeroState && !embedded && composerBannerItems.length === 0 ? (
-                        <OrchestrationPickerDraftHeroPanel />
                       ) : null}
                     </div>
                     <div
