@@ -33,12 +33,12 @@ import { shortcutLabelForCommand } from "../../keybindings";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { TeamIcon } from "../orchestrationPicker/OrchestrationTeamIcon";
 import {
-  OrchestrationTeamPicker,
+  OrchestrationTeamFrame,
+  showTeamRoles,
+  teamInitialFocus,
   useTeamTrigger,
-} from "../orchestrationPicker/OrchestrationTeamPicker";
-import { teamMenuLabel } from "../orchestrationPicker/orchestrationTeamMock";
+} from "./orchestrationTeamStudy";
 
 /** Holds the page still behind the open picker; its lifetime is the popup element's. */
 function lockBackgroundScroll(popup: HTMLElement | null) {
@@ -223,7 +223,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   };
   const openTarget = (target: "effort" | "permissions") => {
     if (target === "effort") {
-      focusEffort("any");
+      if (!focusEffort("any") && showTeamRoles()) {
+        window.requestAnimationFrame(() => focusEffort("any"));
+      }
       return;
     }
     popupRef.current
@@ -380,7 +382,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             ref={triggerRef}
             aria-label={
               team
-                ? teamMenuLabel(team.name)
+                ? team.label
                 : [
                     props.triggerAriaLabel ?? props.triggerLabel ?? allModelNames ?? triggerLabel,
                     props.triggerDetail,
@@ -417,7 +419,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         >
           {team ? (
             <span data-chat-provider-model-picker-icon className="contents">
-              <TeamIcon config={team} />
+              {team.icon}
             </span>
           ) : selectedEntries && props.triggerLabel === undefined ? (
             <span
@@ -498,7 +500,14 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             unlock?.();
           };
         }}
-        initialFocus={isCoarsePointer ? popupRef : searchInputRef}
+        initialFocus={
+          isCoarsePointer
+            ? popupRef
+            : team
+              ? () => teamInitialFocus(popupRef.current) ?? searchInputRef.current
+              : searchInputRef
+        }
+        aria-label={team?.label}
         align={props.popupAlign ?? "start"}
         // Docked, the popup opens above the composer and slides over it when that space is short,
         // so a short window gets its full height (Floating UI sizes to the viewport) instead of a sliver.
@@ -510,9 +519,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         touchBackdrop
       >
         {props.effortColumn ? (
-          <OrchestrationTeamPicker>
-            <DockedPickerContext value={{ modelLabel: triggerTitle }}>
-              <div className="flex max-h-(--available-height) flex-col">
+          <DockedPickerContext value={{ modelLabel: triggerTitle }}>
+            <div className="flex max-h-(--available-height) flex-col">
+              <OrchestrationTeamFrame>
                 {/* One fixed height, so a model with more options never resizes the popup. Short
                     windows shrink it and keep the footer. */}
                 <div className="flex h-86.5 min-h-0 max-sm:h-auto max-sm:flex-col">
@@ -536,10 +545,10 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                     {props.effortColumn}
                   </div>
                 </div>
-                {props.footer}
-              </div>
-            </DockedPickerContext>
-          </OrchestrationTeamPicker>
+              </OrchestrationTeamFrame>
+              {props.footer}
+            </div>
+          </DockedPickerContext>
         ) : (
           picker
         )}

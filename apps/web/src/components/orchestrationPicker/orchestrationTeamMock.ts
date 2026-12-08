@@ -36,6 +36,7 @@ export interface TeamRole {
   readonly name: string;
   readonly modelIds: ReadonlyArray<string>;
   readonly effort: RoleEffort;
+  readonly kind?: "orchestrator";
 }
 
 export const TEAM_ICONS = [
@@ -72,6 +73,7 @@ export interface TeamConfig {
 export interface Team {
   readonly id: string;
   readonly builtIn: boolean;
+  readonly defaultPrompt: string;
   readonly saved: TeamConfig;
   readonly draft: TeamConfig;
 }
@@ -98,21 +100,18 @@ export const TEAM_MODELS: ReadonlyArray<TeamModel> = [
 
 export const DEFAULT_FAVORITES: ReadonlyArray<string> = ["neon", "fable", "opus", "sol", "haiku"];
 
-export const DEFAULT_TEAM_PROMPT =
-  "Neon is orchestrator, Fable is oracle, Opus writes code, Sol runs browser checks. Separate Fable, separate Opus and Sol are reviewers.";
-
-/** Model ids in catalog order, so toggling a model off and on again restores the saved array. */
-export const inCatalogOrder = (ids: ReadonlyArray<string>) =>
-  TEAM_MODELS.map((model) => model.id).filter((id) => ids.includes(id));
-
 /** The model behind an Auto team icon: the Orchestrator's first model, else any staffed role's. */
 export function teamIconSource(config: TeamConfig) {
   const staffed = config.roles.filter((role) => role.modelIds.length > 0);
-  const role =
-    staffed.find((entry) => entry.name.trim().toLowerCase() === "orchestrator") ?? staffed[0];
+  const role = staffed.find((entry) => entry.kind === "orchestrator") ?? staffed[0];
   const model = TEAM_MODELS.find((entry) => entry.id === role?.modelIds[0]);
   return role && model ? { role, model } : null;
 }
+
+export const teamIconOf = (config: TeamConfig) => ({
+  icon: config.icon,
+  autoModel: teamIconSource(config)?.model ?? null,
+});
 
 type StockRole = Omit<TeamRole, "id">;
 
@@ -120,6 +119,7 @@ const orchestrator = (modelId: string, effort: RoleEffort): StockRole => ({
   name: "Orchestrator",
   modelIds: [modelId],
   effort,
+  kind: "orchestrator",
 });
 const coder: StockRole = { name: "Coder", modelIds: ["opus"], effort: "medium" };
 const reviewers = (modelIds: ReadonlyArray<string>): StockRole => ({
@@ -139,12 +139,21 @@ const TEAM_RUN_ROLES: ReadonlyArray<StockRole> = [
 export const BUILT_IN_TEAMS: ReadonlyArray<{
   id: string;
   name: string;
+  prompt: string;
   roles: ReadonlyArray<StockRole>;
 }> = [
-  { id: "team-run", name: "Team run", roles: TEAM_RUN_ROLES },
+  {
+    id: "team-run",
+    name: "Team run",
+    prompt:
+      "Neon is orchestrator, Fable is oracle, Opus writes code, Sol runs browser checks. Separate Fable, separate Opus and Sol are reviewers.",
+    roles: TEAM_RUN_ROLES,
+  },
   {
     id: "full-crew",
     name: "Full crew",
+    prompt:
+      "Neon is orchestrator, Fable is oracle and writer, Opus writes code and debloats, Sol runs browser checks and tests, Flash researches. Separate Fable, separate Opus and Sol are reviewers.",
     roles: [
       ...TEAM_RUN_ROLES,
       { name: "Writer", modelIds: ["fable"], effort: "medium" },
@@ -157,6 +166,7 @@ export const BUILT_IN_TEAMS: ReadonlyArray<{
   {
     id: "fast-review",
     name: "Fast review",
+    prompt: "Haiku is orchestrator, Opus writes code. Fable and Sol are reviewers.",
     roles: [orchestrator("haiku", "low"), coder, reviewers(["fable", "sol"])],
   },
 ];
@@ -169,7 +179,7 @@ export const EFFORT_LEVELS: ReadonlyArray<{ value: RoleEffort; label: string; ba
 ];
 
 export const COPY = {
-  pickerMode: "Picker mode",
+  pickerMode: "Run with",
   modelMode: "Model",
   teamMode: "Team",
   team: "Team",
@@ -183,6 +193,7 @@ export const COPY = {
   prompt: "Prompt",
   teamPrompt: "Team prompt",
   teamPromptHint: "Sent to every role in this team",
+  teamPromptPlaceholder: "Say who does what, in a sentence or two.",
   teamIcon: "Team icon",
   autoIcon: "Auto",
   noModels: "No models yet",
@@ -198,15 +209,38 @@ export const COPY = {
   searchModels: "Search models",
   favoritesGroup: "Favorites",
   noMatches: "No models match",
-  addToFavorites: "Add to favorites",
-  removeFromFavorites: "Remove from favorites",
   untitledRole: "Untitled role",
+  nameTaken: "Name in use",
+  editFavorites: "Edit favorites",
 } as const;
+
+export const TEAM_PROMPT_ID = "orchestration-team-prompt";
+export const TEAM_PROMPT_TOGGLE_ID = "orchestration-team-prompt-toggle";
+export const TEAM_TRIGGER_ID = "orchestration-team-trigger";
+
+export type UndoKind = "delete" | "discard" | "reset";
+
+export const undoLabel = (kind: UndoKind) => `Undo ${kind}`;
+export const undoButtonLabel = (kind: UndoKind, name: string) => `${undoLabel(kind)}, ${name}`;
+export const undoTooltip = (name: string) => `Restores ${name}`;
+export const undoStatus = (kind: UndoKind, name: string) =>
+  kind === "delete"
+    ? `Deleted ${name}. Undo is available.`
+    : kind === "discard"
+      ? `Discarded changes to ${name}. Undo is available.`
+      : `Reset prompt for ${name}. Undo is available.`;
+export const restoredStatus = (kind: UndoKind, name: string) =>
+  kind === "delete"
+    ? `Restored ${name}.`
+    : kind === "discard"
+      ? `Restored changes to ${name}.`
+      : `Restored prompt for ${name}.`;
 
 export const roleCountLabel = (count: number) => (count === 1 ? "1 role" : `${count} roles`);
 
 export const named = (roleName: string) => roleName || COPY.untitledRole;
 export const removeRoleLabel = (roleName: string) => `Remove ${named(roleName)}`;
+export const roleSquaresLabel = (roleName: string) => `${named(roleName)} models`;
 export const roleModelsLabel = (roleName: string, modelNames: string) =>
   `${named(roleName)} models: ${modelNames || COPY.chooseModels}`;
 export const roleEffortLabel = (roleName: string, effort: string) =>
@@ -216,7 +250,8 @@ export const toggleModelLabel = (roleName: string, modelName: string) =>
 export const removeModelLabel = (roleName: string, modelName: string) =>
   `Remove ${modelName} from ${named(roleName)}`;
 export const addOtherModelLabel = (roleName: string) => `Add another model to ${named(roleName)}`;
-export const teamIconLabel = (teamName: string) => `Team icon: ${teamName}`;
+export const teamIconLabel = (iconLabel: string) => `${COPY.teamIcon}: ${iconLabel}`;
+export const switchTeamLabel = (teamName: string) => `Switch team: ${teamName}`;
 export const teamMenuLabel = (teamName: string) => `${COPY.team}: ${teamName}`;
 export const deleteTeamLabel = (teamName: string) => `Delete ${teamName}`;
 export const unsavedChangesLabel = (teamName: string) => `${teamName} has unsaved changes`;

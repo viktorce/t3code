@@ -21,14 +21,27 @@ import {
   roleModelsLabel,
   type TeamRole,
 } from "./orchestrationTeamMock";
-import { ModelIcon, OrchestrationTeamModelMenu } from "./OrchestrationTeamModelMenu";
+import {
+  ModelIcon,
+  OrchestrationTeamModelMenu,
+  useCloseOnFocusOut,
+} from "./OrchestrationTeamModelMenu";
 import { FavoriteModels, modelsById } from "./OrchestrationTeamSquares";
 import { removeRole, renameRole, setRoleEffort, settleRole } from "./orchestrationTeamState";
 
-function RoleNameInput(props: { role: TeamRole; autoFocus: boolean }) {
+// Focusing scrolls only the field into view; a new row's squares sit below it.
+const scrollRowIntoView = (node: HTMLInputElement | null) =>
+  node?.closest("[data-team-role]")?.scrollIntoView({ block: "nearest" });
+
+function RoleNameInput(props: {
+  role: TeamRole;
+  autoFocus: boolean;
+  className?: string | undefined;
+}) {
   return (
     // Reads as plain text until focused, like the sidebar's inline thread rename.
     <input
+      ref={props.autoFocus ? scrollRowIntoView : undefined}
       autoFocus={props.autoFocus}
       value={props.role.name}
       dir="auto"
@@ -38,21 +51,33 @@ function RoleNameInput(props: { role: TeamRole; autoFocus: boolean }) {
       onChange={(event) => renameRole(props.role.id, event.target.value)}
       onFocus={() => settleRole(props.role.id)}
       onKeyDown={(event) => {
-        if (event.key === "Enter") event.currentTarget.blur();
+        if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+        // On to the row's models, not out of the picker.
+        event.preventDefault();
+        event.currentTarget
+          .closest("[data-team-role]")
+          ?.querySelector<HTMLElement>('button:not([tabindex="-1"])')
+          ?.focus();
       }}
-      className="h-6 w-24 min-w-0 shrink-0 truncate rounded-sm bg-transparent px-1 text-sm text-foreground outline-none placeholder:text-muted-foreground/60 hover:bg-accent/60 focus:bg-background focus:ring-1 focus:ring-inset focus:ring-ring sm:text-xs"
+      // 16px text below sm keeps iOS Safari from zooming in on focus.
+      className={cn(
+        "h-7 w-24 min-w-0 shrink-0 truncate rounded-sm bg-transparent px-1 text-base text-foreground outline-none placeholder:text-muted-foreground/60 hover:bg-accent/60 focus:bg-background focus:ring-1 focus:ring-inset focus:ring-ring sm:h-6 sm:text-xs",
+        props.className,
+      )}
     />
   );
 }
 
 function RoleEffortMenu(props: { role: TeamRole }) {
   const level = EFFORT_LEVELS.find((entry) => entry.value === props.role.effort)!;
+  const focusOut = useCloseOnFocusOut();
   return (
-    <Menu modal={false}>
+    <Menu modal={false} actionsRef={focusOut.actionsRef}>
       <MenuTrigger
         render={
           <ComposerControl
             size="xs"
+            data-effort-row
             // A fixed width keeps every row's bars in one column.
             className="w-20 justify-start text-muted-foreground max-sm:w-auto"
           />
@@ -62,7 +87,12 @@ function RoleEffortMenu(props: { role: TeamRole }) {
         <EffortGlyph count={EFFORT_LEVELS.length} filled={level.bars} size="xs" />
         <span className="max-sm:hidden">{level.label}</span>
       </MenuTrigger>
-      <MenuPopup align="end" data-model-picker-option-menu {...composerFloatingLayerProps}>
+      <MenuPopup
+        align="end"
+        data-model-picker-option-menu
+        {...composerFloatingLayerProps}
+        onBlur={focusOut.onBlur}
+      >
         <MenuRadioGroup
           value={props.role.effort}
           onValueChange={(next: TeamRole["effort"]) => setRoleEffort(props.role.id, next)}
@@ -86,15 +116,21 @@ function RoleEffortMenu(props: { role: TeamRole }) {
 function ListModelsChip(props: { role: TeamRole }) {
   const models = modelsById(props.role.modelIds);
   const names = models.map((model) => model.name).join(", ");
+  const providers = models
+    .filter(
+      (model, index) =>
+        models.findIndex((other) => other.providerName === model.providerName) === index,
+    )
+    .slice(0, 3);
   return (
     <OrchestrationTeamModelMenu
       role={props.role}
       triggerLabel={roleModelsLabel(props.role.name, names)}
       trigger={<ComposerControl size="xs" className="min-w-0 flex-1 justify-start" />}
     >
-      {models.length > 0 ? (
+      {providers.length > 0 ? (
         <span className="flex shrink-0 items-center gap-0.5" aria-hidden="true">
-          {models.map((model) => (
+          {providers.map((model) => (
             <ModelIcon key={model.id} model={model} size="xs" />
           ))}
         </span>
@@ -118,29 +154,55 @@ export function TeamRoleRow(props: {
   pickStyle: "favorites" | "list";
   favorites: ReadonlyArray<string>;
   autoFocus: boolean;
+  /** Where the composer's effort shortcut lands in Team mode. */
+  effortTarget: boolean;
 }) {
   const { role } = props;
   return (
-    <div className="group/row flex min-w-0 items-center gap-1.5 rounded-md py-1 hover:bg-accent/40">
-      <RoleNameInput role={role} autoFocus={props.autoFocus} />
+    <div
+      data-team-role
+      // Below sm, the favorite squares take a line of their own under the name.
+      className={cn(
+        "group/row flex min-w-0 items-center gap-1.5 rounded-md py-1 hover:bg-accent/40",
+        props.pickStyle === "favorites" && "max-sm:flex-wrap",
+      )}
+    >
+      <RoleNameInput
+        role={role}
+        autoFocus={props.autoFocus}
+        className={props.pickStyle === "favorites" ? "max-sm:flex-1" : "max-sm:w-32"}
+      />
       {props.pickStyle === "list" ? (
         <ListModelsChip role={role} />
       ) : (
         <FavoriteModels role={role} favorites={props.favorites} />
       )}
-      <span className="flex w-26 shrink-0 items-center justify-end gap-0.5 max-sm:w-13">
+      <span
+        data-model-picker-effort={props.effortTarget ? "" : undefined}
+        className="ms-auto flex w-26 shrink-0 items-center justify-end gap-0.5 max-sm:w-13"
+      >
         <RoleEffortMenu role={role} />
-        {/* Hidden until the row is hovered or focused; always shown on touch. */}
-        <span className="flex opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100">
-          <Button
-            variant="ghost-destructive"
-            size="icon-micro"
-            aria-label={removeRoleLabel(role.name)}
-            onClick={() => removeRole(role.id)}
-          >
-            <XIcon />
-          </Button>
-        </span>
+        {role.kind === "orchestrator" ? (
+          // The Orchestrator cannot be removed; this keeps its effort in the column.
+          <span aria-hidden="true" className="size-5 shrink-0" />
+        ) : (
+          // Hidden until the row is hovered or focused; always shown on touch.
+          <span className="flex opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100">
+            <Button
+              variant="ghost-destructive"
+              size="icon-micro"
+              aria-label={removeRoleLabel(role.name)}
+              onClick={(event) => {
+                const row = event.currentTarget.closest("[data-team-role]");
+                const neighbor = row?.nextElementSibling ?? row?.previousElementSibling;
+                neighbor?.querySelector<HTMLElement>("[data-effort-row]")?.focus();
+                removeRole(role.id);
+              }}
+            >
+              <XIcon />
+            </Button>
+          </span>
+        )}
       </span>
     </div>
   );
