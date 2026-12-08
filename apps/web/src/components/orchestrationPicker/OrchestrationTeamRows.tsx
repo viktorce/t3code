@@ -79,7 +79,7 @@ function RoleEffortMenu(props: { role: TeamRole }) {
             size="xs"
             data-effort-row
             // A fixed width keeps every row's bars in one column.
-            className="w-20 justify-start text-muted-foreground max-sm:w-auto"
+            className="w-20 justify-start text-muted-foreground max-sm:w-auto max-sm:justify-center pointer-coarse:min-w-11"
           />
         }
         aria-label={roleEffortLabel(props.role.name, level.label)}
@@ -165,6 +165,7 @@ export function TeamRoleRow(props: {
       className={cn(
         "group/row flex min-w-0 items-center gap-1.5 rounded-md py-1 hover:bg-accent/40",
         props.pickStyle === "favorites" && "max-sm:flex-wrap",
+        props.pickStyle === "list" && "pointer-coarse:min-h-11",
       )}
     >
       <RoleNameInput
@@ -177,9 +178,10 @@ export function TeamRoleRow(props: {
       ) : (
         <FavoriteModels role={role} favorites={props.favorites} />
       )}
+      {/* On touch, the gap matches how far Remove's hit box overhangs its icon. */}
       <span
         data-model-picker-effort={props.effortTarget ? "" : undefined}
-        className="ms-auto flex w-26 shrink-0 items-center justify-end gap-0.5 max-sm:w-13"
+        className="ms-auto flex w-26 shrink-0 items-center justify-end gap-0.5 max-sm:w-13 pointer-coarse:w-auto pointer-coarse:gap-3"
       >
         <RoleEffortMenu role={role} />
         {role.kind === "orchestrator" ? (

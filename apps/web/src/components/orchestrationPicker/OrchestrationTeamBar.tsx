@@ -37,13 +37,13 @@ import {
   roleCountLabel,
   switchTeamLabel,
   type Team,
+  TEAM_PROMPT_ID,
   TEAM_PROMPT_TOGGLE_ID,
   TEAM_TRIGGER_ID,
   teamIconOf,
   undoButtonLabel,
   undoLabel,
   undoTooltip,
-  unsavedChangesLabel,
 } from "./orchestrationTeamMock";
 import { TeamIcon, TeamIconMenu } from "./OrchestrationTeamIcon";
 import { useCloseOnFocusOut } from "./OrchestrationTeamModelMenu";
@@ -62,6 +62,9 @@ import {
   undoTeamAction,
   useOrchestrationTeam,
 } from "./orchestrationTeamState";
+
+export const findInPopup = (from: HTMLElement, id: string) =>
+  from.closest('[data-slot="popover-popup"]')?.querySelector<HTMLElement>(`#${id}`);
 
 function DirtyDot(props: { label?: string }) {
   return (
@@ -158,7 +161,7 @@ export function OrchestrationTeamBar() {
   };
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/70 px-3 py-2 sm:flex-nowrap">
-      <span className="flex min-w-0 items-center gap-1">
+      <span className="flex min-w-0 items-center gap-1 max-sm:min-h-8">
         <TeamIconMenu config={team.draft} />
         <Menu modal={false} actionsRef={focusOut.actionsRef}>
           {/* Hidden, not unmounted, while naming so the menu can still hand focus to the field. */}
@@ -197,9 +200,7 @@ export function OrchestrationTeamBar() {
                   <span className="flex min-w-0 items-center gap-1.5">
                     <TeamIcon {...teamIconOf(entry.draft)} />
                     <span className="min-w-0 truncate">{entry.draft.name}</span>
-                    {isTeamDirty(entry) ? (
-                      <DirtyDot label={unsavedChangesLabel(entry.draft.name)} />
-                    ) : null}
+                    {isTeamDirty(entry) ? <DirtyDot label={COPY.unsavedChanges} /> : null}
                     <MenuItemDetail>{roleCountLabel(entry.draft.roles.length)}</MenuItemDetail>
                     <span className="flex w-4 shrink-0 justify-center">
                       <MenuRadioItemIndicator />
@@ -257,15 +258,20 @@ export function OrchestrationTeamBar() {
       <span className="flex items-center gap-2 max-sm:basis-full sm:contents">
         {pending && !naming ? (
           <SharedTooltipTrigger
-            label={undoTooltip(pending.team.draft.name)}
+            label={undoTooltip(pending.kind, pending.team.draft.name)}
             render={
               <Button
                 size="xs"
                 variant="ghost"
                 aria-label={undoButtonLabel(pending.kind, pending.team.draft.name)}
-                onClick={() => {
+                onClick={(event) => {
+                  // Undo reset in the Prompt view keeps editing the prompt it restores.
+                  const prompt =
+                    pending.kind === "reset"
+                      ? findInPopup(event.currentTarget, TEAM_PROMPT_ID)
+                      : null;
                   undoTeamAction();
-                  teamTriggerRef.current?.focus();
+                  (prompt ?? teamTriggerRef.current)?.focus();
                 }}
               />
             }

@@ -133,7 +133,7 @@ const TEAM_RUN_ROLES: ReadonlyArray<StockRole> = [
   { name: "Oracle", modelIds: ["fable"], effort: "high" },
   coder,
   { name: "Computer use", modelIds: ["sol"], effort: "high" },
-  reviewers(["fable", "sol", "opus"]),
+  reviewers(["opus", "fable", "neon"]),
 ];
 
 export const BUILT_IN_TEAMS: ReadonlyArray<{
@@ -146,14 +146,14 @@ export const BUILT_IN_TEAMS: ReadonlyArray<{
     id: "team-run",
     name: "Team run",
     prompt:
-      "Neon is orchestrator, Fable is oracle, Opus writes code, Sol runs browser checks. Separate Fable, separate Opus and Sol are reviewers.",
+      "Neon is orchestrator, Fable is oracle, Opus writes code, Sol does computer use. A separate Opus, a separate Fable and a separate Neon review.",
     roles: TEAM_RUN_ROLES,
   },
   {
     id: "full-crew",
     name: "Full crew",
     prompt:
-      "Neon is orchestrator, Fable is oracle and writer, Opus writes code and debloats, Sol runs browser checks and tests, Flash researches. Separate Fable, separate Opus and Sol are reviewers.",
+      "Neon is orchestrator, Fable is oracle and writer, Opus writes code and debloats, Sol does computer use and tests, Flash researches. A separate Opus, a separate Fable and a separate Neon review.",
     roles: [
       ...TEAM_RUN_ROLES,
       { name: "Writer", modelIds: ["fable"], effort: "medium" },
@@ -166,8 +166,8 @@ export const BUILT_IN_TEAMS: ReadonlyArray<{
   {
     id: "fast-review",
     name: "Fast review",
-    prompt: "Haiku is orchestrator, Opus writes code. Fable and Sol are reviewers.",
-    roles: [orchestrator("haiku", "low"), coder, reviewers(["fable", "sol"])],
+    prompt: "Haiku is orchestrator, Opus writes code. Fable and Neon review.",
+    roles: [orchestrator("haiku", "low"), coder, reviewers(["fable", "neon"])],
   },
 ];
 
@@ -212,6 +212,7 @@ export const COPY = {
   untitledRole: "Untitled role",
   nameTaken: "Name in use",
   editFavorites: "Edit favorites",
+  unsavedChanges: "Unsaved changes",
 } as const;
 
 export const TEAM_PROMPT_ID = "orchestration-team-prompt";
@@ -221,8 +222,11 @@ export const TEAM_TRIGGER_ID = "orchestration-team-trigger";
 export type UndoKind = "delete" | "discard" | "reset";
 
 export const undoLabel = (kind: UndoKind) => `Undo ${kind}`;
-export const undoButtonLabel = (kind: UndoKind, name: string) => `${undoLabel(kind)}, ${name}`;
-export const undoTooltip = (name: string) => `Restores ${name}`;
+const undoTarget = (kind: UndoKind, name: string) =>
+  kind === "delete" ? name : kind === "discard" ? `changes to ${name}` : `prompt for ${name}`;
+export const undoTooltip = (kind: UndoKind, name: string) => `Restores ${undoTarget(kind, name)}`;
+export const undoButtonLabel = (kind: UndoKind, name: string) =>
+  `${undoLabel(kind)}, ${undoTarget(kind, name)}`;
 export const undoStatus = (kind: UndoKind, name: string) =>
   kind === "delete"
     ? `Deleted ${name}. Undo is available.`
@@ -230,11 +234,7 @@ export const undoStatus = (kind: UndoKind, name: string) =>
       ? `Discarded changes to ${name}. Undo is available.`
       : `Reset prompt for ${name}. Undo is available.`;
 export const restoredStatus = (kind: UndoKind, name: string) =>
-  kind === "delete"
-    ? `Restored ${name}.`
-    : kind === "discard"
-      ? `Restored changes to ${name}.`
-      : `Restored prompt for ${name}.`;
+  `Restored ${undoTarget(kind, name)}.`;
 
 export const roleCountLabel = (count: number) => (count === 1 ? "1 role" : `${count} roles`);
 
@@ -254,4 +254,3 @@ export const teamIconLabel = (iconLabel: string) => `${COPY.teamIcon}: ${iconLab
 export const switchTeamLabel = (teamName: string) => `Switch team: ${teamName}`;
 export const teamMenuLabel = (teamName: string) => `${COPY.team}: ${teamName}`;
 export const deleteTeamLabel = (teamName: string) => `Delete ${teamName}`;
-export const unsavedChangesLabel = (teamName: string) => `${teamName} has unsaved changes`;

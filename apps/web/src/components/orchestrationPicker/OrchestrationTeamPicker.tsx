@@ -10,7 +10,7 @@ import {
   TEAM_PROMPT_TOGGLE_ID,
   TEAM_TRIGGER_ID,
 } from "./orchestrationTeamMock";
-import { OrchestrationTeamBar } from "./OrchestrationTeamBar";
+import { findInPopup, OrchestrationTeamBar } from "./OrchestrationTeamBar";
 import { OrchestrationTeamPrompt } from "./OrchestrationTeamPrompt";
 import { TeamRoleRow } from "./OrchestrationTeamRows";
 import {
@@ -29,9 +29,6 @@ export { getTeamTrigger, showTeamRoles, subscribeTeam } from "./orchestrationTea
 // The header outlives Model and Team switches, so Undo survives them. Closing the popup drops a
 // discard or reset Undo; Undo delete stays.
 const closeOnUnmount = (node: HTMLDivElement | null) => (node ? closeTeamPicker : undefined);
-
-const focusById = (from: HTMLElement, id: string) =>
-  from.closest('[data-slot="popover-popup"]')?.querySelector<HTMLElement>(`#${id}`)?.focus();
 
 /** The team menu, where focus starts when the picker opens in Team mode; null in Model mode. */
 export const teamInitialFocus = (popup: HTMLElement | null) =>
@@ -84,7 +81,7 @@ export function TeamFooterLead() {
           size="xs"
           onClick={(event) => {
             setTeamView("roles");
-            focusById(event.currentTarget, TEAM_PROMPT_TOGGLE_ID);
+            findInPopup(event.currentTarget, TEAM_PROMPT_TOGGLE_ID)?.focus();
           }}
         >
           <ArrowLeftIcon />
@@ -98,7 +95,7 @@ export function TeamFooterLead() {
           onClick={(event) => {
             resetTeamPrompt();
             // The button disables itself, and focus must not stay on a disabled button.
-            focusById(event.currentTarget, TEAM_PROMPT_ID);
+            findInPopup(event.currentTarget, TEAM_PROMPT_ID)?.focus();
           }}
         >
           {COPY.resetToDefault}

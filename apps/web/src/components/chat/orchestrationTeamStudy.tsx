@@ -99,6 +99,7 @@ function useDevTeamFooterLead() {
 
 // Production builds take the no-ops, so the composer runs none of the study's hooks there.
 const none = () => null;
+const never = () => false;
 const passthrough = ({ children }: { children: ReactNode }) => children;
 
 export const useTeamTrigger: typeof useDevTeamTrigger = import.meta.env.DEV
@@ -111,9 +112,14 @@ export const OrchestrationTeamFrame: typeof DevTeamFrame = import.meta.env.DEV
   ? DevTeamFrame
   : passthrough;
 
-/** Where focus starts when the picker opens in Team mode; `null` falls back to the model search. */
-export const teamInitialFocus = (popup: HTMLElement | null) =>
-  study?.teamInitialFocus(popup) ?? null;
+const devTeamInitialFocus = (popup: HTMLElement | null) => study?.teamInitialFocus(popup) ?? null;
+const devShowTeamRoles = () => study?.showTeamRoles() ?? false;
 
+/** Where focus starts when the picker opens in Team mode; `null` falls back to the model search. */
+export const teamInitialFocus: typeof devTeamInitialFocus = import.meta.env.DEV
+  ? devTeamInitialFocus
+  : none;
 /** Leaves the team's Prompt view so the effort shortcut has a role to land on. */
-export const showTeamRoles = () => study?.showTeamRoles() ?? false;
+export const showTeamRoles: typeof devShowTeamRoles = import.meta.env.DEV
+  ? devShowTeamRoles
+  : never;
