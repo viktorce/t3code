@@ -95,14 +95,14 @@ it("captures clean rendered openings for replies and falls back when rendered te
     suffix: "",
   });
   const titledFence = '```text title="output.txt"\nhello\n```\n\nDone.';
+  // Fence titles are labels, not response text, so openings and Cite both skip them as web does.
   expect(captureMobileAssistantMessageOpening(titledFence)).toEqual({
-    text: "output.txt\nhello\nDone.",
+    text: "hello\nDone.",
     start: 0,
-    end: 22,
+    end: 11,
     prefix: "",
     suffix: "",
   });
-  // Fence titles are not selectable on mobile, so Cite keeps matching without them.
   expect(collectMobileAssistantTextSelectors(titledFence, "0:0", "Done.")[0]?.selector).toEqual({
     text: "Done.",
     start: 6,

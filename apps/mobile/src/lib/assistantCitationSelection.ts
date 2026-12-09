@@ -1,4 +1,3 @@
-import { extractFenceTitle } from "@t3tools/shared/markdownCodeFence";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import {
   captureAssistantTextOpening,
@@ -16,11 +15,7 @@ import {
   type MarkdownNode,
 } from "./markdownDocument";
 
-function renderedText(
-  node: MarkdownNode,
-  restoreMath: (value: string) => string,
-  includeFenceTitle: boolean,
-): string {
+function renderedText(node: MarkdownNode, restoreMath: (value: string) => string): string {
   if (
     node.type === "definition" ||
     node.type === "image" ||
@@ -29,10 +24,6 @@ function renderedText(
     (node.type === "code" && node.lang === "mermaid")
   )
     return "";
-  if (node.type === "code" && includeFenceTitle) {
-    const title = extractFenceTitle(node.meta ?? undefined);
-    if (title) return `${title}\n${restoreMath(node.value)}`;
-  }
   if ("value" in node) return restoreMath(node.value);
   if ("children" in node) {
     const inline =
@@ -45,14 +36,14 @@ function renderedText(
       node.type === "delete" ||
       node.type === "tableCell";
     return node.children
-      .map((child) => renderedText(child, restoreMath, includeFenceTitle))
+      .map((child) => renderedText(child, restoreMath))
       .filter((text) => text.length > 0)
       .join(inline ? "" : "\n");
   }
   return node.type === "break" ? "\n" : "";
 }
 
-function citationText(markdown: string, includeFenceTitle: boolean): string {
+function citationText(markdown: string): string {
   const formulas = markdownMathRanges(markdown);
   let marker = "\ue000t3math";
   while (markdown.includes(marker)) marker += "_";
@@ -64,27 +55,23 @@ function citationText(markdown: string, includeFenceTitle: boolean): string {
     cursor = formula.end;
   }
   prose += markdown.slice(cursor);
-  return renderedText(
-    parseMarkdownDocument(prose),
-    (value) =>
-      value.replace(new RegExp(`${marker}(\\d+)\ue001`, "g"), (_, index: string) => {
-        const formula = formulas[Number(index)]!;
-        const tex = formula.tex.trim();
-        return formula.display ? `\\[\n${tex}\n\\]` : `\\(${tex}\\)`;
-      }),
-    includeFenceTitle,
+  return renderedText(parseMarkdownDocument(prose), (value) =>
+    value.replace(new RegExp(`${marker}(\\d+)\ue001`, "g"), (_, index: string) => {
+      const formula = formulas[Number(index)]!;
+      const tex = formula.tex.trim();
+      return formula.display ? `\\[\n${tex}\n\\]` : `\\(${tex}\\)`;
+    }),
   );
 }
 
 function citationSegments(
   markdown: string,
-  includeFenceTitle: boolean,
   path = "",
   definitions = markdownReferenceDefinitions(markdown),
 ): Array<{ path: string; text: string }> {
   return splitMarkdownDetails(markdown).flatMap((block, index) => {
     if (block.kind === "details")
-      return citationSegments(block.body, includeFenceTitle, `${path}${index}/`, definitions);
+      return citationSegments(block.body, `${path}${index}/`, definitions);
     return splitCodexArtifactTemplateMarkdown(block.markdown).flatMap((segment, segmentIndex) =>
       segment.kind === "markdown"
         ? [
@@ -94,7 +81,6 @@ function citationSegments(
                 renderCodexInlineDirectivesAsMarkdown(
                   withReferenceDefinitions(segment.markdown, definitions),
                 ),
-                includeFenceTitle,
               ),
             },
           ]
@@ -114,9 +100,7 @@ export function collectMobileAssistantTextSelectors(markdown: string, path: stri
   if (!text.trim()) return [];
   const normalize = (value: string) => value.replace(/\s+/g, " ");
   const quote = normalize(text);
-  const segments = citationSegments(markdown, false).filter(
-    (segment) => segment.text.trim().length > 0,
-  );
+  const segments = citationSegments(markdown).filter((segment) => segment.text.trim().length > 0);
   const segmentIndex = segments.findIndex((segment) => segment.path === path);
   const segment = segments[segmentIndex];
   if (!segment) return [];
@@ -139,7 +123,7 @@ export function collectMobileAssistantTextSelectors(markdown: string, path: stri
 }
 
 export function captureMobileAssistantMessageOpening(markdown: string) {
-  const rendered = citationSegments(markdown, true)
+  const rendered = citationSegments(markdown)
     .map((segment) => segment.text)
     .filter((text) => text.trim().length > 0)
     .join("\n");
