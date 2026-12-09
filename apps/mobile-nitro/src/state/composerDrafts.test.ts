@@ -5,7 +5,7 @@ import {
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
 import { AtomRegistry } from "effect/reactivity";
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 const files = vi.hoisted(() => ({
   written: [] as string[],
@@ -51,7 +51,14 @@ const reply = (messageId: string) =>
 
 const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
+// Every test runs on fake timers so no 300 ms save from one test writes during another.
+beforeEach(() => {
+  vi.useFakeTimers();
+  files.written.length = 0;
+});
+
 afterEach(() => {
+  vi.clearAllTimers();
   vi.useRealTimers();
 });
 
@@ -94,7 +101,6 @@ it("keeps a pending reply through a cleared draft and puts back one a failed sen
 });
 
 it("keeps the saved text and records under a reply chosen before they load", async () => {
-  vi.useFakeTimers();
   let finishRead = (_raw: string) => {};
   files.read.mockImplementationOnce(
     () =>
@@ -125,7 +131,6 @@ it("keeps the saved text and records under a reply chosen before they load", asy
 });
 
 it("saves a draft that holds only a reply", async () => {
-  vi.useFakeTimers();
   const pending = reply("m3");
   setComposerDraftReplyTo("saved", pending);
   await vi.runAllTimersAsync();

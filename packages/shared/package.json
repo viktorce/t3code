@@ -747,10 +747,6 @@
     "./turnFoldReplies": {
       "types": "./src/turnFoldReplies.ts",
       "import": "./src/turnFoldReplies.ts"
-    },
-    "./markdownCodeFence": {
-      "types": "./src/markdownCodeFence.ts",
-      "import": "./src/markdownCodeFence.ts"
     }
   },
   "scripts": {
