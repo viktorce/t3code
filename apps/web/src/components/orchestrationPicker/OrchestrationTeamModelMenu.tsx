@@ -1,6 +1,13 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { StarIcon } from "lucide-react";
-import { type FocusEvent, type ReactElement, type ReactNode, useRef, useState } from "react";
+import {
+  type FocusEvent,
+  type ReactElement,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { composerFloatingLayerProps } from "../chat/composerEventScope";
@@ -55,6 +62,16 @@ export function focusLeftPopup(event: FocusEvent<HTMLElement>) {
   );
 }
 
+export const scrollRowIntoView = (node: Element | null | undefined) =>
+  node?.closest("[data-team-role]")?.scrollIntoView({ block: "nearest" });
+
+// Closes that leave the user at the role's row. Tabbing out or a shortcut moved focus elsewhere.
+const STAY_REASONS: readonly MenuPrimitive.Root.ChangeEventReason[] = [
+  "item-press",
+  "escape-key",
+  "trigger-press",
+];
+
 /** For a non-modal menu in the picker: closes it when focus leaves it, see `focusLeftPopup`. */
 export function useCloseOnFocusOut() {
   const actionsRef = useRef<MenuPrimitive.Root.Actions>(null);
@@ -102,6 +119,9 @@ export function OrchestrationTeamModelMenu(props: {
   const focusOut = useCloseOnFocusOut();
   const opener = useRef<Element | undefined>(undefined);
   const isOpen = useRef(false);
+  const scrollFrame = useRef(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops a pending close scroll at unmount
+  useEffect(() => () => window.cancelAnimationFrame(scrollFrame.current), []);
   const popupRef = useRef<HTMLDivElement>(null);
   const subPopupRef = useRef<HTMLDivElement>(null);
   const releaseHold = useRef<(() => void) | undefined>(undefined);
@@ -175,6 +195,7 @@ export function OrchestrationTeamModelMenu(props: {
         actionsRef={focusOut.actionsRef}
         onOpenChange={(open, details) => {
           isOpen.current = open;
+          window.cancelAnimationFrame(scrollFrame.current);
           if (open) {
             opener.current = details.trigger;
             if (!releaseHold.current) releaseHold.current = holdFavorites();
@@ -183,6 +204,17 @@ export function OrchestrationTeamModelMenu(props: {
             // Thaw in the closing commit, before the exit animation ends: a square starred into
             // the favorites must unmount before `finalFocus` checks whether the opener is still there.
             thaw();
+            const target = details.event?.target;
+            // A press on another role in the list must not move it between pointerdown and click.
+            const pressedOutsideList =
+              details.reason === "outside-press" &&
+              !(target instanceof Element && target.closest("[data-model-picker-content]"));
+            if (STAY_REASONS.includes(details.reason) || pressedOutsideList) {
+              // Wait a frame so thaw() and radio picks commit before scrolling the row into view.
+              scrollFrame.current = window.requestAnimationFrame(() =>
+                scrollRowIntoView(opener.current?.isConnected ? opener.current : fallbackFocus?.()),
+              );
+            }
           }
         }}
       >

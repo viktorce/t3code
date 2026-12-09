@@ -47,9 +47,14 @@ function moveSquareFocus(event: KeyboardEvent<HTMLSpanElement>) {
   squares[target].focus();
 }
 
+const SQUARE_ROW = "flex flex-wrap items-center gap-x-0.5 gap-y-1.5";
+
 const CURRENT = { "aria-current": "true" } as const;
 
-/** A bordered square with the model's short name under it. */
+/**
+ * A bordered square with the model's short name under it. Its 48px height is mirrored by
+ * `sm:mt-3` and `sm:h-12` in `TeamRoleRow`.
+ */
 function SquareBelow(props: {
   model: TeamModel;
   selected: boolean;
@@ -110,9 +115,9 @@ function SquareBelow(props: {
 }
 
 /**
- * The favorites as squares, then a `+ Other` square that opens every model, then the role's
- * picked models outside the favorites. A click removes one of those, as its badge says; the
- * Orchestrator's one model opens the menu instead, since it can only be replaced.
+ * The favorites as squares, then a `+ Other` square that opens every model, then on the next
+ * row the role's picked models outside the favorites. A click removes one of those, as its
+ * badge says; the Orchestrator's one model opens the menu instead, since it can only be replaced.
  */
 export function FavoriteModels(props: {
   role: TeamRole;
@@ -147,7 +152,7 @@ export function FavoriteModels(props: {
       role="toolbar"
       aria-label={roleSquaresLabel(role)}
       onKeyDown={moveSquareFocus}
-      className="flex min-w-0 flex-1 flex-wrap items-center gap-x-0.5 gap-y-1.5 max-sm:order-last max-sm:basis-full"
+      className={cn(SQUARE_ROW, "min-w-0 flex-1 max-sm:order-last max-sm:basis-full")}
     >
       {favoriteModels.map((model, index) => {
         const selected = role.modelIds.includes(model.id);
@@ -189,36 +194,38 @@ export function FavoriteModels(props: {
         </span>
         <span className="text-3xs">{COPY.otherColumn}</span>
       </OrchestrationTeamModelMenu>
-      {single ? (
-        // Not keyed by model, so picking another Other model keeps focus on it.
-        others[0] ? (
-          <SquareBelow
-            model={others[0]}
-            selected
-            label={changeOtherModelLabel(role.name, others[0].name)}
-            state={CURRENT}
-            menu={menu}
-            roving={roving(favoriteModels.length + 1)}
-          />
-        ) : null
-      ) : (
-        others.map((model, index) => (
-          <SquareBelow
-            key={model.id}
-            model={model}
-            selected
-            removable
-            label={removeModelLabel(role.name, model.name)}
-            roving={roving(favoriteModels.length + 1 + index)}
-            onClick={(event) => {
-              // The square unmounts, so focus steps back first: to the previous square or + Other.
-              const previous = event.currentTarget.previousElementSibling;
-              if (previous instanceof HTMLElement) previous.focus();
-              pickRoleModel(role.id, model.id);
-            }}
-          />
-        ))
-      )}
+      {others[0] ? (
+        <span className={cn(SQUARE_ROW, "basis-full")}>
+          {single ? (
+            // Not keyed by model, so picking another Other model keeps focus on it.
+            <SquareBelow
+              model={others[0]}
+              selected
+              label={changeOtherModelLabel(role.name, others[0].name)}
+              state={CURRENT}
+              menu={menu}
+              roving={roving(favoriteModels.length + 1)}
+            />
+          ) : (
+            others.map((model, index) => (
+              <SquareBelow
+                key={model.id}
+                model={model}
+                selected
+                removable
+                label={removeModelLabel(role.name, model.name)}
+                roving={roving(favoriteModels.length + 1 + index)}
+                onClick={(event) => {
+                  // The square unmounts, so focus steps back first: to the previous square or + Other.
+                  const previous = event.currentTarget.previousElementSibling ?? otherRef.current;
+                  if (previous instanceof HTMLElement) previous.focus();
+                  pickRoleModel(role.id, model.id);
+                }}
+              />
+            ))
+          )}
+        </span>
+      ) : null}
     </span>
   );
 }

@@ -25,6 +25,7 @@ import {
 import {
   ModelIcon,
   OrchestrationTeamModelMenu,
+  scrollRowIntoView,
   useCloseOnFocusOut,
 } from "./OrchestrationTeamModelMenu";
 import { FavoriteModels, modelsById } from "./OrchestrationTeamSquares";
@@ -32,10 +33,6 @@ import { removeRole, renameRole, setRoleEffort, settleRole } from "./orchestrati
 
 const ROLE_NAME_BOX =
   "h-7 w-24 min-w-0 shrink-0 truncate px-1 text-base text-foreground sm:h-6 sm:text-xs";
-
-// Focusing scrolls only the field into view; a new row's squares sit below it.
-const scrollRowIntoView = (node: HTMLInputElement | null) =>
-  node?.closest("[data-team-role]")?.scrollIntoView({ block: "nearest" });
 
 function RoleNameInput(props: {
   role: TeamRole;
@@ -45,6 +42,7 @@ function RoleNameInput(props: {
   return (
     // Reads as plain text until focused, like the sidebar's inline thread rename.
     <input
+      // Focusing scrolls only the field into view; the row's controls may extend past the field.
       ref={props.autoFocus ? scrollRowIntoView : undefined}
       autoFocus={props.autoFocus}
       value={props.role.name}
@@ -164,15 +162,16 @@ export function TeamRoleRow(props: {
   effortTarget: boolean;
 }) {
   const { role } = props;
-  const nameClassName = props.pickStyle === "favorites" ? "max-sm:flex-1" : "max-sm:w-32";
+  const squares = props.pickStyle === "favorites";
+  // Centered on the first row of 48px squares, however many rows the squares wrap to.
+  const nameClassName = squares ? "max-sm:flex-1 sm:mt-3" : "max-sm:w-32";
   return (
     <div
       data-team-role
       // Below sm, the favorite squares take a line of their own under the name.
       className={cn(
         "group/row flex min-w-0 items-center gap-1.5 rounded-md py-1 hover:bg-accent/40",
-        props.pickStyle === "favorites" && "max-sm:flex-wrap",
-        props.pickStyle === "list" && "pointer-coarse:min-h-11",
+        squares ? "max-sm:flex-wrap sm:items-start" : "pointer-coarse:min-h-11",
       )}
     >
       {role.kind === "orchestrator" ? (
@@ -183,15 +182,18 @@ export function TeamRoleRow(props: {
       ) : (
         <RoleNameInput role={role} autoFocus={props.autoFocus} className={nameClassName} />
       )}
-      {props.pickStyle === "list" ? (
-        <ListModelsChip role={role} models={props.models} />
-      ) : (
+      {squares ? (
         <FavoriteModels role={role} models={props.models} favorites={props.favorites} />
+      ) : (
+        <ListModelsChip role={role} models={props.models} />
       )}
       {/* On touch, the gap matches how far Remove's hit box overhangs its icon. */}
       <span
         data-model-picker-effort={props.effortTarget ? "" : undefined}
-        className="ms-auto flex w-26 shrink-0 items-center justify-end gap-0.5 max-sm:w-13 pointer-coarse:w-auto pointer-coarse:gap-3"
+        className={cn(
+          "ms-auto flex w-26 shrink-0 items-center justify-end gap-0.5 max-sm:w-13 pointer-coarse:w-auto pointer-coarse:gap-3",
+          squares && "sm:h-12",
+        )}
       >
         <RoleEffortMenu role={role} />
         {role.kind === "orchestrator" ? (
