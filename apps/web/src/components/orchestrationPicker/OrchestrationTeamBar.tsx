@@ -162,7 +162,7 @@ export function OrchestrationTeamBar() {
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/70 px-3 py-2 sm:flex-nowrap">
       <span className="flex min-w-0 items-center gap-1 max-sm:min-h-8">
-        <TeamIconMenu config={team.draft} />
+        <TeamIconMenu config={team.draft} models={state.models} />
         <Menu modal={false} actionsRef={focusOut.actionsRef}>
           {/* Hidden, not unmounted, while naming so the menu can still hand focus to the field. */}
           <span className={cn("flex min-w-0", naming && "hidden")}>
@@ -198,7 +198,7 @@ export function OrchestrationTeamBar() {
               {state.teams.map((entry) => (
                 <MenuRadioItem key={entry.id} value={entry.id} closeOnClick>
                   <span className="flex min-w-0 items-center gap-1.5">
-                    <TeamIcon {...teamIconOf(entry.draft)} />
+                    <TeamIcon {...teamIconOf(entry.draft, state.models)} />
                     <span className="min-w-0 truncate">{entry.draft.name}</span>
                     {isTeamDirty(entry) ? <DirtyDot label={COPY.unsavedChanges} /> : null}
                     <MenuItemDetail>{roleCountLabel(entry.draft.roles.length)}</MenuItemDetail>

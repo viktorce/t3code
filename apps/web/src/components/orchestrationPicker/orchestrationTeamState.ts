@@ -4,12 +4,14 @@ import { activeOrchestrationTeamSlug } from "../chat/orchestrationTeamStudy";
 import {
   BUILT_IN_TEAMS,
   DEFAULT_FAVORITES,
+  TEAM_MODELS,
   type RoleEffort,
   type Team,
   type TeamConfig,
   type TeamIconId,
   type TeamModel,
   type TeamRole,
+  orchestratorOf,
   teamIconSource,
   teamMenuLabel,
   type UndoKind,
@@ -23,6 +25,8 @@ type Undo = { readonly kind: UndoKind; readonly team: Team; readonly index: numb
 interface TeamState {
   readonly mode: "model" | "team";
   readonly teams: ReadonlyArray<Team>;
+  /** Only grows, so saved teams, drafts, and Undo snapshots always find their models. */
+  readonly models: ReadonlyArray<TeamModel>;
   readonly activeTeamId: string;
   readonly pickStyle: PickStyle;
   readonly favorites: ReadonlyArray<string>;
@@ -31,7 +35,10 @@ interface TeamState {
   /** A role the user just added, so its name field takes focus once on mount. */
   readonly focusRoleId: number | null;
   readonly nextId: number;
-  /** The active team before its last discard or prompt reset, until it is edited, saved, or left. */
+  /**
+   * The active team before its last discard or prompt reset, until it is edited, saved, or left.
+   * A Model-to-Team handoff keeps it and puts the new Orchestrator into it too.
+   */
   readonly undo: Undo | null;
   /** The last deleted team. Edits and closing the picker keep it; Undo, another delete, or reusing its name ends it. */
   readonly deleted: Undo | null;
@@ -54,6 +61,7 @@ const builtInTeams = BUILT_IN_TEAMS.map(({ id, name, prompt, roles }): Team => {
 let state: TeamState = {
   mode: "team",
   teams: builtInTeams,
+  models: TEAM_MODELS,
   activeTeamId: builtInTeams[0]!.id,
   pickStyle: activeOrchestrationTeamSlug === "dropdown" ? "list" : "favorites",
   favorites: DEFAULT_FAVORITES,
@@ -99,7 +107,7 @@ type TeamTrigger = {
   readonly name: string;
   readonly label: string;
   readonly icon: TeamIconId | null;
-  readonly autoModel: TeamModel | null;
+  readonly autoModel: TeamModel;
 };
 
 let trigger: TeamTrigger | null = null;
@@ -108,7 +116,7 @@ let trigger: TeamTrigger | null = null;
 export function getTeamTrigger(): TeamTrigger | null {
   if (state.mode !== "team") return null;
   const { draft } = activeTeam(state);
-  const autoModel = teamIconSource(draft)?.model ?? null;
+  const autoModel = teamIconSource(draft, state.models).model;
   if (
     trigger?.name !== draft.name ||
     trigger.icon !== draft.icon ||
@@ -234,9 +242,30 @@ export function setTeamIcon(icon: TeamIconId | null) {
   editDraft(() => ({ icon }));
 }
 
-export function setPickerMode(mode: TeamState["mode"]) {
+/** Switching to Team with the Model tab's pick makes it the active team's Orchestrator, at once. */
+export function setPickerMode(mode: TeamState["mode"], picked: TeamModel | null = null) {
   // A stale announcement must not replay when the Team view's status line remounts.
-  setState({ mode, status: "" });
+  const switched = { mode, status: "" };
+  if (mode !== "team" || picked === null) {
+    setState(switched);
+    return;
+  }
+  const active = activeTeam(state);
+  const { id } = orchestratorOf(active.draft);
+  const draft = pickedDraft(active, id, picked.id);
+  const { undo } = state;
+  const patched = undo && {
+    ...undo,
+    team: { ...undo.team, draft: pickedDraft(undo.team, id, picked.id) },
+  };
+  updateActive(() => ({ draft }), {
+    ...switched,
+    // An Undo that would restore the same draft is a dead button.
+    undo: patched && JSON.stringify(patched.team.draft) !== JSON.stringify(draft) ? patched : null,
+    models: state.models.some((model) => model.id === picked.id)
+      ? state.models
+      : [...state.models, picked],
+  });
 }
 
 export function setPickStyle(pickStyle: PickStyle) {
@@ -260,11 +289,16 @@ export function addRole() {
   });
 }
 
+const isOrchestrator = (id: number) =>
+  activeTeam(state).draft.roles.some((role) => role.id === id && role.kind === "orchestrator");
+
 export function removeRole(id: number) {
+  if (isOrchestrator(id)) return;
   editDraft((draft) => ({ roles: draft.roles.filter((role) => role.id !== id) }));
 }
 
 export function renameRole(id: number, name: string) {
+  if (isOrchestrator(id)) return;
   editRole(id, () => ({ name }));
 }
 
@@ -276,15 +310,26 @@ export function settleRole(id: number) {
 const toggled = (ids: ReadonlyArray<string>, id: string) =>
   ids.includes(id) ? ids.filter((existing) => existing !== id) : [...ids, id];
 
-export function toggleRoleModel(id: number, modelId: string) {
-  const saved = activeTeam(state).saved.roles.find((role) => role.id === id)?.modelIds;
-  editRole(id, (role) => {
-    const next = toggled(role.modelIds, modelId);
-    // Back at the saved set takes the saved order, so the team reads as unmodified again.
-    const backToSaved =
-      saved?.length === next.length && next.every((entry) => saved.includes(entry));
-    return { modelIds: backToSaved ? saved : next };
-  });
+function pickedDraft(team: Team, id: number, modelId: string): TeamConfig {
+  const saved = team.saved.roles.find((role) => role.id === id)?.modelIds;
+  return {
+    ...team.draft,
+    roles: team.draft.roles.map((role) => {
+      if (role.id !== id) return role;
+      const next = role.kind === "orchestrator" ? [modelId] : toggled(role.modelIds, modelId);
+      // Back at the saved set takes the saved order, so the team reads as unmodified again.
+      const backToSaved =
+        saved?.length === next.length && next.every((entry) => saved.includes(entry));
+      return { ...role, modelIds: backToSaved ? saved : next };
+    }),
+  };
+}
+
+/** Toggles one of a role's models; the Orchestrator always runs exactly one, so a pick replaces it. */
+export function pickRoleModel(id: number, modelId: string) {
+  const current = activeTeam(state).draft.roles.find((role) => role.id === id);
+  if (current?.kind === "orchestrator" && current.modelIds[0] === modelId) return;
+  updateActive((team) => ({ draft: pickedDraft(team, id, modelId) }), SETTLED);
 }
 
 export function setRoleEffort(id: number, effort: RoleEffort) {

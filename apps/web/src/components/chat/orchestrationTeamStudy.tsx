@@ -1,6 +1,8 @@
 import { type ReactNode, useSyncExternalStore } from "react";
 
 import { useComposerHandleContext } from "../../composerHandleContext";
+import type { ProviderInstanceEntry } from "../../providerInstances";
+import type { ModelEsque } from "./providerIconUtils";
 
 type Study = typeof import("../orchestrationPicker/OrchestrationTeamPicker");
 type OrchestrationTeamSlug = "on" | "dropdown";
@@ -84,10 +86,15 @@ function useDevTeamTrigger(docked: boolean) {
  * Dev-only `?orchestrationTeam=` exploration: a Model and Team switch at the top of the docked
  * model picker. Without the flag, or in a side or workflow thread, it renders the picker unchanged.
  */
-function DevTeamFrame({ children }: { children: ReactNode }) {
+function DevTeamFrame(props: {
+  /** The Model tab's pick, which becomes the Orchestrator on a switch to Team. */
+  entry: ProviderInstanceEntry | null;
+  model: ModelEsque | undefined;
+  children: ReactNode;
+}) {
   const loaded = useStudy();
-  if (!loaded) return children;
-  return <loaded.OrchestrationTeamPicker>{children}</loaded.OrchestrationTeamPicker>;
+  if (!loaded) return props.children;
+  return <loaded.OrchestrationTeamPicker {...props} />;
 }
 
 /** Team mode's footer controls, in place of the model's speed and Ultracode controls. */

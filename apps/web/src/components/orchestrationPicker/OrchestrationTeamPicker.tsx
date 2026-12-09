@@ -1,14 +1,18 @@
 import { ArrowLeftIcon, PlusIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
+import type { ProviderInstanceEntry } from "../../providerInstances";
+import type { ModelEsque } from "../chat/providerIconUtils";
 import { Button } from "../ui/button";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
   COPY,
+  orchestratorOf,
   roleCountLabel,
   TEAM_PROMPT_ID,
   TEAM_PROMPT_TOGGLE_ID,
   TEAM_TRIGGER_ID,
+  teamModelOf,
 } from "./orchestrationTeamMock";
 import { findInPopup, OrchestrationTeamBar } from "./OrchestrationTeamBar";
 import { OrchestrationTeamPrompt } from "./OrchestrationTeamPrompt";
@@ -39,8 +43,7 @@ function TeamPanel() {
   const team = activeTeam(state);
   const { draft } = team;
   const favorites = state.frozenFavorites ?? state.favorites;
-  const effortRoleId = (draft.roles.find((role) => role.kind === "orchestrator") ?? draft.roles[0])
-    ?.id;
+  const effortRoleId = orchestratorOf(draft).id;
   return (
     // The model picker's width and height, so switching views or teams never resizes it.
     <div className="flex h-86.5 min-h-0 w-[min(calc(100vw-1rem),34.5rem)] flex-col">
@@ -57,6 +60,7 @@ function TeamPanel() {
               key={`${team.id}:${entry.id}`}
               role={entry}
               pickStyle={state.pickStyle}
+              models={state.models}
               favorites={favorites}
               autoFocus={state.focusRoleId === entry.id}
               effortTarget={entry.id === effortRoleId}
@@ -117,7 +121,11 @@ export function TeamFooterLead() {
 }
 
 /** A Model and Team switch at the top of the composer's model picker. */
-export function OrchestrationTeamPicker({ children }: { children: ReactNode }) {
+export function OrchestrationTeamPicker(props: {
+  entry: ProviderInstanceEntry | null;
+  model: ModelEsque | undefined;
+  children: ReactNode;
+}) {
   const { mode } = useOrchestrationTeam();
   return (
     <>
@@ -128,14 +136,19 @@ export function OrchestrationTeamPicker({ children }: { children: ReactNode }) {
           value={[mode]}
           onValueChange={(next) => {
             const value = next[0];
-            if (value === "model" || value === "team") setPickerMode(value);
+            if (value !== "model" && value !== "team") return;
+            const picked =
+              value === "team" && props.entry && props.model
+                ? teamModelOf(props.entry, props.model)
+                : null;
+            setPickerMode(value, picked);
           }}
         >
           <Toggle value="model">{COPY.modelMode}</Toggle>
           <Toggle value="team">{COPY.teamMode}</Toggle>
         </ToggleGroup>
       </div>
-      {mode === "model" ? children : <TeamPanel />}
+      {mode === "model" ? props.children : <TeamPanel />}
     </>
   );
 }

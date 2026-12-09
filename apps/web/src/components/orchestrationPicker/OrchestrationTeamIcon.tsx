@@ -1,4 +1,4 @@
-import { CheckIcon, UsersRoundIcon } from "lucide-react";
+import { CheckIcon } from "lucide-react";
 import { type KeyboardEvent, useId, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -9,7 +9,6 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   COPY,
-  named,
   TEAM_ICONS,
   type TeamConfig,
   type TeamIconId,
@@ -23,20 +22,12 @@ import { setTeamIcon } from "./orchestrationTeamState";
 
 const GRID_COLUMNS = 6;
 
-function AutoIcon({ autoModel }: { autoModel: TeamModel | null }) {
-  return autoModel ? (
-    <ModelIcon model={autoModel} size="sm" />
-  ) : (
-    <UsersRoundIcon className="size-4 shrink-0" />
-  );
-}
-
 /** The team's chosen glyph, or its Auto icon, in one fixed box so swapping never shifts text. */
-export function TeamIcon(props: { icon: TeamIconId | null; autoModel: TeamModel | null }) {
+export function TeamIcon(props: { icon: TeamIconId | null; autoModel: TeamModel }) {
   const Glyph = TEAM_ICONS.find((entry) => entry.id === props.icon)?.Glyph;
   return (
     <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center">
-      {Glyph ? <Glyph className="size-4" /> : <AutoIcon autoModel={props.autoModel} />}
+      {Glyph ? <Glyph className="size-4" /> : <ModelIcon model={props.autoModel} size="sm" />}
     </span>
   );
 }
@@ -82,14 +73,20 @@ function moveOptionFocus(event: KeyboardEvent<HTMLDivElement>) {
   options[target]?.focus();
 }
 
-export function TeamIconMenu({ config }: { config: TeamConfig }) {
+export function TeamIconMenu({
+  config,
+  models,
+}: {
+  config: TeamConfig;
+  models: ReadonlyArray<TeamModel>;
+}) {
   const [open, setOpen] = useState(false);
   // Roving focus: the last focused option is the one Tab returns to.
   const [focused, setFocused] = useState<number | null>(null);
   const selectedRef = useRef<HTMLButtonElement>(null);
   const headerId = useId();
-  const source = teamIconSource(config);
-  const detail = source ? `${source.model.shortName} · ${named(source.role.name)}` : COPY.noModels;
+  const source = teamIconSource(config, models);
+  const detail = `${source.model.shortName} · ${source.role.name}`;
   const activeLabel = TEAM_ICONS.find((entry) => entry.id === config.icon)?.label ?? COPY.autoIcon;
   const selectedIndex =
     config.icon === null ? 0 : TEAM_ICONS.findIndex((entry) => entry.id === config.icon) + 1;
@@ -135,7 +132,7 @@ export function TeamIconMenu({ config }: { config: TeamConfig }) {
         }
         label={COPY.teamIcon}
       >
-        <TeamIcon {...teamIconOf(config)} />
+        <TeamIcon {...teamIconOf(config, models)} />
       </SharedTooltipTrigger>
       <PopoverPopup
         align="start"
@@ -158,7 +155,7 @@ export function TeamIconMenu({ config }: { config: TeamConfig }) {
               type="button"
               {...optionProps(null, 0, "min-h-8 w-full gap-2 px-2 text-base sm:min-h-7 sm:text-sm")}
             >
-              <AutoIcon autoModel={source?.model ?? null} />
+              <ModelIcon model={source.model} size="sm" />
               <span className="shrink-0">{COPY.autoIcon}</span>
               <span className="ms-auto min-w-0 truncate ps-2 text-secondary-label">{detail}</span>
               <span className="flex w-4 shrink-0 justify-center">

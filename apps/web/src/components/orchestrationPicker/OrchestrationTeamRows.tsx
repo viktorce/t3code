@@ -19,6 +19,7 @@ import {
   removeRoleLabel,
   roleEffortLabel,
   roleModelsLabel,
+  type TeamModel,
   type TeamRole,
 } from "./orchestrationTeamMock";
 import {
@@ -28,6 +29,9 @@ import {
 } from "./OrchestrationTeamModelMenu";
 import { FavoriteModels, modelsById } from "./OrchestrationTeamSquares";
 import { removeRole, renameRole, setRoleEffort, settleRole } from "./orchestrationTeamState";
+
+const ROLE_NAME_BOX =
+  "h-7 w-24 min-w-0 shrink-0 truncate px-1 text-base text-foreground sm:h-6 sm:text-xs";
 
 // Focusing scrolls only the field into view; a new row's squares sit below it.
 const scrollRowIntoView = (node: HTMLInputElement | null) =>
@@ -61,7 +65,8 @@ function RoleNameInput(props: {
       }}
       // 16px text below sm keeps iOS Safari from zooming in on focus.
       className={cn(
-        "h-7 w-24 min-w-0 shrink-0 truncate rounded-sm bg-transparent px-1 text-base text-foreground outline-none placeholder:text-muted-foreground/60 hover:bg-accent/60 focus:bg-background focus:ring-1 focus:ring-inset focus:ring-ring sm:h-6 sm:text-xs",
+        ROLE_NAME_BOX,
+        "rounded-sm bg-transparent outline-none placeholder:text-muted-foreground/60 hover:bg-accent/60 focus:bg-background focus:ring-1 focus:ring-inset focus:ring-ring",
         props.className,
       )}
     />
@@ -113,8 +118,8 @@ function RoleEffortMenu(props: { role: TeamRole }) {
 }
 
 /** One chip per role that opens every model. */
-function ListModelsChip(props: { role: TeamRole }) {
-  const models = modelsById(props.role.modelIds);
+function ListModelsChip(props: { role: TeamRole; models: ReadonlyArray<TeamModel> }) {
+  const models = modelsById(props.models, props.role.modelIds);
   const names = models.map((model) => model.name).join(", ");
   const providers = models
     .filter(
@@ -125,7 +130,7 @@ function ListModelsChip(props: { role: TeamRole }) {
   return (
     <OrchestrationTeamModelMenu
       role={props.role}
-      triggerLabel={roleModelsLabel(props.role.name, names)}
+      triggerLabel={roleModelsLabel(props.role, names)}
       trigger={<ComposerControl size="xs" className="min-w-0 flex-1 justify-start" />}
     >
       {providers.length > 0 ? (
@@ -152,12 +157,14 @@ function ListModelsChip(props: { role: TeamRole }) {
 export function TeamRoleRow(props: {
   role: TeamRole;
   pickStyle: "favorites" | "list";
+  models: ReadonlyArray<TeamModel>;
   favorites: ReadonlyArray<string>;
   autoFocus: boolean;
   /** Where the composer's effort shortcut lands in Team mode. */
   effortTarget: boolean;
 }) {
   const { role } = props;
+  const nameClassName = props.pickStyle === "favorites" ? "max-sm:flex-1" : "max-sm:w-32";
   return (
     <div
       data-team-role
@@ -168,15 +175,18 @@ export function TeamRoleRow(props: {
         props.pickStyle === "list" && "pointer-coarse:min-h-11",
       )}
     >
-      <RoleNameInput
-        role={role}
-        autoFocus={props.autoFocus}
-        className={props.pickStyle === "favorites" ? "max-sm:flex-1" : "max-sm:w-32"}
-      />
-      {props.pickStyle === "list" ? (
-        <ListModelsChip role={role} />
+      {role.kind === "orchestrator" ? (
+        // A fixed role: its name lines up with the fields but cannot be edited.
+        <span className={cn(ROLE_NAME_BOX, "leading-7 sm:leading-6", nameClassName)}>
+          {role.name}
+        </span>
       ) : (
-        <FavoriteModels role={role} favorites={props.favorites} />
+        <RoleNameInput role={role} autoFocus={props.autoFocus} className={nameClassName} />
+      )}
+      {props.pickStyle === "list" ? (
+        <ListModelsChip role={role} models={props.models} />
+      ) : (
+        <FavoriteModels role={role} models={props.models} favorites={props.favorites} />
       )}
       {/* On touch, the gap matches how far Remove's hit box overhangs its icon. */}
       <span

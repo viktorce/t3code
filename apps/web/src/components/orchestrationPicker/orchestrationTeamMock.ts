@@ -1,5 +1,11 @@
 /* oxlint-disable t3code/no-untranslated-copy -- dev-only UI exploration; its copy never ships */
 import { ProviderDriverKind } from "@t3tools/contracts";
+import type { ProviderInstanceEntry } from "../../providerInstances";
+import {
+  getDisplayModelName,
+  getTriggerDisplayModelName,
+  type ModelEsque,
+} from "../chat/providerIconUtils";
 import {
   BotIcon,
   BugIcon,
@@ -29,6 +35,8 @@ export interface TeamModel {
   readonly shortName: string;
   readonly driverKind: ProviderDriverKind;
   readonly providerName: string;
+  readonly acpRegistryAgentId?: string | undefined;
+  readonly acpRegistryIconUrl?: string | undefined;
 }
 
 export interface TeamRole {
@@ -85,8 +93,6 @@ const antigravity = {
 const claude = { driverKind: ProviderDriverKind.make("claudeAgent"), providerName: "Claude" };
 const codex = { driverKind: ProviderDriverKind.make("codex"), providerName: "Codex" };
 
-export const PROVIDER_NAMES = ["Antigravity", "Claude", "Codex"] as const;
-
 export const TEAM_MODELS: ReadonlyArray<TeamModel> = [
   { id: "neon", name: "Gemini 4 Neon", shortName: "Neon", ...antigravity },
   { id: "fable", name: "Fable 5.2", shortName: "Fable", ...claude },
@@ -100,17 +106,56 @@ export const TEAM_MODELS: ReadonlyArray<TeamModel> = [
 
 export const DEFAULT_FAVORITES: ReadonlyArray<string> = ["neon", "fable", "opus", "sol", "haiku"];
 
-/** The model behind an Auto team icon: the Orchestrator's first model, else any staffed role's. */
-export function teamIconSource(config: TeamConfig) {
-  const staffed = config.roles.filter((role) => role.modelIds.length > 0);
-  const role = staffed.find((entry) => entry.kind === "orchestrator") ?? staffed[0];
-  const model = TEAM_MODELS.find((entry) => entry.id === role?.modelIds[0]);
-  return role && model ? { role, model } : null;
+/** One caption word: the first that is not a provider prefix, a version, or a family like GPT-5.4. */
+function captionWord(name: string) {
+  const words = name
+    .trim()
+    .split(/\s+/)
+    .filter((word) => !word.endsWith(":"));
+  // A slug like openai/gpt-5.4-codex keeps its words between hyphens, after any namespace.
+  const parts = words.length === 1 ? words[0]!.replace(/^.*\//, "").split("-") : words;
+  return (
+    parts.find((word) => !/^(v?\d|(claude|gemini|gpt|grok|muse)(-[\d.]+)?$)/i.test(word)) ??
+    words[0] ??
+    name
+  );
 }
 
-export const teamIconOf = (config: TeamConfig) => ({
+/** The Model tab's pick as a team model: a stock one when names match, else a new catalog entry. */
+export function teamModelOf(entry: ProviderInstanceEntry, picked: ModelEsque): TeamModel {
+  const name = getDisplayModelName(picked);
+  const triggerName = getTriggerDisplayModelName(picked, entry.driverKind);
+  return (
+    TEAM_MODELS.find(
+      (model) =>
+        model.driverKind === entry.driverKind &&
+        (model.name === name || model.name === triggerName),
+    ) ?? {
+      id: `${entry.instanceId}:${picked.slug}`,
+      name,
+      shortName: captionWord(triggerName),
+      driverKind: entry.driverKind,
+      providerName: entry.displayName,
+      acpRegistryAgentId: entry.acpRegistryAgentId,
+      acpRegistryIconUrl: entry.acpRegistryIconUrl,
+    }
+  );
+}
+
+/** Every team has exactly one Orchestrator. */
+export const orchestratorOf = (config: TeamConfig) =>
+  config.roles.find((role) => role.kind === "orchestrator")!;
+
+/** The model behind an Auto team icon: the Orchestrator's. */
+export function teamIconSource(config: TeamConfig, models: ReadonlyArray<TeamModel>) {
+  const role = orchestratorOf(config);
+  const model = models.find((entry) => entry.id === role.modelIds[0])!;
+  return { role, model };
+}
+
+export const teamIconOf = (config: TeamConfig, models: ReadonlyArray<TeamModel>) => ({
   icon: config.icon,
-  autoModel: teamIconSource(config)?.model ?? null,
+  autoModel: teamIconSource(config, models).model,
 });
 
 type StockRole = Omit<TeamRole, "id">;
@@ -196,7 +241,6 @@ export const COPY = {
   teamPromptPlaceholder: "Say who does what, in a sentence or two.",
   teamIcon: "Team icon",
   autoIcon: "Auto",
-  noModels: "No models yet",
   backToRoles: "Back to roles",
   resetToDefault: "Reset to default",
   pickStyle: "How to pick models",
@@ -238,18 +282,24 @@ export const restoredStatus = (kind: UndoKind, name: string) =>
 
 export const roleCountLabel = (count: number) => (count === 1 ? "1 role" : `${count} roles`);
 
-export const named = (roleName: string) => roleName || COPY.untitledRole;
+const named = (roleName: string) => roleName || COPY.untitledRole;
 export const removeRoleLabel = (roleName: string) => `Remove ${named(roleName)}`;
-export const roleSquaresLabel = (roleName: string) => `${named(roleName)} models`;
-export const roleModelsLabel = (roleName: string, modelNames: string) =>
-  `${named(roleName)} models: ${modelNames || COPY.chooseModels}`;
+export const roleSquaresLabel = (role: TeamRole) =>
+  `${named(role.name)} ${role.kind === "orchestrator" ? "model" : "models"}`;
+export const roleModelsLabel = (role: TeamRole, modelNames: string) =>
+  `${roleSquaresLabel(role)}: ${modelNames || COPY.chooseModels}`;
 export const roleEffortLabel = (roleName: string, effort: string) =>
   `${named(roleName)} effort: ${effort}`;
 export const toggleModelLabel = (roleName: string, modelName: string) =>
   `${modelName} for ${named(roleName)}`;
 export const removeModelLabel = (roleName: string, modelName: string) =>
   `Remove ${modelName} from ${named(roleName)}`;
-export const addOtherModelLabel = (roleName: string) => `Add another model to ${named(roleName)}`;
+export const otherModelLabel = (role: TeamRole) =>
+  role.kind === "orchestrator"
+    ? `Choose another model for ${named(role.name)}`
+    : `Add another model to ${named(role.name)}`;
+export const changeOtherModelLabel = (roleName: string, modelName: string) =>
+  `${modelName} for ${named(roleName)}, choose another model`;
 export const teamIconLabel = (iconLabel: string) => `${COPY.teamIcon}: ${iconLabel}`;
 export const switchTeamLabel = (teamName: string) => `Switch team: ${teamName}`;
 export const teamMenuLabel = (teamName: string) => `${COPY.team}: ${teamName}`;
