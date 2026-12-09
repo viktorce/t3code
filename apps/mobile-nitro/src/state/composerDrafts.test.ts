@@ -2,7 +2,9 @@ import { EnvironmentId, MessageId, ThreadId, TurnItemId } from "@t3tools/contrac
 import {
   formatComposerContextReference,
   responseContextRecord,
+  threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
+import { AtomRegistry } from "effect/reactivity";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 const files = vi.hoisted(() => ({
@@ -17,9 +19,12 @@ vi.mock("../platform/native.ts", () => ({
     },
   }),
 }));
+vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
 import {
+  addComposerDraftRecord,
   clearComposerDraft,
+  composerDraftContext,
   finishComposerDraftReply,
   readComposerDraft,
   restoreComposerDraftReply,
@@ -44,8 +49,29 @@ const reply = (messageId: string) =>
     subagents: [],
   });
 
+const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+
 afterEach(() => {
   vi.useRealTimers();
+});
+
+it("sends the renamed thread's record for a chip written before the rename", () => {
+  const before = threadContextRecord(ref, "Old title");
+  addComposerDraftRecord("renamed", before);
+  const text = `see ${formatComposerContextReference(before)}`;
+
+  const after = threadContextRecord(ref, "New title");
+  addComposerDraftRecord("renamed", after);
+
+  expect(composerDraftContext("renamed", text)).toEqual([after]);
+});
+
+it("does not send a record whose chip sits inside a fenced code block", () => {
+  const record = threadContextRecord(ref, "Title");
+  addComposerDraftRecord("fenced", record);
+  const text = `\`\`\`\n${formatComposerContextReference(record)}\n\`\`\``;
+
+  expect(composerDraftContext("fenced", text)).toEqual([]);
 });
 
 it("keeps a pending reply through a cleared draft and puts back one a failed send carried", () => {
