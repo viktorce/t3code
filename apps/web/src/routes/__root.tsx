@@ -12,7 +12,7 @@ import {
 } from "@tanstack/react-router";
 import { msg, T, useGT, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
@@ -41,6 +41,8 @@ import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoo
 import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
 import { ChatGptWelcomeCoordinator } from "../components/settings/ChatGptWelcomeCoordinator";
 import { ThemeEditorHost } from "../components/settings/ThemeEditorHost";
+import { ClearProjectTheme, ProjectThemeSync } from "../components/ProjectThemeSync";
+import { setActiveProjectThemeContext } from "../hooks/projectThemeStore";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { Button } from "../components/ui/button";
 import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
@@ -170,17 +172,31 @@ function RootRouteBranch() {
   const hostedPromptLinkLanding = useHostedPromptLinkLanding(
     authGateState.status === "hosted-static",
   );
+  const isWelcome = pathname === "/welcome";
+  const rootBranch: "outlet" | "hosted-link" | "welcome" | "app" = isShellLessPage(pathname)
+    ? "outlet"
+    : hostedPromptLinkLanding !== null
+      ? "hosted-link"
+      : authGateState.status !== "authenticated" && authGateState.status !== "hosted-static"
+        ? "outlet"
+        : isWelcome
+          ? "welcome"
+          : "app";
 
-  if (isShellLessPage(pathname)) return <Outlet />;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Clears any provisional project override on non-app root branches before paint.
+  useLayoutEffect(() => {
+    if (rootBranch !== "app") {
+      setActiveProjectThemeContext(null, undefined, { preserveBootHint: true });
+    }
+  }, [rootBranch]);
 
-  // Handle links before onboarding redirects lose them.
-  if (hostedPromptLinkLanding !== null) {
-    return hostedPromptLinkLanding;
+  if (rootBranch === "outlet") {
+    return <Outlet />;
   }
 
-  const isWelcome = pathname === "/welcome";
-  if (authGateState.status !== "authenticated" && authGateState.status !== "hosted-static") {
-    return <Outlet />;
+  // Handle links before onboarding redirects lose them.
+  if (rootBranch === "hosted-link") {
+    return hostedPromptLinkLanding;
   }
 
   // Settings can reopen /welcome mid-session, so it mounts everything the app does except the
@@ -239,6 +255,7 @@ function RootRouteBranch() {
           enabled={primaryEnvironmentAuthenticated}
           hostedStatic={authGateState.status === "hosted-static"}
         >
+          <ProjectThemeSync />
           {appHosts}
           {primaryEnvironmentAuthenticated ? (
             <EventRouter skipInitialBootstrapNavigation={returningFromWelcome} />
@@ -265,6 +282,7 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
 
   return (
     <StandalonePage>
+      <ClearProjectTheme />
       <StandalonePageHeader title={gt`Something went wrong.`} description={message} />
 
       <div className="mt-5 flex flex-wrap gap-2">

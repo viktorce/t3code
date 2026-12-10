@@ -1,19 +1,27 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  resolveProjectThemeKeysForProject,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { isElectron } from "../env";
 import { NoProjectsHero } from "../components/NoProjectsHero";
-import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
+import { selectMostRecentLandingProject } from "../components/Sidebar.logic";
 import { Button } from "../components/ui/button";
 import { HostedEmptyState } from "../components/HostedEmptyState";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { readProjectThemes, setLaunchProjectThemeHint } from "../hooks/projectThemeStore";
+import { getClientSettings } from "../hooks/useSettings";
+import { matchedProjectThemeStorageKey } from "../projectThemes";
+import { ClearProjectTheme } from "../components/ProjectThemeSync";
 import {
   readProject,
   useAllEnvironmentShellsBootstrapped,
@@ -28,7 +36,14 @@ function ChatIndexRouteView() {
 
   if (authGateState.status === "hosted-static") {
     if (!isReady) return null;
-    if (environments.length === 0) return <HostedEmptyState />;
+    if (environments.length === 0) {
+      return (
+        <>
+          <ClearProjectTheme />
+          <HostedEmptyState />
+        </>
+      );
+    }
   }
 
   return <IndexDraftLanding />;
@@ -45,24 +60,34 @@ function IndexDraftLanding() {
   const startedAttemptRef = useRef<number | null>(null);
   const [startState, setStartState] = useState({ failed: false, retryRequest: 0 });
 
-  const mostRecentProject =
-    sortScopedProjectsForSidebar(
-      projects.filter((project) => project.archivedAt == null),
-      threads,
-      "updated_at",
-    )[0] ?? null;
+  const mostRecentProject = selectMostRecentLandingProject(projects, threads);
   const attempt = startState.retryRequest;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and keeps the `/` cold-boot hint synced
   useEffect(() => {
+    if (mostRecentProject === null) {
+      if (bootstrapped) setLaunchProjectThemeHint(null);
+      return;
+    }
     // Starting a draft after the user has left would replace the page they picked.
-    if (mostRecentProject === null || startedAttemptRef.current === attempt || !isStillOnIndex()) {
+    if (startedAttemptRef.current === attempt || !isStillOnIndex()) {
       return;
     }
     const projectRef = scopeProjectRef(mostRecentProject.environmentId, mostRecentProject.id);
     if (readProject(projectRef) === null) {
       return;
     }
+    const projectThemes = readProjectThemes();
+    const landingKeys = resolveProjectThemeKeysForProject(
+      mostRecentProject,
+      projects,
+      selectProjectGroupingSettings(getClientSettings()),
+    );
+    const launchKey =
+      Object.keys(projectThemes).length === 0
+        ? null
+        : (matchedProjectThemeStorageKey(projectThemes, landingKeys) ?? landingKeys[0] ?? null);
+    setLaunchProjectThemeHint(launchKey);
     startedAttemptRef.current = attempt;
     void handleNewThread(projectRef, { replace: true })
       .then((opened) => {
@@ -73,22 +98,31 @@ function IndexDraftLanding() {
       .catch(() => {
         setStartState((state) => ({ ...state, failed: true }));
       });
-  }, [attempt, handleNewThread, mostRecentProject]);
+  }, [attempt, bootstrapped, handleNewThread, mostRecentProject, projects]);
 
-  if (mostRecentProject !== null) {
-    return startState.failed ? (
-      <DraftStartError
-        onRetry={() => {
-          setStartState((state) => ({
-            failed: false,
-            retryRequest: state.retryRequest + 1,
-          }));
-        }}
-      />
-    ) : null;
-  }
   // A pending environment cannot prove the workspace is empty.
-  return bootstrapped ? <NoProjectsHero /> : null;
+  const terminalView =
+    mostRecentProject !== null ? (
+      startState.failed ? (
+        <DraftStartError
+          onRetry={() => {
+            setStartState((state) => ({
+              failed: false,
+              retryRequest: state.retryRequest + 1,
+            }));
+          }}
+        />
+      ) : null
+    ) : bootstrapped ? (
+      <NoProjectsHero />
+    ) : null;
+
+  return terminalView ? (
+    <>
+      <ClearProjectTheme />
+      {terminalView}
+    </>
+  ) : null;
 }
 
 function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {

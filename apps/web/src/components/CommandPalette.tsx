@@ -272,7 +272,13 @@ import {
   useCommandPaletteThreadItems,
 } from "./CommandPaletteThreadItems";
 import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
-import { useCommandPaletteThemeItems } from "./CommandPaletteThemeItems";
+import {
+  APPEARANCE_GROUP,
+  PROJECT_THEMES_GROUP,
+  THEMES_GROUP,
+  THEMES_PROJECT_RECOVERY_GROUP,
+  useCommandPaletteThemeItems,
+} from "./CommandPaletteThemeItems";
 import {
   PORT_FORWARD_GROUP_PREFIX,
   useCommandPalettePortForwardItem,
@@ -307,6 +313,9 @@ import { readPullRequestListPreferences } from "~/components/pullRequest/pullReq
 import { readIssueListPreferences } from "~/components/issue/issueListPreferences";
 import { IssueGlyph } from "~/components/issue/issuePresentation";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
+import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
+import { findProjectGroupByRef } from "../hooks/useProjectThemeState";
+import { useShownThreadProjectRef } from "../hooks/useShownThreadProjectRef";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
@@ -602,7 +611,6 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadProjection =
     useQuietThreadProjection(activeThreadRefForSubagents)?.projection ?? null;
   const activeDescendantSubagentShells = useDescendantSubagentShells(activeThreadRefForSubagents);
-  const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
     query: deferredQuery,
@@ -719,6 +727,11 @@ function OpenCommandPaletteDialog(props: {
   const [isRemoteProjectCloning, setIsRemoteProjectCloning] = useState(false);
   const { environmentLabelById, projectEnvironmentLocationById } = useEnvironmentLookups();
   const projectGroups = useSortedProjectGroups(environmentLabelById);
+  const { shownTarget } = useShownThreadRouteTarget();
+  const { projectRef: shownProjectRef } = useShownThreadProjectRef(shownTarget);
+  const shownProjectGroup = findProjectGroupByRef(projectGroups, shownProjectRef);
+  const { changeThemeItem, changeProjectThemeItem, changeAppearanceItem, themeEditorItem } =
+    useCommandPaletteThemeItems({ shownProjectGroup, shownProjectRef });
   const contextualProjectRef = resolveThreadActionProjectRef({
     activeDraftThread,
     activeThread: activeThread ?? undefined,
@@ -1885,6 +1898,9 @@ function OpenCommandPaletteDialog(props: {
   }
 
   actionItems.push(changeThemeItem);
+  if (changeProjectThemeItem) {
+    actionItems.push(changeProjectThemeItem);
+  }
   actionItems.push(changeAppearanceItem);
 
   actionItems.push(themeEditorItem);
@@ -2048,6 +2064,7 @@ function OpenCommandPaletteDialog(props: {
       searchTerms: [
         "project",
         "settings",
+        "theme",
         "name",
         "icon",
         "scripts",
@@ -2073,34 +2090,41 @@ function OpenCommandPaletteDialog(props: {
   const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
-  const activeGroups =
-    addProjectEnvironmentId !== null &&
-    currentView !== null &&
-    currentView.groups[0]?.value === sourceSelectionViewValue
-      ? buildAddProjectSourceGroups(
-          addProjectEnvironmentId,
-          buildPaletteRemoteSourceReadiness(sourceControlDiscovery.data, messages),
-        )
-      : currentView?.groups[0]?.value === ADD_PROJECT_ENTRY_GROUP
-        ? addProjectEntryGroups()
-        : currentView?.groups[0]?.value === "environments"
-          ? addProjectEnvironmentGroups
-          : currentView?.groups[0]?.value === NEW_THREAD_IN_GROUP
-            ? [
-                {
-                  value: NEW_THREAD_IN_GROUP,
-                  label: gt`Projects`,
-                  // Every project archived and no "No project" home leaves only adding one.
-                  items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],
-                },
-              ]
-            : currentView?.groups[0]?.value.startsWith(PORT_FORWARD_GROUP_PREFIX) && portForwardItem
-              ? portForwardItem.groups
-              : currentView?.groups[0]?.value === "themes"
-                ? changeThemeItem.groups
-                : currentView?.groups[0]?.value === "appearance"
-                  ? changeAppearanceItem.groups
-                  : (currentView?.groups ?? rootGroups);
+  const resolveActiveGroups = () => {
+    const firstGroupValue = currentView?.groups[0]?.value;
+    if (
+      addProjectEnvironmentId !== null &&
+      currentView !== null &&
+      firstGroupValue === sourceSelectionViewValue
+    ) {
+      return buildAddProjectSourceGroups(
+        addProjectEnvironmentId,
+        buildPaletteRemoteSourceReadiness(sourceControlDiscovery.data, messages),
+      );
+    }
+    if (firstGroupValue === ADD_PROJECT_ENTRY_GROUP) return addProjectEntryGroups();
+    if (firstGroupValue === "environments") return addProjectEnvironmentGroups;
+    if (firstGroupValue === NEW_THREAD_IN_GROUP) {
+      return [
+        {
+          value: NEW_THREAD_IN_GROUP,
+          label: gt`Projects`,
+          // Every project archived and no "No project" home leaves only adding one.
+          items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],
+        },
+      ];
+    }
+    if (firstGroupValue?.startsWith(PORT_FORWARD_GROUP_PREFIX) && portForwardItem) {
+      return portForwardItem.groups;
+    }
+    if (firstGroupValue === PROJECT_THEMES_GROUP) return changeProjectThemeItem?.groups ?? [];
+    if (firstGroupValue === THEMES_GROUP || firstGroupValue === THEMES_PROJECT_RECOVERY_GROUP) {
+      return changeThemeItem.groups;
+    }
+    if (firstGroupValue === APPEARANCE_GROUP) return changeAppearanceItem.groups;
+    return currentView?.groups ?? rootGroups;
+  };
+  const activeGroups = resolveActiveGroups();
 
   const isLinkedThreadSearch =
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;

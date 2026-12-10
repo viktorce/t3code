@@ -1,6 +1,8 @@
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { themeServerSettingsAtom } from "../state/server";
+import { STOCK_THEME_LABEL } from "../projectThemes";
+import { notifyGlobalThemeMasked } from "../projectThemeToasts";
 import { getThemeDefinition, singleAppearanceOf, subscribeToCustomThemes } from "../themePalette";
 import { getThemeSnapshot, setAppearanceMode, setTheme } from "./useTheme";
 
@@ -77,7 +79,13 @@ function adoptDefaultTheme(): void {
   if (generation === null) return;
   if (definition === null) {
     // The stock theme keeps the client's own light, dark, or system mode.
-    if (setTheme(getThemeSnapshot().appearanceMode)) writeAppliedGeneration(storageKey, generation);
+    if (setTheme(getThemeSnapshot().appearanceMode)) {
+      writeAppliedGeneration(storageKey, generation);
+      notifyGlobalThemeMasked({
+        id: `default-theme-masked:${generation}`,
+        newGlobalLabel: STOCK_THEME_LABEL,
+      });
+    }
     return;
   }
 
@@ -87,6 +95,10 @@ function adoptDefaultTheme(): void {
   // Only record adoption after both writes succeed, so an appearance failure remains retryable.
   if (half !== null && themeSetsOwnMode(settings) && !setAppearanceMode(half)) return;
   writeAppliedGeneration(storageKey, generation);
+  notifyGlobalThemeMasked({
+    id: `default-theme-masked:${generation}`,
+    newGlobalLabel: definition.label,
+  });
 }
 
 /** Like the theme, the environment's mode applies once per set, then local choices win. */

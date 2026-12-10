@@ -1,13 +1,21 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  derivePhysicalProjectKey,
+  resolveProjectThemeKeysForProject,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { useRouter } from "@tanstack/react-router";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ScopedProjectRef } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
 import { useComposerDraftStore } from "../composerDraftStore";
+import { clearRemovedProjectThemeKey } from "./projectThemeStore";
+import { getClientSettings } from "./useSettings";
+import { notifyThemeSaveFailure } from "../projectThemeToasts";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { releaseProjectDraftUploads } from "../lib/composerDraftUploads";
-import { waitForProjectRemoval } from "../state/entities";
+import { readProject, readProjects, waitForProjectRemoval } from "../state/entities";
 import { projectEnvironment } from "../state/projects";
 import { useAtomCommand } from "../state/use-atom-command";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
@@ -18,6 +26,19 @@ export function useRemoveClonedProject() {
   const deleteProject = useAtomCommand(projectEnvironment.delete, { reportFailure: false });
 
   return async (projectRef: ScopedProjectRef) => {
+    const projectBeforeRemoval = readProject(projectRef);
+    const removedPhysicalKey =
+      projectBeforeRemoval && !projectBeforeRemoval.isScratch
+        ? derivePhysicalProjectKey(projectBeforeRemoval)
+        : null;
+    const survivingSiblingKeys =
+      projectBeforeRemoval && removedPhysicalKey
+        ? resolveProjectThemeKeysForProject(
+            projectBeforeRemoval,
+            readProjects(),
+            selectProjectGroupingSettings(getClientSettings()),
+          ).filter((key) => key !== removedPhysicalKey)
+        : [];
     const draftStore = useComposerDraftStore.getState();
     const result = await deleteProject({
       environmentId: projectRef.environmentId,
@@ -48,6 +69,12 @@ export function useRemoveClonedProject() {
     const projectDraft = draftStore.getDraftThreadByProjectRef(projectRef);
     if (projectDraft) draftStore.clearDraftThread(projectDraft.draftId);
     draftStore.clearProjectDraftThreadId(projectRef);
+    if (
+      removedPhysicalKey &&
+      !clearRemovedProjectThemeKey(removedPhysicalKey, survivingSiblingKeys)
+    ) {
+      notifyThemeSaveFailure();
+    }
     if (viewingThisProject) void router.navigate({ to: "/", replace: true });
     return true;
   };

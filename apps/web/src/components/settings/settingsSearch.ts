@@ -339,6 +339,12 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "project-theme",
+    title: msg("Project theme"),
+    to: "/settings/projects",
+    searchTerms: [msg("project theme appearance colors palette override local")],
+  },
+  {
     id: "default-model",
     title: msg("Default model"),
     to: "/settings/threads",

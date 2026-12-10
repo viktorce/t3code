@@ -3,6 +3,7 @@ import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools
 import type { Thread } from "../types";
 import { makeThreadFixture } from "../test-fixtures";
 import {
+  buildNestedSearchItems,
   buildProjectActionItems,
   buildThreadActionItems,
   filterCommandPaletteGroups,
@@ -370,5 +371,53 @@ describe("command palette search return", () => {
     state = reduceCommandPaletteSearchState(state, { type: "back" });
     expect(state.query).toBe(">new thread");
     expect(state.views).toHaveLength(0);
+  });
+
+  it("omits groups marked excludeFromNestedSearch from flattened submenu search", () => {
+    const nested = buildNestedSearchItems(
+      [
+        {
+          kind: "submenu",
+          value: "action:change-theme",
+          title: "Change theme",
+          searchTerms: ["change theme"],
+          icon: null,
+          addonIcon: null,
+          groups: [
+            {
+              value: "themes-project-recovery",
+              label: "Demo",
+              excludeFromNestedSearch: true,
+              items: [
+                {
+                  kind: "action",
+                  value: "theme:clear-project-override",
+                  title: "Use global theme in Demo",
+                  searchTerms: ["global"],
+                  icon: null,
+                  run: async () => undefined,
+                },
+              ],
+            },
+            {
+              value: "themes",
+              label: "Change theme",
+              items: [
+                {
+                  kind: "action",
+                  value: "theme:palette:ocean",
+                  title: "Ocean",
+                  searchTerms: ["ocean"],
+                  icon: null,
+                  run: async () => undefined,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      "ocean",
+    );
+    expect(nested.map((item) => item.value)).toEqual(["theme:palette:ocean"]);
   });
 });

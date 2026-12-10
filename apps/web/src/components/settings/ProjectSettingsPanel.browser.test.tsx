@@ -136,6 +136,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
+import { clearAllProjectThemes, readProjectThemes } from "../../hooks/projectThemeStore";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { ProjectsSettings } from "./ProjectsSettings";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
@@ -577,5 +578,37 @@ describe("project settings scope", () => {
     await vi.waitFor(() =>
       expect(screen.router.state.location.search).toEqual({ project: key, machine: primaryId }),
     );
+  });
+
+  it("searches, applies, and resets a project theme override across all grouped checkouts", async () => {
+    setup();
+    using _cleanup = {
+      [Symbol.dispose]() {
+        clearAllProjectThemes();
+      },
+    };
+    clearAllProjectThemes();
+    await using _screen = await mountPanel();
+
+    const trigger = page.getByRole("combobox", { name: "Project theme" });
+    await expect.element(trigger).toHaveTextContent("Global default");
+
+    await userEvent.click(trigger);
+    const searchInput = page.getByPlaceholder("Search themes...");
+    await userEvent.type(searchInput, "Ocean");
+    await userEvent.click(page.getByRole("option", { name: /Ocean/ }));
+
+    await expect.element(trigger).toHaveTextContent("Ocean");
+    expect(readProjectThemes()).toEqual({
+      [`${primaryId}:/work/primary`]: { themeId: "ocean", label: "Ocean" },
+      [`${remoteId}:/work/remote`]: { themeId: "ocean", label: "Ocean" },
+    });
+
+    const resetButton = page.getByRole("button", {
+      name: "Reset project theme to global default",
+    });
+    await userEvent.click(resetButton);
+    await expect.element(trigger).toHaveTextContent("Global default");
+    expect(readProjectThemes()).toEqual({});
   });
 });

@@ -17750,7 +17750,6 @@
   "c92657bb7f2293ff": "Needs approval",
   "f1e5c1be1ac92361": "Approve",
   "fcb5f3c4d4753326": "This connection cannot approve commands. Use a client that can use the terminal.",
-  "8e312c92e9aaa529": "Choose a project to manage its name, icon, checkouts and actions.",
   "067beea7d8f6e2c9": "Show all environments",
   "eb576a5feda7b535": "Open",
   "e134599f9e75ef5e": "Accent color hue",
@@ -20272,7 +20271,6 @@
   "26e72b087b08e2e9": "Remove theme",
   "f1e050b52ceeca5b": "Use the first variants for light and dark",
   "b964f298bb5a040b": "Use for both light and dark",
-  "2c720fa3093b1a00": "Couldn’t save theme selection",
   "92e7ba839f4303ed": "Couldn’t remove theme",
   "6f51c824d48f2358": "Appearance mode",
   "51a0a7b4979ebaaf": "Follow the system appearance",
@@ -22904,5 +22902,124 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "11ecede12525e20e": [["project"], " set to ", ["theme"]],
+  "bf1427b5aee8e3f6": "Applies when T3 Code is in dark mode.",
+  "15326bb51b74da39": "Applies when T3 Code is in light mode.",
+  "0dcdc7bca426f189": [["project"], " reset to global theme"],
+  "a0cb4671bb37e2ae": ["Global theme set to ", ["theme"]],
+  "caa825d5c5a63bfa": [["project"], " still uses ", ["theme"], "."],
+  "84b5272e1028033b": ["This project still uses ", ["theme"], "."],
+  "e4c046bed12587c9": ["Use global theme in ", ["project"]],
+  "7b320917ef3f01b3": "Use global theme",
+  "18c8e7075a65b8e9": ["Showing ", ["projectTheme"], " · Global: ", ["theme"]],
+  "eb3fdf0a0d0db715": "Change project theme",
+  "c9617ab259fda209": "Global default",
+  "6e74b9cd385c3939": "Global",
+  "47f4af6a403279cb": "Saved",
+  "d72b6402725bb9b5": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "uses",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    ". Changes here apply to projects using the global theme."
+  ],
+  "0c9a94ea5b1ae97b": [
+    "In dark mode,",
+    " ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "uses",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "instead of your global theme."
+  ],
+  "c5d86c06a3d2b8c4": [
+    "In light mode,",
+    " ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "uses",
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "instead of your global theme."
+  ],
+  "ade88c2841e5a424": "Project settings",
+  "4ccfd48747a97650": "Use global theme",
+  "30bc625b0f991ee2": [["label"], " (unavailable)"],
+  "dbcee64bfe419f6e": "Reset project theme to global default",
+  "f80abd824b611527": "Project theme",
+  "62f9fefafef61969": "Search themes",
+  "a403eb7afe97b2bf": "Saved for dark mode. Using your global theme while T3 Code is in light mode.",
+  "1c64b44d7af817d0": "Saved for light mode. Using your global theme while T3 Code is in dark mode.",
+  "ede2514523bac345": "Applies to threads without a project. Saved on this device.",
+  "7ce9c6d71e3ed47d": "Applies to all checkouts in this project group when you open their threads. Saved on this device.",
+  "01703a138aba19dc": "Applied while you're in this project's threads. Saved on this device.",
+  "2715a9cabe5287a0": "Applies when you open this project's threads. Saved on this device.",
+  "02b7354584b4cc00": "No themes found.",
+  "537205de7369bad0": "Choose a project to manage its name, icon, theme, checkouts and actions.",
+  "79c297e364344af7": "Project themes",
+  "bad637bfe11b4329": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 project will switch back to your global theme.",
+        "other": [["count"], " projects will switch back to your global theme."]
+      }
+    ]
+  ],
+  "a9bdc9f083f64cc1": "project theme appearance colors palette override local",
+  "896015cf38061615": ["Was ", ["theme"], "."],
+  "6fc57c87876fed52": [
+    "Saved theme “",
+    ["label"],
+    "” isn't available on this device. Using your global theme until it's installed or changed."
+  ],
+  "6b43a5dcd5d45f84": ["Use global theme (", ["theme"], ")"]
 }

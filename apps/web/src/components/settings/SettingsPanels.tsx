@@ -57,6 +57,12 @@ import { TraitsPicker } from "../chat/TraitsPicker";
 import { isElectron } from "../../env";
 import { buildHostedChannelSelectionUrl, type HostedAppChannel } from "../../hostedPairing";
 import {
+  clearAllProjectThemes,
+  readProjectThemes,
+  replaceProjectThemeMap,
+  useProjectThemes,
+} from "../../hooks/projectThemeStore";
+import {
   readAppearanceModePreference,
   readThemeHalves,
   readThemePreference,
@@ -500,6 +506,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     clearThemeHalves,
     themeHalves,
   } = useTheme();
+  const projectThemes = useProjectThemes();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
 
@@ -514,6 +521,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(theme !== "system" ? [gt`Theme`] : []),
     ...(!followSystem ? [gt`Follow system`] : []),
     ...(themeHalves !== null ? [gt`Theme mix`] : []),
+    ...(Object.keys(projectThemes).length > 0 ? [gt`Project themes`] : []),
     ...(settings.appearanceContrast !== DEFAULT_UNIFIED_SETTINGS.appearanceContrast
       ? [gt`Contrast`]
       : []),
@@ -691,8 +699,10 @@ export function useSettingsRestore(onRestored?: () => void) {
       previousTheme = readThemePreference();
     } catch {}
     const liveHalves = readThemeHalves();
+    const previousProjectThemes = readProjectThemes();
     const needsThemeReset = previousTheme !== "system";
     const needsMixReset = liveHalves !== null;
+    const needsProjectThemesReset = Object.keys(previousProjectThemes).length > 0;
     const needsFollowSystemReset = readAppearanceModePreference(previousTheme) !== "system";
     const notifyThemeRestoreFailure = () => {
       toastManager.add(
@@ -705,10 +715,12 @@ export function useSettingsRestore(onRestored?: () => void) {
     };
     // Restore the base preference before the mix because restoring the base clears the mix.
     const previousHalves = liveHalves;
+    let clearedProjectThemes = false;
     const rollbackThemeState = () => {
       if (needsThemeReset) setTheme(previousTheme);
       if (previousHalves?.light) setThemeHalf("light", previousHalves.light);
       if (previousHalves?.dark) setThemeHalf("dark", previousHalves.dark);
+      if (clearedProjectThemes) replaceProjectThemeMap(previousProjectThemes);
     };
     if (needsThemeReset && !setTheme("system")) {
       notifyThemeRestoreFailure();
@@ -718,6 +730,14 @@ export function useSettingsRestore(onRestored?: () => void) {
       rollbackThemeState();
       notifyThemeRestoreFailure();
       return;
+    }
+    if (needsProjectThemesReset) {
+      if (!clearAllProjectThemes()) {
+        rollbackThemeState();
+        notifyThemeRestoreFailure();
+        return;
+      }
+      clearedProjectThemes = true;
     }
     if (needsFollowSystemReset && !setFollowSystem(true)) {
       rollbackThemeState();

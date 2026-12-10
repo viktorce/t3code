@@ -1,6 +1,8 @@
 import type { CSSProperties } from "react";
 import { useState } from "react";
-import { msg, useGT, useMessages, type Msg } from "gt-react";
+import { useNavigate } from "@tanstack/react-router";
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
+import { PaletteIcon } from "lucide-react";
 import {
   DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
   DEFAULT_UNIFIED_SETTINGS,
@@ -22,8 +24,19 @@ import {
 } from "../SidebarStageBackdrop";
 import { useCustomThemes } from "../../hooks/useCustomThemes";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import {
+  findProjectGroupByRef,
+  formatProjectThemeDisplayName,
+  useProjectThemeState,
+} from "../../hooks/useProjectThemeState";
+import { useShownThreadProjectRef } from "../../hooks/useShownThreadProjectRef";
+import { useShownThreadRouteTarget } from "../../hooks/useShownThreadRouteTarget";
 import { useTheme } from "../../hooks/useTheme";
+import { resetProjectThemeOverrideWithUndo } from "../../projectThemeToasts";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
+import { Alert, AlertAction, AlertDescription } from "../ui/alert";
+import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { ThemeLibrary } from "./ThemeSettings";
@@ -94,6 +107,7 @@ const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string | Msg> = {
 };
 
 export function AppearanceSettingsPanel() {
+  const navigate = useNavigate();
   const searchableSetting = useSearchableSetting();
   const {
     appearanceMode,
@@ -109,6 +123,23 @@ export function AppearanceSettingsPanel() {
   const m = useMessages();
   const customThemes = useCustomThemes();
   const [isImportThemeOpen, setIsImportThemeOpen] = useState(false);
+  const projectGroups = useSettingsProjectGroups();
+  const { shownTarget } = useShownThreadRouteTarget();
+  const { projectRef: shownProjectRef } = useShownThreadProjectRef(shownTarget);
+  const shownProjectGroup = findProjectGroupByRef(projectGroups, shownProjectRef);
+  const shownProjectDisplayName = shownProjectGroup
+    ? formatProjectThemeDisplayName(shownProjectGroup, gt`No project`)
+    : null;
+  const { keys: shownProjectThemeKeys, visibleOverride: shownProjectVisibleOverride } =
+    useProjectThemeState(
+      shownProjectGroup
+        ? {
+            members: shownProjectGroup.memberProjects,
+            fallbackProject: shownProjectGroup,
+            preferredProjectRef: shownProjectRef,
+          }
+        : null,
+    );
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const environmentStageLabel = useEnvironmentStageLabel();
@@ -159,10 +190,94 @@ export function AppearanceSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection id="appearance" title={gt`Colors & themes`} variant="plain" hideTitle>
         <div id={searchableSetting("theme").id}>
+          {shownProjectGroup &&
+          shownProjectDisplayName &&
+          shownProjectThemeKeys.length > 0 &&
+          shownProjectVisibleOverride ? (
+            <Alert className="mb-4" controlAlignment="first-line">
+              <PaletteIcon aria-hidden />
+              <AlertDescription>
+                <p>
+                  {shownProjectVisibleOverride.appliesInCurrentAppearance ? (
+                    <T>
+                      <strong className="font-medium text-foreground">
+                        <Var>{shownProjectDisplayName}</Var>
+                      </strong>{" "}
+                      uses{" "}
+                      <strong className="font-medium text-foreground">
+                        <Var>{shownProjectVisibleOverride.label}</Var>
+                      </strong>
+                      . Changes here apply to projects using the global theme.
+                    </T>
+                  ) : shownProjectVisibleOverride.kind === "theme" &&
+                    shownProjectVisibleOverride.modes[0] === "dark" ? (
+                    <T>
+                      In dark mode,{" "}
+                      <strong className="font-medium text-foreground">
+                        <Var>{shownProjectDisplayName}</Var>
+                      </strong>{" "}
+                      uses{" "}
+                      <strong className="font-medium text-foreground">
+                        <Var>{shownProjectVisibleOverride.label}</Var>
+                      </strong>{" "}
+                      instead of your global theme.
+                    </T>
+                  ) : (
+                    <T>
+                      In light mode,{" "}
+                      <strong className="font-medium text-foreground">
+                        <Var>{shownProjectDisplayName}</Var>
+                      </strong>{" "}
+                      uses{" "}
+                      <strong className="font-medium text-foreground">
+                        <Var>{shownProjectVisibleOverride.label}</Var>
+                      </strong>{" "}
+                      instead of your global theme.
+                    </T>
+                  )}
+                </p>
+              </AlertDescription>
+              <AlertAction>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() =>
+                    void navigate({
+                      to: "/settings/projects",
+                      search: {
+                        project: shownProjectGroup.projectKey,
+                        machine: undefined,
+                        checkout: undefined,
+                      },
+                      hash: searchableSetting("project-theme").id,
+                      hashScrollIntoView: false,
+                    })
+                  }
+                >
+                  <T>Project settings</T>
+                </Button>
+                <Button
+                  size="xs"
+                  variant={
+                    shownProjectVisibleOverride.appliesInCurrentAppearance ? "outline" : "ghost"
+                  }
+                  onClick={() => {
+                    resetProjectThemeOverrideWithUndo({
+                      projectKeys: shownProjectThemeKeys,
+                      projectName: shownProjectDisplayName,
+                    });
+                  }}
+                >
+                  <T>Use global theme</T>
+                </Button>
+              </AlertAction>
+            </Alert>
+          ) : null}
           <ThemeLibrary
             appearanceMode={appearanceMode}
             customThemes={customThemes}
             initialAppearance={resolvedTheme}
+            projectGroups={projectGroups}
             refreshTheme={refreshTheme}
             isImportOpen={isImportThemeOpen}
             setAppearanceMode={setAppearanceMode}

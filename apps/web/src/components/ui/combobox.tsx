@@ -272,6 +272,22 @@ function ComboboxListVirtualized({
   );
 }
 
+function ComboboxGroup({
+  className,
+  separated = false,
+  ...props
+}: ComboboxPrimitive.Group.Props & { readonly separated?: boolean }) {
+  return (
+    <ComboboxPrimitive.Group
+      className={cn(separated && "mt-1 border-t border-border pt-1", className)}
+      data-slot="combobox-group"
+      {...props}
+    />
+  );
+}
+
+const ComboboxCollection = ComboboxPrimitive.Collection;
+
 function ComboboxClear({ className, ...props }: ComboboxPrimitive.Clear.Props) {
   return <ComboboxPrimitive.Clear className={className} data-slot="combobox-clear" {...props} />;
 }
@@ -323,6 +339,8 @@ export {
   ComboboxEmpty,
   ComboboxList,
   ComboboxListVirtualized,
+  ComboboxGroup,
+  ComboboxCollection,
   ComboboxClear,
   ComboboxStatus,
   useComboboxFilter,

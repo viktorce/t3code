@@ -26,13 +26,19 @@ vi.mock(import("../state/primaryEnvironment"), async () => {
 });
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { toastManager } from "../components/ui/toast";
 import { THEME_APPEARANCE_MODE_STORAGE_KEY } from "../themePalette";
 import {
   defaultThemeGeneration,
   defaultThemeToApply,
   startDefaultThemeAdoption,
 } from "./useDefaultTheme";
-import { getThemeSnapshot, refreshTheme } from "./useTheme";
+import {
+  clearAllProjectThemes,
+  setActiveProjectThemeContext,
+  setProjectThemeOverride,
+} from "./projectThemeStore";
+import { getRenderedThemeSnapshot, getThemeSnapshot, refreshTheme } from "./useTheme";
 
 const BASE = {
   environmentId: "env-1",
@@ -95,5 +101,49 @@ describe("adopting both defaults together", () => {
     },
   ])("$name", ({ expected, name: _name, ...defaults }) => {
     expect(adopt({ ...defaults, defaultThemeSetAt: "2026-11-13T10:00:00.000Z" })).toEqual(expected);
+  });
+
+  it("preserves per-project overrides on default-theme adoption and offers a masked-global toast when settled", () => {
+    const addSpy = vi.spyOn(toastManager, "add").mockReturnValue("toast-1");
+    const closeSpy = vi.spyOn(toastManager, "close").mockImplementation(() => {});
+    stubWindowStorage();
+    try {
+      setProjectThemeOverride(["env-1:/demo"], { themeId: "ocean", label: "Ocean" });
+      setActiveProjectThemeContext({
+        keys: ["env-1:/demo"],
+        name: "Demo",
+        provisional: false,
+      });
+
+      appAtomRegistry.set(server.settings, {
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultTheme: "nightfall",
+        defaultThemeSetAt: "2026-11-13T10:00:00.000Z",
+      });
+      const stop = startDefaultThemeAdoption();
+      try {
+        // Adoption updates the global theme without deleting the project override.
+        expect(getThemeSnapshot().theme).toBe("nightfall");
+        expect(getRenderedThemeSnapshot().appliedOverrideId).toBe("ocean");
+        expect(addSpy).toHaveBeenCalledTimes(1);
+        const toastArg = addSpy.mock.calls[0]?.[0] as {
+          readonly actionProps?: { readonly children?: string; readonly onClick?: () => void };
+        };
+        expect(toastArg.actionProps?.children).toBe("Use global theme in Demo");
+
+        // Opting in via the toast button clears the override so the new global theme shows.
+        toastArg.actionProps?.onClick?.();
+        expect(closeSpy).toHaveBeenCalledWith("toast-1");
+        expect(getRenderedThemeSnapshot().appliedOverrideId).toBeNull();
+      } finally {
+        stop();
+      }
+    } finally {
+      clearAllProjectThemes();
+      setActiveProjectThemeContext(null, undefined, { preserveBootHint: true });
+      addSpy.mockRestore();
+      closeSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 });

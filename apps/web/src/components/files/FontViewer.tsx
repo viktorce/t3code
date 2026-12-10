@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 import { m } from "~/i18n/messages";
 
-import { useTheme } from "~/hooks/useTheme";
+import { useRenderedTheme } from "~/hooks/useTheme";
 
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 
@@ -49,11 +49,11 @@ const fontColors = (style = getComputedStyle(document.documentElement)) =>
 
 export default function FontViewer(props: { readonly src: string; readonly name: string }) {
   const gt = useGT();
-  const { theme, resolvedTheme, themeHalves } = useTheme();
+  const { theme, resolvedTheme, themeHalves } = useRenderedTheme();
   const [[background, foreground], setColors] = useState(fontColors);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read the host DOM's applied theme tokens so the sandboxed font preview receives the current palette.
   useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect -- Read tokens after useTheme applies the selected palette.
+    // oxlint-disable-next-line react/set-state-in-effect -- Read tokens after useRenderedTheme applies the selected palette.
     setColors(fontColors());
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Theme values invalidate the palette read from the host DOM.
   }, [theme, resolvedTheme, themeHalves]);

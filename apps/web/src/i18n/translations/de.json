@@ -18050,7 +18050,6 @@
   "c92657bb7f2293ff": "Genehmigung nötig",
   "f1e5c1be1ac92361": "Genehmigen",
   "fcb5f3c4d4753326": "Über diese Verbindung lassen sich keine Befehle genehmigen. Verwende einen Client, der das Terminal verwenden darf.",
-  "8e312c92e9aaa529": "Wähle ein Projekt, um Name, Symbol, Checkouts und Aktionen zu verwalten.",
   "067beea7d8f6e2c9": "Alle Umgebungen anzeigen",
   "eb576a5feda7b535": "Öffnen",
   "e134599f9e75ef5e": "Farbton der Akzentfarbe",
@@ -20585,7 +20584,6 @@
   "26e72b087b08e2e9": "Design entfernen",
   "f1e050b52ceeca5b": "Die ersten Varianten für hell und dunkel verwenden",
   "b964f298bb5a040b": "Für hell und dunkel verwenden",
-  "2c720fa3093b1a00": "Designauswahl konnte nicht gespeichert werden",
   "92e7ba839f4303ed": "Design konnte nicht entfernt werden",
   "6f51c824d48f2358": "Darstellungsmodus",
   "51a0a7b4979ebaaf": "Der Systemdarstellung folgen",
@@ -23276,5 +23274,114 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % verbraucht über ", ["accounts"], " Konten"],
   "39b83a62239554fc": "Richtung der Nutzungslimit-Balken auf Standard zurücksetzen",
   "1d28859f957f9a4b": "Verbraucht",
-  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"]
+  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"],
+  "11ecede12525e20e": [["project"], " auf ", ["theme"], " gesetzt"],
+  "bf1427b5aee8e3f6": "Gilt, wenn T3 Code im Dunkelmodus ist.",
+  "15326bb51b74da39": "Gilt, wenn T3 Code im Hellmodus ist.",
+  "0dcdc7bca426f189": [["project"], " auf globales Design zurückgesetzt"],
+  "a0cb4671bb37e2ae": ["Globales Design auf ", ["theme"], " gesetzt"],
+  "caa825d5c5a63bfa": [["project"], " verwendet weiterhin ", ["theme"], "."],
+  "84b5272e1028033b": ["Dieses Projekt verwendet weiterhin ", ["theme"], "."],
+  "e4c046bed12587c9": ["Globales Design in ", ["project"], " verwenden"],
+  "7b320917ef3f01b3": "Globales Design verwenden",
+  "18c8e7075a65b8e9": ["Aktuell: ", ["projectTheme"], " · Global: ", ["theme"]],
+  "eb3fdf0a0d0db715": "Projektdesign ändern",
+  "c9617ab259fda209": "Globaler Standard",
+  "6e74b9cd385c3939": "Global",
+  "47f4af6a403279cb": "Gespeichert",
+  "d72b6402725bb9b5": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " verwendet ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    ". Änderungen hier gelten für Projekte mit globalem Design."
+  ],
+  "0c9a94ea5b1ae97b": [
+    "Im Dunkelmodus verwendet ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " statt deines globalen Designs."
+  ],
+  "c5d86c06a3d2b8c4": [
+    "Im Hellmodus verwendet ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " statt deines globalen Designs."
+  ],
+  "ade88c2841e5a424": "Projekteinstellungen",
+  "4ccfd48747a97650": "Globales Design verwenden",
+  "30bc625b0f991ee2": [["label"], " (nicht verfügbar)"],
+  "dbcee64bfe419f6e": "Projektdesign auf globalen Standard zurücksetzen",
+  "f80abd824b611527": "Projektdesign",
+  "62f9fefafef61969": "Designs suchen",
+  "a403eb7afe97b2bf": "Für den Dunkelmodus gespeichert. Dein globales Design wird verwendet, solange T3 Code im Hellmodus ist.",
+  "1c64b44d7af817d0": "Für den Hellmodus gespeichert. Dein globales Design wird verwendet, solange T3 Code im Dunkelmodus ist.",
+  "ede2514523bac345": "Gilt für Threads ohne Projekt. Wird auf diesem Gerät gespeichert.",
+  "7ce9c6d71e3ed47d": "Gilt für alle Checkouts dieser Projektgruppe, wenn du ihre Threads öffnest. Wird auf diesem Gerät gespeichert.",
+  "01703a138aba19dc": "Wird angewendet, während du in Threads dieses Projekts bist. Wird auf diesem Gerät gespeichert.",
+  "2715a9cabe5287a0": "Wird angewendet, wenn du Threads dieses Projekts öffnest. Wird auf diesem Gerät gespeichert.",
+  "02b7354584b4cc00": "Keine Designs gefunden.",
+  "537205de7369bad0": "Wähle ein Projekt aus, um Name, Symbol, Design, Checkouts und Aktionen zu verwalten.",
+  "79c297e364344af7": "Projektdesigns",
+  "bad637bfe11b4329": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 Projekt wechselt zurück zu deinem globalen Design.",
+        "other": [["count"], " Projekte wechseln zurück zu deinem globalen Design."]
+      }
+    ]
+  ],
+  "a9bdc9f083f64cc1": "projekt design theme darstellung farben palette überschreiben lokal",
+  "896015cf38061615": ["Vorher: ", ["theme"], "."],
+  "6fc57c87876fed52": [
+    "Das gespeicherte Design „",
+    ["label"],
+    "“ ist auf diesem Gerät nicht verfügbar. Dein globales Design wird verwendet, bis es installiert oder geändert wird."
+  ],
+  "6b43a5dcd5d45f84": ["Globales Design verwenden (", ["theme"], ")"]
 }

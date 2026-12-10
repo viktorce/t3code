@@ -19391,7 +19391,6 @@
   "c92657bb7f2293ff": "Wymaga zatwierdzenia",
   "f1e5c1be1ac92361": "Zatwierdź",
   "fcb5f3c4d4753326": "To połączenie nie może zatwierdzać poleceń. Użyj klienta, który może korzystać z terminala.",
-  "8e312c92e9aaa529": "Wybierz projekt, aby zarządzać jego nazwą, ikoną, checkoutami i akcjami.",
   "067beea7d8f6e2c9": "Pokaż wszystkie środowiska",
   "eb576a5feda7b535": "Otwórz",
   "e134599f9e75ef5e": "Odcień koloru akcentu",
@@ -22003,7 +22002,6 @@
   "26e72b087b08e2e9": "Usuń motyw",
   "f1e050b52ceeca5b": "Użyj pierwszych wariantów dla trybu jasnego i ciemnego",
   "b964f298bb5a040b": "Użyj dla trybu jasnego i ciemnego",
-  "2c720fa3093b1a00": "Nie udało się zapisać wyboru motywu",
   "92e7ba839f4303ed": "Nie udało się usunąć motywu",
   "6f51c824d48f2358": "Tryb wyglądu",
   "51a0a7b4979ebaaf": "Zgodnie z wyglądem systemu",
@@ -24838,5 +24836,116 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "11ecede12525e20e": ["Ustawiono motyw ", ["theme"], " dla ", ["project"]],
+  "bf1427b5aee8e3f6": "Obowiązuje, gdy T3 Code działa w trybie ciemnym.",
+  "15326bb51b74da39": "Obowiązuje, gdy T3 Code działa w trybie jasnym.",
+  "0dcdc7bca426f189": ["Przywrócono globalny motyw dla ", ["project"]],
+  "a0cb4671bb37e2ae": ["Ustawiono globalny motyw na ", ["theme"]],
+  "caa825d5c5a63bfa": [["project"], " nadal używa motywu ", ["theme"], "."],
+  "84b5272e1028033b": ["Ten projekt nadal używa motywu ", ["theme"], "."],
+  "e4c046bed12587c9": ["Użyj motywu globalnego w ", ["project"]],
+  "7b320917ef3f01b3": "Użyj motywu globalnego",
+  "18c8e7075a65b8e9": ["Wyświetlany: ", ["projectTheme"], " · Globalny: ", ["theme"]],
+  "eb3fdf0a0d0db715": "Zmień motyw projektu",
+  "c9617ab259fda209": "Domyślny globalny",
+  "6e74b9cd385c3939": "Globalny",
+  "47f4af6a403279cb": "Zapisano",
+  "d72b6402725bb9b5": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " używa motywu ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    ". Zmiany tutaj dotyczą projektów korzystających z motywu globalnego."
+  ],
+  "0c9a94ea5b1ae97b": [
+    "W trybie ciemnym ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " używa motywu ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " zamiast globalnego motywu."
+  ],
+  "c5d86c06a3d2b8c4": [
+    "W trybie jasnym ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " używa motywu ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " zamiast globalnego motywu."
+  ],
+  "ade88c2841e5a424": "Ustawienia projektu",
+  "4ccfd48747a97650": "Użyj motywu globalnego",
+  "30bc625b0f991ee2": [["label"], " (niedostępny)"],
+  "dbcee64bfe419f6e": "Przywróć globalny domyślny motyw projektu",
+  "f80abd824b611527": "Motyw projektu",
+  "62f9fefafef61969": "Szukaj motywów",
+  "a403eb7afe97b2bf": "Zapisano dla trybu ciemnego. Używany jest motyw globalny, gdy T3 Code działa w trybie jasnym.",
+  "1c64b44d7af817d0": "Zapisano dla trybu jasnego. Używany jest motyw globalny, gdy T3 Code działa w trybie ciemnym.",
+  "ede2514523bac345": "Dotyczy wątków bez projektu. Zapisano na tym urządzeniu.",
+  "7ce9c6d71e3ed47d": "Dotyczy wszystkich kopii roboczych w tej grupie projektów po otwarciu ich wątków. Zapisano na tym urządzeniu.",
+  "01703a138aba19dc": "Stosowany podczas pracy w wątkach tego projektu. Zapisano na tym urządzeniu.",
+  "2715a9cabe5287a0": "Stosowany po otwarciu wątków tego projektu. Zapisano na tym urządzeniu.",
+  "02b7354584b4cc00": "Nie znaleziono motywów.",
+  "537205de7369bad0": "Wybierz projekt, aby zarządzać jego nazwą, ikoną, motywem, kopiami roboczymi i akcjami.",
+  "79c297e364344af7": "Motywy projektów",
+  "bad637bfe11b4329": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 projekt wróci do globalnego motywu.",
+        "few": [["count"], " projekty wrócą do globalnego motywu."],
+        "many": [["count"], " projektów wróci do globalnego motywu."],
+        "other": [["count"], " projektów wróci do globalnego motywu."]
+      }
+    ]
+  ],
+  "a9bdc9f083f64cc1": "motyw projekt wygląd kolory paleta nadpisanie lokalne",
+  "896015cf38061615": ["Poprzednio: ", ["theme"], "."],
+  "6fc57c87876fed52": [
+    "Zapisany motyw „",
+    ["label"],
+    "” nie jest dostępny na tym urządzeniu. Dopóki nie zostanie zainstalowany lub zmieniony, używany jest motyw globalny."
+  ],
+  "6b43a5dcd5d45f84": ["Użyj motywu globalnego (", ["theme"], ")"]
 }

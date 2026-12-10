@@ -3,7 +3,7 @@ import { MinusIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
 import { FileSurfaceAction } from "./fileSurfaceChrome";
 import { useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
-import { useTheme } from "~/hooks/useTheme";
+import { useRenderedTheme } from "~/hooks/useTheme";
 import { observeResize } from "~/lib/observeResize";
 
 export function sanitizeDocumentHtml(source: string): string {
@@ -95,12 +95,12 @@ export default function DocumentPages(props: {
   readonly details?: string;
 }) {
   const gt = useGT();
-  const { theme, resolvedTheme, themeHalves } = useTheme();
+  const { theme, resolvedTheme, themeHalves } = useRenderedTheme();
   const [colors, setColors] = useState(documentColors);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read the host DOM's applied theme tokens so the sandboxed document receives the current palette.
   useEffect(() => {
     // The iframe cannot inherit the host palette across its sandbox boundary.
-    // oxlint-disable-next-line react/set-state-in-effect -- Read tokens after useTheme applies the selected palette.
+    // oxlint-disable-next-line react/set-state-in-effect -- Read tokens after useRenderedTheme applies the selected palette.
     setColors(documentColors());
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Theme values invalidate the palette read from the host DOM.
   }, [theme, resolvedTheme, themeHalves]);

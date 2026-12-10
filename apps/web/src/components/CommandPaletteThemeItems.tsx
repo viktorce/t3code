@@ -1,25 +1,32 @@
-import { BUILT_IN_THEMES } from "@t3tools/shared/themePalettes";
+import type { ScopedProjectRef } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { MonitorIcon, MoonIcon, PaletteIcon, SunIcon } from "lucide-react";
+import { MonitorIcon, MoonIcon, PaletteIcon, RotateCcwIcon, SunIcon } from "lucide-react";
 
-import { m } from "../i18n/messages";
-import { useCustomThemes } from "../hooks/useCustomThemes";
-import { useEnvironmentThemeDefinitions } from "../hooks/useEnvironmentTheme";
-import { useTheme } from "../hooks/useTheme";
+import { formatProjectThemeDisplayName, useProjectThemeState } from "../hooks/useProjectThemeState";
+import { useRenderedTheme, useTheme } from "../hooks/useTheme";
+import { useGlobalThemeSummary, useThemeCards } from "../hooks/useThemeCards";
+import {
+  applyProjectThemeOverrideWithFeedback,
+  notifyGlobalThemeMasked,
+  notifyThemeSaveFailure,
+  resetProjectThemeOverrideWithUndo,
+} from "../projectThemeToasts";
+import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
 import { getThemeDefinition } from "../themePalette";
 import {
   ADDON_ICON_CLASS,
   ITEM_ICON_CLASS,
   type CommandPaletteActionItem,
+  type CommandPaletteGroup,
   type CommandPaletteSubmenuItem,
 } from "./CommandPalette.logic";
 import { toggleThemeEditorForTheme } from "./settings/themeEditorStore";
-import {
-  STANDARD_THEME_CARDS,
-  getThemeCardDefinition,
-  ThemePreviewCircle,
-} from "./settings/ThemePreviewCircles";
-import { stackedThreadToast, toastManager } from "./ui/toast";
+import { ThemePreviewSwatchPair } from "./settings/ThemePreviewCircles";
+
+export const THEMES_GROUP = "themes";
+export const THEMES_PROJECT_RECOVERY_GROUP = "themes-project-recovery";
+export const PROJECT_THEMES_GROUP = "project-themes";
+export const APPEARANCE_GROUP = "appearance";
 
 export const APPEARANCE_OPTIONS = [
   { mode: "system", label: msg("System"), icon: MonitorIcon },
@@ -27,35 +34,13 @@ export const APPEARANCE_OPTIONS = [
   { mode: "dark", label: msg("Dark"), icon: MoonIcon },
 ] as const;
 
-export function notifyThemeSaveFailure(): void {
-  toastManager.add(
-    stackedThreadToast({
-      type: "error",
-      title: m(msg("Couldn't save theme selection")),
-      description: m(msg("Try again.")),
-    }),
-  );
-}
-
-// Reads its own source hooks so the compiler caches the cards on them. Taking the
-// sources as arguments would leave it hook-free, and the compiler would cache nothing.
-function useThemeCards() {
-  const customThemes = useCustomThemes();
-  const environmentThemes = useEnvironmentThemeDefinitions();
-  const seen = new Set<string>();
-  return [
-    ...STANDARD_THEME_CARDS.map((card) => ({ ...card, id: null })),
-    ...[...BUILT_IN_THEMES, ...customThemes, ...environmentThemes]
-      .filter((definition) => {
-        if (seen.has(definition.id)) return false;
-        seen.add(definition.id);
-        return true;
-      })
-      .map(getThemeCardDefinition),
-  ];
-}
-
-export function useCommandPaletteThemeItems() {
+export function useCommandPaletteThemeItems({
+  shownProjectGroup,
+  shownProjectRef,
+}: {
+  readonly shownProjectGroup: SidebarProjectSnapshot | null;
+  readonly shownProjectRef: ScopedProjectRef | null;
+}) {
   const {
     theme,
     themeHalves,
@@ -65,9 +50,70 @@ export function useCommandPaletteThemeItems() {
     setTheme,
     setThemeHalf,
   } = useTheme();
+  const renderedTheme = useRenderedTheme();
   const themeCards = useThemeCards();
   const gt = useGT();
   const messages = useMessages();
+
+  const {
+    keys: shownProjectThemeKeys,
+    override: shownProjectOverride,
+    description: shownProjectOverrideDescription,
+    visibleOverride: shownProjectVisibleOverride,
+  } = useProjectThemeState(
+    shownProjectGroup
+      ? {
+          members: shownProjectGroup.memberProjects,
+          fallbackProject: shownProjectGroup,
+          preferredProjectRef: shownProjectRef,
+        }
+      : null,
+  );
+  const globalThemeSummary = useGlobalThemeSummary();
+  const shownProjectDisplayName = shownProjectGroup
+    ? formatProjectThemeDisplayName(shownProjectGroup, gt`No project`)
+    : null;
+  const isGlobalMaskedByProject =
+    renderedTheme.appliedOverrideId !== null &&
+    shownProjectDisplayName !== null &&
+    shownProjectThemeKeys.length > 0 &&
+    shownProjectVisibleOverride !== null &&
+    shownProjectVisibleOverride.appliesInCurrentAppearance;
+
+  const projectRecoveryGroup: CommandPaletteGroup | null =
+    isGlobalMaskedByProject &&
+    shownProjectDisplayName &&
+    shownProjectThemeKeys.length > 0 &&
+    shownProjectVisibleOverride
+      ? {
+          value: THEMES_PROJECT_RECOVERY_GROUP,
+          label: shownProjectDisplayName,
+          excludeFromNestedSearch: true,
+          items: [
+            {
+              kind: "action",
+              value: "theme:clear-project-override",
+              title: gt`Use global theme in ${{ project: shownProjectDisplayName }}`,
+              description: gt`Showing ${{ projectTheme: shownProjectVisibleOverride.label }} · Global: ${{ theme: globalThemeSummary.label }}`,
+              searchTerms: [
+                shownProjectDisplayName,
+                "reset",
+                "global",
+                "project",
+                "theme",
+                "override",
+              ],
+              icon: <RotateCcwIcon className={ITEM_ICON_CLASS} />,
+              run: async () => {
+                resetProjectThemeOverrideWithUndo({
+                  projectKeys: shownProjectThemeKeys,
+                  projectName: shownProjectDisplayName,
+                });
+              },
+            },
+          ],
+        }
+      : null;
 
   const changeThemeItem: CommandPaletteSubmenuItem = {
     kind: "submenu",
@@ -78,8 +124,9 @@ export function useCommandPaletteThemeItems() {
     addonIcon: <PaletteIcon className={ADDON_ICON_CLASS} />,
     shortcutCommand: "theme.select",
     groups: [
+      ...(projectRecoveryGroup ? [projectRecoveryGroup] : []),
       {
-        value: "themes",
+        value: THEMES_GROUP,
         label: gt`Change theme`,
         items: themeCards.map(({ id, label, previews }) => ({
           kind: "action",
@@ -97,32 +144,156 @@ export function useCommandPaletteThemeItems() {
             <span className="flex shrink-0 items-center gap-2">
               {(themeHalves?.[resolvedTheme] ?? getThemeDefinition(theme)?.id ?? null) === id ? (
                 <span className="text-xs text-muted-foreground/70">
-                  <T context="the theme or mode in use now">Current</T>
+                  {isGlobalMaskedByProject ? (
+                    <T context="marks the global theme while a project override is active">
+                      Global
+                    </T>
+                  ) : (
+                    <T context="the theme or mode in use now">Current</T>
+                  )}
                 </span>
               ) : null}
-              <span className="flex items-center gap-1" aria-hidden>
-                {previews.map((preview) => (
-                  <ThemePreviewCircle
-                    key={preview.mode}
-                    colors={preview.colors}
-                    mode={preview.mode}
-                    className="size-3 border-0"
-                  />
-                ))}
-              </span>
+              <ThemePreviewSwatchPair previews={previews} />
             </span>
           ),
           run: async () => {
-            const saved =
-              previews.length === 1 && id !== null
-                ? setThemeHalf(previews[0]!.mode, id)
-                : setTheme(id ?? appearanceMode);
-            if (!saved) notifyThemeSaveFailure();
+            const isSingleMode = previews.length === 1 && id !== null;
+            const saved = isSingleMode
+              ? setThemeHalf(previews[0]!.mode, id)
+              : setTheme(id ?? appearanceMode);
+            if (!saved) {
+              notifyThemeSaveFailure();
+              return;
+            }
+            notifyGlobalThemeMasked({
+              newGlobalLabel: label,
+              ...(isSingleMode ? { editedMode: previews[0]!.mode } : {}),
+            });
           },
         })),
       },
     ],
   };
+
+  const changeProjectThemeItem: CommandPaletteSubmenuItem | null =
+    shownProjectGroup && shownProjectDisplayName && shownProjectThemeKeys.length > 0
+      ? {
+          kind: "submenu",
+          value: "action:change-project-theme",
+          searchTerms: [
+            "change project theme",
+            "project theme",
+            "appearance",
+            "colors",
+            "palette",
+            shownProjectDisplayName,
+          ],
+          title: gt`Change project theme`,
+          description: shownProjectDisplayName,
+          icon: <PaletteIcon className={ITEM_ICON_CLASS} />,
+          addonIcon: <PaletteIcon className={ADDON_ICON_CLASS} />,
+          groups: [
+            {
+              value: PROJECT_THEMES_GROUP,
+              label: shownProjectDisplayName,
+              items: [
+                {
+                  kind: "action",
+                  value: "project-theme:default",
+                  title: gt`Global default`,
+                  description:
+                    shownProjectOverrideDescription.kind === "inherited"
+                      ? globalThemeSummary.label
+                      : shownProjectOverrideDescription.kind === "unavailable"
+                        ? gt`${{ label: shownProjectOverrideDescription.label }} (unavailable)`
+                        : gt`Use global theme (${{ theme: globalThemeSummary.label }})`,
+                  searchTerms: [
+                    "global default",
+                    "default",
+                    "inherit",
+                    "reset",
+                    globalThemeSummary.label,
+                    shownProjectDisplayName,
+                  ],
+                  icon:
+                    shownProjectOverride === null ? (
+                      <PaletteIcon className={ITEM_ICON_CLASS} />
+                    ) : (
+                      <RotateCcwIcon className={ITEM_ICON_CLASS} />
+                    ),
+                  titleTrailingContent: (
+                    <span className="flex shrink-0 items-center gap-2">
+                      {shownProjectOverride === null ? (
+                        <span className="text-xs text-muted-foreground/70">
+                          <T context="the theme or mode in use now">Current</T>
+                        </span>
+                      ) : null}
+                      <ThemePreviewSwatchPair previews={globalThemeSummary.previews} />
+                    </span>
+                  ),
+                  run: async () => {
+                    if (shownProjectOverride === null) return;
+                    resetProjectThemeOverrideWithUndo({
+                      projectKeys: shownProjectThemeKeys,
+                      projectName: shownProjectDisplayName,
+                    });
+                  },
+                },
+              ],
+            },
+            {
+              value: "project-themes-list",
+              label: gt`Themes`,
+              items: themeCards.map(({ id, label, previews }) => {
+                const isSelected =
+                  id === null
+                    ? shownProjectOverrideDescription.kind === "stock"
+                    : shownProjectOverrideDescription.kind === "theme" &&
+                      shownProjectOverrideDescription.themeId === id;
+                return {
+                  kind: "action",
+                  value: id === null ? "project-theme:standard" : `project-theme:palette:${id}`,
+                  title: label,
+                  description:
+                    previews.length === 1
+                      ? previews[0]!.mode === "light"
+                        ? gt`For light mode`
+                        : gt`For dark mode`
+                      : undefined,
+                  searchTerms: [label, "project theme", "theme", "appearance"],
+                  icon: <PaletteIcon className={ITEM_ICON_CLASS} />,
+                  titleTrailingContent: (
+                    <span className="flex shrink-0 items-center gap-2">
+                      {isSelected ? (
+                        <span className="text-xs text-muted-foreground/70">
+                          {shownProjectOverrideDescription.appliesInCurrentAppearance ? (
+                            <T context="the theme or mode in use now">Current</T>
+                          ) : (
+                            <T context="marks a project theme saved for the opposite light/dark appearance">
+                              Saved
+                            </T>
+                          )}
+                        </span>
+                      ) : null}
+                      <ThemePreviewSwatchPair previews={previews} />
+                    </span>
+                  ),
+                  run: async () => {
+                    applyProjectThemeOverrideWithFeedback({
+                      projectKeys: shownProjectThemeKeys,
+                      projectName: shownProjectDisplayName,
+                      themeId: id ?? "system",
+                      themeLabel: label,
+                      modes: previews.map((preview) => preview.mode),
+                      resolvedAppearance: resolvedTheme,
+                    });
+                  },
+                };
+              }),
+            },
+          ],
+        }
+      : null;
 
   const changeAppearanceItem: CommandPaletteSubmenuItem = {
     kind: "submenu",
@@ -134,7 +305,7 @@ export function useCommandPaletteThemeItems() {
     shortcutCommand: "appearance.cycle",
     groups: [
       {
-        value: "appearance",
+        value: APPEARANCE_GROUP,
         label: gt`Change appearance`,
         items: APPEARANCE_OPTIONS.map(({ mode, label, icon: Icon }) => ({
           kind: "action",
@@ -172,5 +343,5 @@ export function useCommandPaletteThemeItems() {
     },
   };
 
-  return { changeThemeItem, changeAppearanceItem, themeEditorItem };
+  return { changeThemeItem, changeProjectThemeItem, changeAppearanceItem, themeEditorItem };
 }

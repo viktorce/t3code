@@ -1,3 +1,4 @@
+import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 import { m as resolveMessage } from "../../i18n/messages";
@@ -15,18 +16,42 @@ import {
   type ProjectGroupUpdate,
 } from "../../hooks/useProjectGroupUpdate";
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
-import { InfoIcon, Trash2Icon } from "lucide-react";
+import { CheckIcon, InfoIcon, PaletteIcon, Trash2Icon } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { releaseProjectDraftUploads } from "../../lib/composerDraftUploads";
 import { persistClientSettingsUpdate, useClientSettings } from "../../hooks/useSettings";
+import {
+  formatProjectThemeDisplayName,
+  useProjectThemeState,
+} from "../../hooks/useProjectThemeState";
+import { useShownThreadProjectRef } from "../../hooks/useShownThreadProjectRef";
+import { useShownThreadRouteTarget } from "../../hooks/useShownThreadRouteTarget";
+import {
+  clearProjectThemeOverride,
+  clearRemovedProjectThemeKey,
+} from "../../hooks/projectThemeStore";
+import { useTheme } from "../../hooks/useTheme";
+import { useGlobalThemeSummary, useThemeCards } from "../../hooks/useThemeCards";
+import {
+  getThemeCardDefinition,
+  STANDARD_THEME_CARDS,
+  type GlobalThemeOwnerPreview,
+} from "../../themeCards";
 import { readLocalApi } from "../../localApi";
 import {
   derivePhysicalProjectKey,
+  SCRATCH_PROJECT_THEME_KEY,
   SCRATCH_PROJECT_TITLE,
 } from "@t3tools/client-runtime/state/project-grouping";
+import type { ProjectThemeDescription } from "../../projectThemes";
+import {
+  applyProjectThemeOverrideWithFeedback,
+  notifyThemeSaveFailure,
+  resetProjectThemeOverrideWithUndo,
+} from "../../projectThemeToasts";
 import {
   PROJECT_GROUPING_MODE_LABELS,
   withProjectGroupingOverride,
@@ -34,14 +59,33 @@ import {
   type SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
-import { useThreadShells, waitForProjectRemoval } from "../../state/entities";
+import { readProjects, useThreadShells, waitForProjectRemoval } from "../../state/entities";
 import { refreshProjectFaviconUrl } from "../../state/assets";
 import { projectEnvironment } from "../../state/projects";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
+import {
+  Combobox,
+  ComboboxCollection,
+  ComboboxEmpty,
+  ComboboxGroup,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxPopup,
+  ComboboxSearchInput,
+  ComboboxTrigger,
+} from "../ui/combobox";
 import { Input } from "../ui/input";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { PickerRowContent } from "../ui/picker-row-content";
+import {
+  Select,
+  SelectButton,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../ui/select";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
@@ -50,6 +94,8 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
+import { useSearchableSetting } from "./settingsSearch";
+import { ThemePreviewSwatchPair } from "./ThemePreviewCircles";
 import {
   canPickExternalProjectFavicon,
   ProjectFaviconPickerDialog,
@@ -75,6 +121,294 @@ const ProjectIconPickerDialog = lazy(() =>
     default: module.ProjectIconPickerDialog,
   })),
 );
+
+const GLOBAL_DEFAULT_THEME_VALUE = "__global__";
+const STANDARD_THEME_VALUE = "__standard__";
+
+interface ProjectThemeOption {
+  readonly value: string;
+  readonly label: string;
+  readonly secondary?: string;
+  readonly previews: ReadonlyArray<GlobalThemeOwnerPreview>;
+}
+
+type ProjectThemeOptionGroup = {
+  readonly value: "global" | "themes";
+  readonly items: ReadonlyArray<ProjectThemeOption>;
+};
+
+function describeProjectThemeSetting(
+  input: {
+    readonly overrideDescription: ProjectThemeDescription;
+    readonly isScratch: boolean | undefined;
+    readonly checkoutCount: number;
+    readonly hasOverride: boolean;
+    readonly isShownProject: boolean;
+  },
+  gt: ReturnType<typeof useGT>,
+): string {
+  const { overrideDescription, isScratch, checkoutCount, hasOverride, isShownProject } = input;
+  if (overrideDescription.kind === "unavailable") {
+    return gt`Saved theme “${{ label: overrideDescription.label }}” isn't available on this device. Using your global theme until it's installed or changed.`;
+  }
+  if (overrideDescription.kind === "theme" && !overrideDescription.appliesInCurrentAppearance) {
+    return overrideDescription.modes[0] === "dark"
+      ? gt`Saved for dark mode. Using your global theme while T3 Code is in light mode.`
+      : gt`Saved for light mode. Using your global theme while T3 Code is in dark mode.`;
+  }
+  if (isScratch) {
+    return gt`Applies to threads without a project. Saved on this device.`;
+  }
+  if (checkoutCount > 1) {
+    return gt`Applies to all checkouts in this project group when you open their threads. Saved on this device.`;
+  }
+  if (hasOverride && isShownProject) {
+    return gt`Applied while you're in this project's threads. Saved on this device.`;
+  }
+  return gt`Applies when you open this project's threads. Saved on this device.`;
+}
+
+// Project theme overrides are saved locally on this device, so they stay editable without project write access.
+function ProjectThemeSettingRow({
+  group,
+  allMembers,
+}: {
+  readonly group: SidebarProjectSnapshot;
+  readonly allMembers: ReadonlyArray<SidebarProjectGroupMember>;
+}) {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
+  const { resolvedTheme } = useTheme();
+  const themeCards = useThemeCards();
+  const globalSummary = useGlobalThemeSummary();
+  const { shownTarget } = useShownThreadRouteTarget();
+  const { projectRef: shownProjectRef } = useShownThreadProjectRef(shownTarget);
+
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+
+  const {
+    keys: themeKeys,
+    override: overrideEntry,
+    description: overrideDescription,
+  } = useProjectThemeState({
+    members: allMembers,
+    fallbackProject: group,
+    preferredProjectRef: shownProjectRef,
+  });
+
+  const isShownProject =
+    shownProjectRef !== null &&
+    allMembers.some(
+      (member) =>
+        member.environmentId === shownProjectRef.environmentId &&
+        member.id === shownProjectRef.projectId,
+    );
+
+  const selectedValue =
+    overrideDescription.kind === "inherited"
+      ? GLOBAL_DEFAULT_THEME_VALUE
+      : overrideDescription.kind === "stock"
+        ? STANDARD_THEME_VALUE
+        : overrideDescription.themeId;
+
+  const options: ProjectThemeOption[] = [
+    {
+      value: GLOBAL_DEFAULT_THEME_VALUE,
+      label: gt`Global default`,
+      secondary: globalSummary.label,
+      previews: globalSummary.previews,
+    },
+    ...themeCards.map((card): ProjectThemeOption => {
+      const secondary =
+        card.previews.length === 1
+          ? card.previews[0]!.mode === "light"
+            ? gt`For light mode`
+            : gt`For dark mode`
+          : undefined;
+      return {
+        value: card.id === null ? STANDARD_THEME_VALUE : card.id,
+        label: card.label,
+        ...(secondary ? { secondary } : {}),
+        previews: card.previews,
+      };
+    }),
+  ];
+
+  const needle = foldSearchQuery(query);
+  const filteredOptions =
+    needle.length === 0
+      ? options
+      : options.filter((option) => {
+          const searchableId = option.value.startsWith("__") ? "" : option.value;
+          return foldSearchQuery(
+            `${option.label} ${option.secondary ?? ""} ${searchableId}`,
+          ).includes(needle);
+        });
+
+  const globalOptions = filteredOptions.filter(
+    (option) => option.value === GLOBAL_DEFAULT_THEME_VALUE,
+  );
+  const themeOptions = filteredOptions.filter(
+    (option) => option.value !== GLOBAL_DEFAULT_THEME_VALUE,
+  );
+  const optionGroups: ReadonlyArray<ProjectThemeOptionGroup> = [
+    ...(globalOptions.length > 0 ? [{ value: "global" as const, items: globalOptions }] : []),
+    ...(themeOptions.length > 0 ? [{ value: "themes" as const, items: themeOptions }] : []),
+  ];
+  const allOptionGroups: ReadonlyArray<ProjectThemeOptionGroup> = [
+    { value: "global", items: options.slice(0, 1) },
+    { value: "themes", items: options.slice(1) },
+  ];
+
+  const selectedOption = options.find((option) => option.value === selectedValue) ?? null;
+
+  const triggerPreviews: ReadonlyArray<GlobalThemeOwnerPreview> =
+    overrideEntry === null
+      ? globalSummary.previews
+      : overrideDescription.kind === "stock"
+        ? STANDARD_THEME_CARDS[0]!.previews
+        : overrideDescription.kind === "theme"
+          ? getThemeCardDefinition(overrideDescription.definition).previews
+          : [];
+
+  const triggerLabel =
+    overrideDescription.kind === "inherited"
+      ? gt`Global default`
+      : overrideDescription.kind === "unavailable"
+        ? gt`${{ label: overrideDescription.label }} (unavailable)`
+        : overrideDescription.label;
+
+  const description = describeProjectThemeSetting(
+    {
+      overrideDescription,
+      isScratch: group.isScratch,
+      checkoutCount: allMembers.length,
+      hasOverride: overrideEntry !== null,
+      isShownProject,
+    },
+    gt,
+  );
+
+  const projectDisplayName = formatProjectThemeDisplayName(group, gt`No project`);
+
+  const handleSelectOption = (option: ProjectThemeOption) => {
+    if (option.value === GLOBAL_DEFAULT_THEME_VALUE) {
+      if (overrideEntry === null) return;
+      resetProjectThemeOverrideWithUndo({
+        projectKeys: themeKeys,
+        projectName: projectDisplayName,
+      });
+      return;
+    }
+    applyProjectThemeOverrideWithFeedback({
+      projectKeys: themeKeys,
+      projectName: projectDisplayName,
+      themeId: option.value === STANDARD_THEME_VALUE ? "system" : option.value,
+      themeLabel: option.label,
+      modes: option.previews.map((preview) => preview.mode),
+      resolvedAppearance: resolvedTheme,
+    });
+  };
+
+  return (
+    <SettingsRow
+      id={searchableSetting("project-theme").id}
+      title={gt`Theme`}
+      description={description}
+      resetAction={
+        overrideEntry !== null ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset project theme to global default`}
+            onClick={() => {
+              resetProjectThemeOverrideWithUndo({
+                projectKeys: themeKeys,
+                projectName: projectDisplayName,
+              });
+            }}
+          />
+        ) : null
+      }
+      control={
+        <div className="w-full sm:w-64">
+          <Combobox
+            items={allOptionGroups}
+            filteredItems={optionGroups}
+            filter={null}
+            autoHighlight
+            open={open}
+            itemToStringLabel={(option) => option.label}
+            isItemEqualToValue={(left, right) => left.value === right.value}
+            value={selectedOption}
+            onOpenChange={(nextOpen) => {
+              setOpen(nextOpen);
+              if (!nextOpen) setQuery("");
+            }}
+            onValueChange={(nextOption) => {
+              if (nextOption) handleSelectOption(nextOption);
+            }}
+          >
+            <ComboboxTrigger aria-label={gt`Project theme`} render={<SelectButton size="sm" />}>
+              <span className="flex min-w-0 items-center gap-2">
+                {triggerPreviews.length > 0 ? (
+                  <ThemePreviewSwatchPair previews={triggerPreviews} alignSlots={false} />
+                ) : (
+                  <PaletteIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                )}
+                <span className="min-w-0 truncate">{triggerLabel}</span>
+              </span>
+            </ComboboxTrigger>
+            <ComboboxPopup align="end" className="w-72 max-w-[calc(100vw-1rem)]">
+              <ComboboxSearchInput
+                aria-label={gt`Search themes`}
+                placeholder={gt`Search themes...`}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+              <ComboboxEmpty>
+                <T>No themes found.</T>
+              </ComboboxEmpty>
+              <ComboboxList>
+                {(optionGroup: ProjectThemeOptionGroup) => (
+                  <ComboboxGroup
+                    key={optionGroup.value}
+                    items={optionGroup.items}
+                    separated={optionGroup.value === "themes" && globalOptions.length > 0}
+                  >
+                    <ComboboxCollection>
+                      {(option: ProjectThemeOption) => (
+                        <ComboboxItem key={option.value} value={option} selectedFill={false}>
+                          <PickerRowContent
+                            title={<span className="truncate">{option.label}</span>}
+                            description={
+                              option.secondary ? (
+                                <span className="truncate text-xs text-muted-foreground">
+                                  {option.secondary}
+                                </span>
+                              ) : undefined
+                            }
+                          />
+                          <span className="flex shrink-0 items-center gap-2">
+                            <ThemePreviewSwatchPair previews={option.previews} />
+                            <span className="flex w-3.5 shrink-0 items-center justify-center">
+                              {option.value === selectedValue ? (
+                                <CheckIcon aria-hidden className="size-3.5 shrink-0" />
+                              ) : null}
+                            </span>
+                          </span>
+                        </ComboboxItem>
+                      )}
+                    </ComboboxCollection>
+                  </ComboboxGroup>
+                )}
+              </ComboboxList>
+            </ComboboxPopup>
+          </Combobox>
+        </div>
+      }
+    />
+  );
+}
 
 function isGroupingSelection(value: unknown): value is SidebarProjectGroupingMode | "inherit" {
   return (
@@ -381,14 +715,15 @@ function ProjectDetail({
     if (checkProjectAccess(members, gt`Failed to remove project`)) return;
 
     const draftStore = useComposerDraftStore.getState();
-    const remainingMember = allMembers.find(
+    const remainingMembers = allMembers.filter(
       (candidate) =>
         !members.some(
           (member) =>
             member.environmentId === candidate.environmentId && member.id === candidate.id,
         ),
     );
-    for (const member of members) {
+    const remainingMember = remainingMembers[0];
+    for (const [index, member] of members.entries()) {
       if (checkProjectAccess([member], gt`Failed to remove project`)) return;
       const memberThreads = projectThreads.filter(
         (thread) => thread.environmentId === member.environmentId && thread.projectId === member.id,
@@ -429,8 +764,27 @@ function ProjectDetail({
         }
       }
       draftStore.clearProjectDraftThreadId(projectRef);
+      // Include not-yet-deleted checkouts in this loop so a later deletion failure keeps the theme.
+      const survivingSiblingKeys = [...remainingMembers, ...members.slice(index + 1)]
+        .filter((candidate) => !candidate.isScratch)
+        .map(derivePhysicalProjectKey);
+      if (
+        !member.isScratch &&
+        !clearRemovedProjectThemeKey(derivePhysicalProjectKey(member), survivingSiblingKeys)
+      ) {
+        notifyThemeSaveFailure();
+      }
     }
 
+    if (
+      isWholeGroup &&
+      !hasOtherMembers &&
+      group.isScratch &&
+      readProjects().every((project) => !project.isScratch) &&
+      !clearProjectThemeOverride([SCRATCH_PROJECT_THEME_KEY])
+    ) {
+      notifyThemeSaveFailure();
+    }
     if (isWholeGroup && !hasOtherMembers) {
       void navigate({
         to: "/settings/projects",
@@ -695,6 +1049,9 @@ function ProjectDetail({
               />
             </>
           ) : null}
+        </SettingsSection>
+        <SettingsSection title={gt`Appearance`}>
+          <ProjectThemeSettingRow group={group} allMembers={allMembers} />
         </SettingsSection>
         <ProjectDefaultsSettings category="project" />
         <ProjectActionsSettings />

@@ -1482,6 +1482,20 @@ export function sortScopedProjectsForSidebar<
   );
 }
 
+/** Selects the non-archived project with the most recently updated thread for `/` landing and boot hints. */
+export function selectMostRecentLandingProject<
+  TProject extends ScopedSidebarProject & { readonly archivedAt?: string | null | undefined },
+  TThread extends ScopedSidebarThread,
+>(projects: readonly TProject[], threads: readonly TThread[]): TProject | null {
+  return (
+    sortScopedProjectsForSidebar(
+      projects.filter((project) => project.archivedAt == null),
+      threads,
+      "updated_at",
+    )[0] ?? null
+  );
+}
+
 export interface ThreadGroupDestination {
   readonly projectRef: ScopedProjectRef;
   readonly projectLabel: string;
