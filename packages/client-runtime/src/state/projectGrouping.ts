@@ -205,6 +205,87 @@ function deriveLogicalProjectKey(
   );
 }
 
+export const SCRATCH_PROJECT_THEME_KEY = "__scratch__";
+
+export type ProjectThemeKeyInput = Pick<
+  EnvironmentProject,
+  "environmentId" | "id" | "workspaceRoot" | "isScratch"
+>;
+
+/**
+ * Resolves the stable storage keys for a project group: each member checkout's immutable physical
+ * key (with the preferred checkout first when viewing a thread), or the shared scratch key.
+ */
+export function resolveProjectThemeKeysForGroup(input: {
+  readonly members: ReadonlyArray<ProjectThemeKeyInput>;
+  readonly fallbackProject: ProjectThemeKeyInput;
+  readonly preferredProjectRef?: ScopedProjectRef | null;
+}): ReadonlyArray<string> {
+  const { members, fallbackProject, preferredProjectRef } = input;
+  const preferredMember = preferredProjectRef
+    ? members.find(
+        (member) =>
+          member.environmentId === preferredProjectRef.environmentId &&
+          member.id === preferredProjectRef.projectId,
+      )
+    : undefined;
+  const primaryMember = preferredMember ?? members[0] ?? fallbackProject;
+  if (primaryMember.isScratch) {
+    return [SCRATCH_PROJECT_THEME_KEY];
+  }
+
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  const appendPhysical = (project: ProjectThemeKeyInput) => {
+    if (project.isScratch) return;
+    const physicalKey = derivePhysicalProjectKey(project);
+    if (physicalKey && !seen.has(physicalKey)) {
+      seen.add(physicalKey);
+      keys.push(physicalKey);
+    }
+  };
+
+  if (preferredMember) appendPhysical(preferredMember);
+  const sortedMembers = [...members].sort((left, right) =>
+    derivePhysicalProjectKey(left).localeCompare(derivePhysicalProjectKey(right)),
+  );
+  for (const member of sortedMembers) appendPhysical(member);
+  appendPhysical(fallbackProject);
+  return keys;
+}
+
+/**
+ * Resolves the stable storage keys for a single project's active group using the same
+ * physical-project deduplication as `buildProjectGroups`.
+ */
+export function resolveProjectThemeKeysForProject<TProject extends EnvironmentProject>(
+  project: TProject,
+  projects: ReadonlyArray<TProject>,
+  settings: ProjectGroupingSettings,
+): ReadonlyArray<string> {
+  if (project.isScratch) {
+    return [SCRATCH_PROJECT_THEME_KEY];
+  }
+  const resolvedPhysicalProjects = resolvePhysicalProjects(projects, settings, true);
+  const projectPhysicalKey = derivePhysicalProjectKey(project);
+  const currentEntry = resolvedPhysicalProjects.get(projectPhysicalKey);
+  const logicalKey =
+    currentEntry?.logicalKey ??
+    deriveLogicalProjectKeyFromSettings(project, settings, { groupScratchProjects: true });
+  const members: TProject[] = [];
+  for (const entry of resolvedPhysicalProjects.values()) {
+    if (entry.logicalKey === logicalKey) {
+      members.push(entry.winner);
+    }
+  }
+  const preferredProject = currentEntry?.winner ?? project;
+  return resolveProjectThemeKeysForGroup({
+    members,
+    fallbackProject: project,
+    preferredProjectRef: scopeProjectRef(preferredProject.environmentId, preferredProject.id),
+  });
+}
+
 export function deriveLogicalProjectKeyFromSettings(
   project: Pick<
     EnvironmentProject,

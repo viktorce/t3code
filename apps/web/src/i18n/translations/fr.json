@@ -18053,7 +18053,6 @@
   "c92657bb7f2293ff": "Approbation requise",
   "f1e5c1be1ac92361": "Approuver",
   "fcb5f3c4d4753326": "Cette connexion ne peut pas approuver de commandes. Utilisez un client qui peut utiliser le terminal.",
-  "8e312c92e9aaa529": "Choisissez un projet pour gérer son nom, son icône, ses checkouts et ses actions.",
   "067beea7d8f6e2c9": "Afficher tous les environnements",
   "eb576a5feda7b535": "Ouvrir",
   "e134599f9e75ef5e": "Teinte de la couleur d’accent",
@@ -20625,7 +20624,6 @@
   "26e72b087b08e2e9": "Supprimer le thème",
   "f1e050b52ceeca5b": "Utiliser les premières variantes pour le mode clair et le mode sombre",
   "b964f298bb5a040b": "Utiliser pour le mode clair et le mode sombre",
-  "2c720fa3093b1a00": "Impossible d’enregistrer la sélection du thème",
   "92e7ba839f4303ed": "Impossible de supprimer le thème",
   "6f51c824d48f2358": "Mode d’apparence",
   "51a0a7b4979ebaaf": "Suivre l’apparence du système",
@@ -23312,5 +23310,114 @@
   "ca834f7ebabb9f37": [["label"], " : ", ["used"], " % utilisé sur ", ["accounts"], " comptes"],
   "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
   "1d28859f957f9a4b": "Utilisé",
-  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"]
+  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
+  "11ecede12525e20e": [["project"], " défini sur ", ["theme"]],
+  "bf1427b5aee8e3f6": "S’applique lorsque T3 Code est en mode sombre.",
+  "15326bb51b74da39": "S’applique lorsque T3 Code est en mode clair.",
+  "0dcdc7bca426f189": [["project"], " réinitialisé sur le thème global"],
+  "a0cb4671bb37e2ae": ["Thème global défini sur ", ["theme"]],
+  "caa825d5c5a63bfa": [["project"], " utilise toujours ", ["theme"], "."],
+  "84b5272e1028033b": ["Ce projet utilise toujours ", ["theme"], "."],
+  "e4c046bed12587c9": ["Utiliser le thème global dans ", ["project"]],
+  "7b320917ef3f01b3": "Utiliser le thème global",
+  "18c8e7075a65b8e9": ["Affichage : ", ["projectTheme"], " · Global : ", ["theme"]],
+  "eb3fdf0a0d0db715": "Changer le thème du projet",
+  "c9617ab259fda209": "Par défaut global",
+  "6e74b9cd385c3939": "Global",
+  "47f4af6a403279cb": "Enregistré",
+  "d72b6402725bb9b5": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " utilise ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    ". Les changements ici s’appliquent aux projets qui utilisent le thème global."
+  ],
+  "0c9a94ea5b1ae97b": [
+    "En mode sombre, ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " utilise ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " au lieu de votre thème global."
+  ],
+  "c5d86c06a3d2b8c4": [
+    "En mode clair, ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " utilise ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " au lieu de votre thème global."
+  ],
+  "ade88c2841e5a424": "Paramètres du projet",
+  "4ccfd48747a97650": "Utiliser le thème global",
+  "30bc625b0f991ee2": [["label"], " (indisponible)"],
+  "dbcee64bfe419f6e": "Réinitialiser le thème du projet par défaut",
+  "f80abd824b611527": "Thème du projet",
+  "62f9fefafef61969": "Rechercher des thèmes",
+  "a403eb7afe97b2bf": "Enregistré pour le mode sombre. Votre thème global est utilisé tant que T3 Code est en mode clair.",
+  "1c64b44d7af817d0": "Enregistré pour le mode clair. Votre thème global est utilisé tant que T3 Code est en mode sombre.",
+  "ede2514523bac345": "S’applique aux fils sans projet. Enregistré sur cet appareil.",
+  "7ce9c6d71e3ed47d": "S’applique à tous les checkouts de ce groupe de projets lorsque vous ouvrez leurs fils. Enregistré sur cet appareil.",
+  "01703a138aba19dc": "Appliqué lorsque vous êtes dans les fils de ce projet. Enregistré sur cet appareil.",
+  "2715a9cabe5287a0": "S’applique lorsque vous ouvrez les fils de ce projet. Enregistré sur cet appareil.",
+  "02b7354584b4cc00": "Aucun thème trouvé.",
+  "537205de7369bad0": "Choisissez un projet pour gérer son nom, son icône, son thème, ses checkouts et ses actions.",
+  "79c297e364344af7": "Thèmes de projets",
+  "bad637bfe11b4329": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 projet reviendra à votre thème global.",
+        "other": [["count"], " projets reviendront à votre thème global."]
+      }
+    ]
+  ],
+  "a9bdc9f083f64cc1": "thème projet apparence couleurs palette remplacer local",
+  "896015cf38061615": ["Auparavant : ", ["theme"], "."],
+  "6fc57c87876fed52": [
+    "Le thème enregistré « ",
+    ["label"],
+    " » n’est pas disponible sur cet appareil. Votre thème global est utilisé jusqu’à son installation ou modification."
+  ],
+  "6b43a5dcd5d45f84": ["Utiliser le thème global (", ["theme"], ")"]
 }

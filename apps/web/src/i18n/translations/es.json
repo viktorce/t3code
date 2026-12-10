@@ -17963,7 +17963,6 @@
   "c92657bb7f2293ff": "Necesita aprobación",
   "f1e5c1be1ac92361": "Aprobar",
   "fcb5f3c4d4753326": "Esta conexión no puede aprobar comandos. Usa un cliente que pueda usar el terminal.",
-  "8e312c92e9aaa529": "Elige un proyecto para gestionar su nombre, icono, checkouts y acciones.",
   "067beea7d8f6e2c9": "Mostrar todos los entornos",
   "eb576a5feda7b535": "Abrir",
   "e134599f9e75ef5e": "Tono del color de acento",
@@ -20502,7 +20501,6 @@
   "26e72b087b08e2e9": "Quitar tema",
   "f1e050b52ceeca5b": "Usar las primeras variantes para claro y oscuro",
   "b964f298bb5a040b": "Usar para claro y oscuro",
-  "2c720fa3093b1a00": "No se pudo guardar la selección de tema",
   "92e7ba839f4303ed": "No se pudo quitar el tema",
   "6f51c824d48f2358": "Modo de apariencia",
   "51a0a7b4979ebaaf": "Seguir la apariencia del sistema",
@@ -23205,5 +23203,114 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % usado entre ", ["accounts"], " cuentas"],
   "39b83a62239554fc": "Restablecer la dirección de las barras de límites de uso al valor predeterminado",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"]
+  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
+  "11ecede12525e20e": [["project"], " cambiado a ", ["theme"]],
+  "bf1427b5aee8e3f6": "Se aplica cuando T3 Code está en modo oscuro.",
+  "15326bb51b74da39": "Se aplica cuando T3 Code está en modo claro.",
+  "0dcdc7bca426f189": [["project"], " restablecido al tema global"],
+  "a0cb4671bb37e2ae": ["Tema global cambiado a ", ["theme"]],
+  "caa825d5c5a63bfa": [["project"], " sigue usando ", ["theme"], "."],
+  "84b5272e1028033b": ["Este proyecto sigue usando ", ["theme"], "."],
+  "e4c046bed12587c9": ["Usar tema global en ", ["project"]],
+  "7b320917ef3f01b3": "Usar tema global",
+  "18c8e7075a65b8e9": ["Mostrando ", ["projectTheme"], " · Global: ", ["theme"]],
+  "eb3fdf0a0d0db715": "Cambiar tema del proyecto",
+  "c9617ab259fda209": "Predeterminado global",
+  "6e74b9cd385c3939": "Global",
+  "47f4af6a403279cb": "Guardado",
+  "d72b6402725bb9b5": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " usa ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    ". Los cambios aquí se aplican a los proyectos que usan el tema global."
+  ],
+  "0c9a94ea5b1ae97b": [
+    "En modo oscuro, ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " usa ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " en lugar de tu tema global."
+  ],
+  "c5d86c06a3d2b8c4": [
+    "En modo claro, ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " usa ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " en lugar de tu tema global."
+  ],
+  "ade88c2841e5a424": "Ajustes del proyecto",
+  "4ccfd48747a97650": "Usar tema global",
+  "30bc625b0f991ee2": [["label"], " (no disponible)"],
+  "dbcee64bfe419f6e": "Restablecer tema del proyecto al predeterminado global",
+  "f80abd824b611527": "Tema del proyecto",
+  "62f9fefafef61969": "Buscar temas",
+  "a403eb7afe97b2bf": "Guardado para el modo oscuro. Se usa tu tema global mientras T3 Code está en modo claro.",
+  "1c64b44d7af817d0": "Guardado para el modo claro. Se usa tu tema global mientras T3 Code está en modo oscuro.",
+  "ede2514523bac345": "Se aplica a hilos sin proyecto. Guardado en este dispositivo.",
+  "7ce9c6d71e3ed47d": "Se aplica a todas las copias de este grupo de proyectos al abrir sus hilos. Guardado en este dispositivo.",
+  "01703a138aba19dc": "Aplicado mientras estás en los hilos de este proyecto. Guardado en este dispositivo.",
+  "2715a9cabe5287a0": "Se aplica al abrir los hilos de este proyecto. Guardado en este dispositivo.",
+  "02b7354584b4cc00": "No se encontraron temas.",
+  "537205de7369bad0": "Elige un proyecto para gestionar su nombre, icono, tema, copias y acciones.",
+  "79c297e364344af7": "Temas de proyectos",
+  "bad637bfe11b4329": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 proyecto volverá a usar tu tema global.",
+        "other": [["count"], " proyectos volverán a usar tu tema global."]
+      }
+    ]
+  ],
+  "a9bdc9f083f64cc1": "tema proyecto apariencia colores paleta sobrescribir local",
+  "896015cf38061615": ["Antes: ", ["theme"], "."],
+  "6fc57c87876fed52": [
+    "El tema guardado «",
+    ["label"],
+    "» no está disponible en este dispositivo. Se usa tu tema global hasta que se instale o cambie."
+  ],
+  "6b43a5dcd5d45f84": ["Usar tema global (", ["theme"], ")"]
 }

@@ -10,8 +10,13 @@ import {
   UploadIcon,
 } from "lucide-react";
 import { useState, type ReactElement } from "react";
+import { resolveProjectThemeKeysForGroup } from "@t3tools/client-runtime/state/project-grouping";
 import { useEnvironmentThemeDefinitions } from "../../hooks/useEnvironmentTheme";
+import { pruneProjectThemes, useProjectThemes } from "../../hooks/projectThemeStore";
 import { readThemeHalvesRaw } from "../../hooks/useTheme";
+import { countAffectedProjectsForThemeRemoval } from "../../projectThemes";
+import { notifyThemeSaveFailure } from "../../projectThemeToasts";
+import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { cn } from "../../lib/utils";
 import {
   getThemeDefinition,
@@ -44,14 +49,13 @@ import { ThemeImportDialog } from "./ThemeImportDialog";
 import { useSearchableSetting } from "./settingsSearch";
 import { useThemeEditorStore } from "./themeEditorStore";
 import {
-  STANDARD_THEME_CARDS,
   getThemeCardDefinition,
   previewColorsOf,
-  ThemePreviewCircles,
-  ThemePreviewCircle,
+  STANDARD_THEME_CARDS,
   type ThemeCardDefinition,
   type ThemeMode,
-} from "./ThemePreviewCircles";
+} from "../../themeCards";
+import { ThemePreviewCircles, ThemePreviewCircle } from "./ThemePreviewCircles";
 import { ThemeWireframe } from "./ThemeWireframe";
 import { T, useGT, plural, part } from "gt-react";
 
@@ -544,6 +548,7 @@ export function ThemeLibrary({
   setAppearanceMode,
   customThemes,
   initialAppearance,
+  projectGroups,
   refreshTheme,
   isImportOpen,
   onImportOpenChange,
@@ -556,6 +561,7 @@ export function ThemeLibrary({
   setAppearanceMode: (mode: ThemeMode) => boolean;
   customThemes: ReadonlyArray<ThemeDefinition>;
   initialAppearance: ThemeAppearance;
+  projectGroups: ReadonlyArray<SidebarProjectSnapshot>;
   refreshTheme: () => void;
   isImportOpen: boolean;
   onImportOpenChange: (open: boolean) => void;
@@ -566,6 +572,7 @@ export function ThemeLibrary({
   const gt = useGT();
   const openThemeEditor = useThemeEditorStore((store) => store.openThemeEditor);
   const environmentThemes = useEnvironmentThemeDefinitions();
+  const projectThemes = useProjectThemes();
   const [themeRemovalTarget, setThemeRemovalTarget] = useState<{
     theme: ThemeDefinition;
     collectionThemes: ReadonlyArray<ThemeDefinition>;
@@ -573,21 +580,29 @@ export function ThemeLibrary({
   const [isThemeRemovalOpen, setIsThemeRemovalOpen] = useState(false);
   const [themeIdsToRemove, setThemeIdsToRemove] = useState<ReadonlyArray<string>>([]);
   const themeIdsToRemoveSet = new Set(themeIdsToRemove);
+  const environmentThemeIds = new Set(environmentThemes.map((definition) => definition.id));
+  // Exclude local shadows of published environment themes because removing them still leaves
+  // the published theme available (matching unresolvableRemovedIds in handleConfirmRemoveTheme).
+  const unresolvableThemeIdsToRemove = new Set(
+    themeIdsToRemove.filter((id) => !environmentThemeIds.has(id)),
+  );
+  const affectedProjectThemeCount = isThemeRemovalOpen
+    ? countAffectedProjectsForThemeRemoval({
+        projectThemes,
+        groups: projectGroups.map((group) => ({
+          memberKeys: resolveProjectThemeKeysForGroup({
+            members: group.memberProjects,
+            fallbackProject: group,
+          }),
+        })),
+        unresolvableRemovedIds: unresolvableThemeIdsToRemove,
+      })
+    : 0;
   const removeDialogTheme = themeRemovalTarget?.theme;
   const removeDialogCollectionThemes = themeRemovalTarget?.collectionThemes ?? [];
   const canRemoveCollection = removeDialogCollectionThemes.length > 1;
   const removeDialogCollectionLabel =
     removeDialogTheme?.collection?.label ?? removeDialogTheme?.label;
-
-  const notifyThemeSaveFailure = () => {
-    toastManager.add(
-      stackedThreadToast({
-        type: "error",
-        title: gt`Couldn’t save theme selection`,
-        description: gt`Try again.`,
-      }),
-    );
-  };
 
   const notifyThemeRemovalFailure = () => {
     toastManager.add(
@@ -640,6 +655,14 @@ export function ThemeLibrary({
       notifyThemeRemovalFailure();
       return;
     }
+    // Skip pruning IDs that still resolve to a published environment theme after removing a local shadow.
+    const unresolvableRemovedIds = new Set(
+      [...removedIds].filter((id) => getThemeDefinition(id) === null),
+    );
+    if (!pruneProjectThemes(unresolvableRemovedIds)) {
+      notifyThemeSaveFailure();
+    }
+    refreshTheme();
     setIsThemeRemovalOpen(false);
   };
 
@@ -647,23 +670,26 @@ export function ThemeLibrary({
   const lightOwner = themeHalves?.light ?? baseCardId;
   const darkOwner = themeHalves?.dark ?? baseCardId;
 
-  const assignHalf = (appearance: ThemeAppearance, cardId: string | null) => {
+  const assignHalf = (appearance: ThemeAppearance, cardId: string | null): boolean => {
     const otherAppearance = appearance === "light" ? "dark" : "light";
     // To restore one default appearance, move the themed base to the opposite explicit half.
     if (cardId === null && baseCardId !== null) {
       // Read raw before persistTheme clears the mix; unstreamed published halves must not fall back to the
       // base.
       const otherOwner = readThemeHalvesRaw()[otherAppearance] ?? baseCardId;
-      if (!persistTheme(appearanceMode === "system" ? "system" : appearanceMode)) return;
+      if (!persistTheme(appearanceMode === "system" ? "system" : appearanceMode)) return false;
       if (!setThemeHalf(otherAppearance, otherOwner)) {
         setTheme(theme);
         notifyThemeSaveFailure();
+        return false;
       }
-      return;
+      return true;
     }
     if (!setThemeHalf(appearance, cardId)) {
       notifyThemeSaveFailure();
+      return false;
     }
+    return true;
   };
 
   const activeThemeForAppearance =
@@ -934,7 +960,7 @@ export function ThemeLibrary({
         onImported={(importedTheme) => {
           const modes = getThemeModes(importedTheme);
           if (modes.length === 1) {
-            assignHalf(modes[0]!, importedTheme.id);
+            if (!assignHalf(modes[0]!, importedTheme.id)) return false;
             toastManager.add(
               stackedThreadToast({
                 type: "success",
@@ -972,6 +998,18 @@ export function ThemeLibrary({
               {canRemoveCollection
                 ? gt`Select the variants you want to remove. You can restore them by importing the extension again.`
                 : gt`You can bring it back anytime by importing its JSON file.`}
+              {affectedProjectThemeCount > 0 ? (
+                <>
+                  {" "}
+                  {gt`${plural(
+                    { count: affectedProjectThemeCount },
+                    {
+                      "=1": part`1 project will switch back to your global theme.`,
+                      other: part`${{ count: affectedProjectThemeCount }} projects will switch back to your global theme.`,
+                    },
+                  )}`}
+                </>
+              ) : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {canRemoveCollection ? (

@@ -19,6 +19,8 @@
         const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "t3code:theme-follow-system";
         const THEME_APPEARANCE_MODE_STORAGE_KEY = "t3code:theme-appearance-mode";
         const THEME_HALVES_STORAGE_KEY = "t3code:theme-halves:v1";
+        const PROJECT_THEMES_STORAGE_KEY = "t3code:project-themes:v1";
+        const PROJECT_THEME_ROUTES_STORAGE_KEY = "t3code:project-theme-routes:v1";
         const SPLASH_COLORS = {
           light: {
             background: "#ffffff",
@@ -310,10 +312,104 @@
                 : appearanceMode === "system"
                   ? prefersDark
                   : appearanceMode === "dark";
-          const effectiveIsThemed = halfThemeId !== null || isThemed;
-          const effectiveThemeId = halfThemeId ?? themeId;
-          const effectiveCustomTheme = halfThemeId !== null ? halfCustomTheme : customTheme;
-          const effectiveThemeMode = halfThemeId !== null ? wantedMode : themeMode;
+          let effectiveIsThemed = halfThemeId !== null || isThemed;
+          let effectiveThemeId = halfThemeId ?? themeId;
+          let effectiveCustomTheme = halfThemeId !== null ? halfCustomTheme : customTheme;
+          let effectiveThemeMode = halfThemeId !== null ? wantedMode : themeMode;
+          let projectOverrideResolved = false;
+          try {
+            const rawBootPath =
+              typeof window.location?.hash === "string" && window.location.hash.startsWith("#/")
+                ? window.location.hash.slice(1).split("?")[0].split("#")[0]
+                : (window.location?.pathname ?? "/");
+            const bootSegments = rawBootPath.split("/").filter(Boolean);
+            // Kept in sync with NON_THREAD_ROUTE_PREFIXES in apps/web/src/projectThemes.ts (verified by themeBoot.test.ts).
+            const nonThreadPrefixes = {
+              draft: true,
+              settings: true,
+              projects: true,
+              issues: true,
+              "pull-requests": true,
+              workflows: true,
+              linked: true,
+              usage: true,
+              new: true,
+              pair: true,
+              connect: true,
+              "connect-agent": true,
+              "approve-agent": true,
+              guest: true,
+              welcome: true,
+            };
+            const firstSegment = bootSegments[0] ?? "";
+            const bootRouteKey =
+              bootSegments.length === 0
+                ? "/"
+                : bootSegments.length === 2 && !Object.hasOwn(nonThreadPrefixes, firstSegment)
+                  ? `/${firstSegment}/${bootSegments[1]}`
+                  : bootSegments.length === 3 && firstSegment === "threads"
+                    ? `/${bootSegments[1]}/${bootSegments[2]}`
+                    : null;
+            const readBootProjectKey = () => {
+              if (!bootRouteKey) return null;
+              try {
+                const routeKeys = JSON.parse(
+                  window.localStorage.getItem(PROJECT_THEME_ROUTES_STORAGE_KEY) ?? "null",
+                );
+                if (isRecord(routeKeys) && Object.hasOwn(routeKeys, bootRouteKey)) {
+                  const key = routeKeys[bootRouteKey];
+                  return typeof key === "string" && key.length > 0 ? key : null;
+                }
+              } catch {}
+              return null;
+            };
+            const lastProjectKey = readBootProjectKey();
+            if (lastProjectKey) {
+              const projectThemesRaw = JSON.parse(
+                window.localStorage.getItem(PROJECT_THEMES_STORAGE_KEY) ?? "null",
+              );
+              const projectEntry =
+                isRecord(projectThemesRaw) && Object.hasOwn(projectThemesRaw, lastProjectKey)
+                  ? projectThemesRaw[lastProjectKey]
+                  : null;
+              const rawOverrideId =
+                isRecord(projectEntry) && typeof projectEntry.themeId === "string"
+                  ? projectEntry.themeId
+                  : null;
+              const trimmedOverride = rawOverrideId ? rawOverrideId.trim() : "";
+              if (trimmedOverride === "system") {
+                effectiveIsThemed = false;
+                effectiveThemeId = "";
+                effectiveCustomTheme = null;
+                effectiveThemeMode = null;
+                projectOverrideResolved = true;
+              } else if (trimmedOverride.length > 0) {
+                const globalMode = isDark ? "dark" : "light";
+                const projectThemeId = Object.hasOwn(LEGACY_THEME_IDS, trimmedOverride)
+                  ? LEGACY_THEME_IDS[trimmedOverride]
+                  : trimmedOverride;
+                const projectBuiltIn = Object.hasOwn(BUILT_IN_THEME_MODES, projectThemeId)
+                  ? BUILT_IN_THEME_MODES[projectThemeId]
+                  : null;
+                const projectCustom = projectBuiltIn ? null : findCustomTheme(projectThemeId);
+                const projectModes =
+                  projectBuiltIn ??
+                  (projectCustom
+                    ? ["light", "dark"].filter(
+                        (mode) =>
+                          mode === projectCustom.appearance || projectCustom.variants?.[mode],
+                      )
+                    : null);
+                if (projectModes && projectModes.includes(globalMode)) {
+                  effectiveIsThemed = true;
+                  effectiveThemeId = projectThemeId;
+                  effectiveCustomTheme = projectCustom;
+                  effectiveThemeMode = globalMode;
+                  projectOverrideResolved = true;
+                }
+              }
+            }
+          } catch {}
           const customColors =
             effectiveIsThemed && effectiveCustomTheme
               ? effectiveThemeMode === effectiveCustomTheme.appearance
@@ -352,9 +448,11 @@
           } else {
             delete document.documentElement.dataset.themeId;
           }
-          // A resolved half is a selection even when the base theme is gone
-          // (deleting the base leaves the mix pointing at a real theme).
-          const hasSelection = halfThemeId !== null || (isKnownTheme && storedTheme !== null);
+          // A resolved project override or mix half is a selection even when the base theme is gone.
+          const hasSelection =
+            projectOverrideResolved ||
+            halfThemeId !== null ||
+            (isKnownTheme && storedTheme !== null);
           if (hasSelection) {
             document.documentElement.dataset.themeSelected = "true";
           } else {

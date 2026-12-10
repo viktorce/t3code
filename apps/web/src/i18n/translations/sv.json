@@ -17867,7 +17867,6 @@
   "c92657bb7f2293ff": "Behöver godkännande",
   "f1e5c1be1ac92361": "Godkänn",
   "fcb5f3c4d4753326": "Den här anslutningen kan inte godkänna kommandon. Använd en klient som får använda terminalen.",
-  "8e312c92e9aaa529": "Välj ett projekt för att hantera dess namn, ikon, utcheckningar och åtgärder.",
   "067beea7d8f6e2c9": "Visa alla miljöer",
   "eb576a5feda7b535": "Öppna",
   "e134599f9e75ef5e": "Accentfärgens nyans",
@@ -20411,7 +20410,6 @@
   "26e72b087b08e2e9": "Ta bort tema",
   "f1e050b52ceeca5b": "Använd de första varianterna för ljust och mörkt",
   "b964f298bb5a040b": "Använd för både ljust och mörkt",
-  "2c720fa3093b1a00": "Kunde inte spara temavalet",
   "92e7ba839f4303ed": "Kunde inte ta bort temat",
   "6f51c824d48f2358": "Utseendeläge",
   "51a0a7b4979ebaaf": "Följ systemets utseende",
@@ -23046,5 +23044,114 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
-  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"]
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "11ecede12525e20e": [["project"], " inställt på ", ["theme"]],
+  "bf1427b5aee8e3f6": "Gäller när T3 Code är i mörkt läge.",
+  "15326bb51b74da39": "Gäller när T3 Code är i ljust läge.",
+  "0dcdc7bca426f189": [["project"], " återställt till globalt tema"],
+  "a0cb4671bb37e2ae": ["Globalt tema inställt på ", ["theme"]],
+  "caa825d5c5a63bfa": [["project"], " använder fortfarande ", ["theme"], "."],
+  "84b5272e1028033b": ["Det här projektet använder fortfarande ", ["theme"], "."],
+  "e4c046bed12587c9": ["Använd globalt tema i ", ["project"]],
+  "7b320917ef3f01b3": "Använd globalt tema",
+  "18c8e7075a65b8e9": ["Visar ", ["projectTheme"], " · Globalt: ", ["theme"]],
+  "eb3fdf0a0d0db715": "Byt projekttema",
+  "c9617ab259fda209": "Global standard",
+  "6e74b9cd385c3939": "Globalt",
+  "47f4af6a403279cb": "Sparat",
+  "d72b6402725bb9b5": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " använder ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    ". Ändringar här gäller projekt som använder det globala temat."
+  ],
+  "0c9a94ea5b1ae97b": [
+    "I mörkt läge använder ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " i stället för ditt globala tema."
+  ],
+  "c5d86c06a3d2b8c4": [
+    "I ljust läge använder ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    {
+      "t": "strong",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " i stället för ditt globala tema."
+  ],
+  "ade88c2841e5a424": "Projektinställningar",
+  "4ccfd48747a97650": "Använd globalt tema",
+  "30bc625b0f991ee2": [["label"], " (ej tillgängligt)"],
+  "dbcee64bfe419f6e": "Återställ projekttema till global standard",
+  "f80abd824b611527": "Projekttema",
+  "62f9fefafef61969": "Sök teman",
+  "a403eb7afe97b2bf": "Sparat för mörkt läge. Ditt globala tema används medan T3 Code är i ljust läge.",
+  "1c64b44d7af817d0": "Sparat för ljust läge. Ditt globala tema används medan T3 Code är i mörkt läge.",
+  "ede2514523bac345": "Gäller för trådar utan projekt. Sparat på den här enheten.",
+  "7ce9c6d71e3ed47d": "Gäller för alla utcheckningar i den här projektgruppen när du öppnar deras trådar. Sparat på den här enheten.",
+  "01703a138aba19dc": "Används medan du är i det här projektets trådar. Sparat på den här enheten.",
+  "2715a9cabe5287a0": "Används när du öppnar det här projektets trådar. Sparat på den här enheten.",
+  "02b7354584b4cc00": "Inga teman hittades.",
+  "537205de7369bad0": "Välj ett projekt för att hantera namn, ikon, tema, utcheckningar och åtgärder.",
+  "79c297e364344af7": "Projektteman",
+  "bad637bfe11b4329": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "1 projekt växlar tillbaka till ditt globala tema.",
+        "other": [["count"], " projekt växlar tillbaka till ditt globala tema."]
+      }
+    ]
+  ],
+  "a9bdc9f083f64cc1": "projekt tema utseende färger palett åsidosätt lokalt",
+  "896015cf38061615": ["Tidigare: ", ["theme"], "."],
+  "6fc57c87876fed52": [
+    "Det sparade temat ”",
+    ["label"],
+    "” är inte tillgängligt på den här enheten. Ditt globala tema används tills det installeras eller ändras."
+  ],
+  "6b43a5dcd5d45f84": ["Använd globalt tema (", ["theme"], ")"]
 }

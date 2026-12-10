@@ -18,7 +18,7 @@ import {
   type ThemePreference,
 } from "../themePalette";
 import { useClientSettings } from "./useSettings";
-import { useTheme } from "./useTheme";
+import { useRenderedTheme } from "./useTheme";
 
 function resolveActiveThemeColors(
   theme: ThemePreference,
@@ -32,7 +32,7 @@ function resolveActiveThemeColors(
 }
 
 export function useHtmlRenderTheme() {
-  const { theme, resolvedTheme, themeHalves } = useTheme();
+  const { theme, resolvedTheme, themeHalves } = useRenderedTheme();
   // Custom and published palettes can be edited in place, under an unchanged preference.
   const colors = useSyncExternalStore(
     subscribeToCustomThemes,

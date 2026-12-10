@@ -268,6 +268,7 @@ export interface CommandPaletteGroup {
   readonly value: string;
   readonly label: string;
   readonly items: ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem>;
+  readonly excludeFromNestedSearch?: boolean;
 }
 
 export interface CommandPaletteView {
@@ -763,8 +764,9 @@ export function buildNestedSearchItems(
     // A query that only names the submenu ("new thread in") wants the submenu row itself.
     if (foldSearchQuery(stem).startsWith(foldedQuery)) return [];
     const prefix = stem === parent.title ? `${stem}: ` : `${stem.trimEnd()} `;
-    return parent.groups.flatMap((group) =>
-      group.items.flatMap((child) => {
+    return parent.groups.flatMap((group) => {
+      if (group.excludeFromNestedSearch) return [];
+      return group.items.flatMap((child) => {
         const name = nameOf(child);
         if (child.kind !== "action" || name === undefined) return [];
         const title = `${prefix}${name}`;
@@ -772,8 +774,8 @@ export function buildNestedSearchItems(
         const { searchTitle: _searchTitle, ...rest } = child;
         // Only the combined title: child keywords like "theme" would list every theme.
         return [{ ...rest, title, searchTerms: [title] }];
-      }),
-    );
+      });
+    });
   });
 }
 

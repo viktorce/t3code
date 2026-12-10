@@ -8,7 +8,10 @@ import {
   buildProjectGroups,
   derivePhysicalProjectKey,
   resolveGroupDefaultProject,
+  resolveProjectThemeKeysForGroup,
+  resolveProjectThemeKeysForProject,
   resolveScratchProjectScopeKey,
+  SCRATCH_PROJECT_THEME_KEY,
   type ProjectGroupingSettings,
 } from "./projectGrouping.ts";
 
@@ -353,5 +356,120 @@ describe("project pins and archives", () => {
     const partial = group({ ...local, pinnedAt: at, archivedAt: at }, other);
     expect(partial).toMatchObject({ pinned: true, archived: false });
     expect(group({ ...local, archivedAt: at }, { ...other, archivedAt: at }).archived).toBe(true);
+  });
+});
+
+describe("project theme keys", () => {
+  it("uses the shared scratch key for scratch projects", () => {
+    const scratch = makeProject("scratch", "/scratch/a", {
+      isScratch: true,
+      repositoryIdentity: null,
+    });
+    const repoSettings = settings("repository");
+    expect(
+      resolveProjectThemeKeysForGroup({
+        members: [scratch],
+        fallbackProject: scratch,
+      }),
+    ).toEqual([SCRATCH_PROJECT_THEME_KEY]);
+    expect(resolveProjectThemeKeysForProject(scratch, [scratch], repoSettings)).toEqual([
+      SCRATCH_PROJECT_THEME_KEY,
+    ]);
+  });
+
+  it("collects physical keys across grouped checkouts with the preferred checkout first", () => {
+    const local = makeProject("local", "/work/t3code");
+    const remote = makeProject("remote", "/srv/t3code", {
+      environmentId: EnvironmentId.make("remote"),
+    });
+    const repoSettings = settings("repository");
+    const localKey = derivePhysicalProjectKey(local);
+    const remoteKey = derivePhysicalProjectKey(remote);
+
+    expect(
+      resolveProjectThemeKeysForGroup({
+        members: [local, remote],
+        fallbackProject: local,
+        preferredProjectRef: { environmentId: remote.environmentId, projectId: remote.id },
+      }),
+    ).toEqual([remoteKey, localKey]);
+
+    expect(resolveProjectThemeKeysForProject(remote, [local, remote], repoSettings)).toEqual([
+      remoteKey,
+      localKey,
+    ]);
+  });
+
+  it("matches buildProjectGroups deduplication and grouping modes without changing member keys", () => {
+    const monorepoIdentity = { ...repositoryIdentity, rootPath: "/work/t3code" };
+    const staleDuplicate = makeProject("web-old", "/work/t3code/apps/web", {
+      repositoryIdentity: monorepoIdentity,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const web = makeProject("web", "/work/t3code/apps/web", {
+      repositoryIdentity: null,
+      updatedAt: "2026-01-02T00:00:00.000Z",
+    });
+    const server = makeProject("server", "/work/t3code/apps/server", {
+      repositoryIdentity: monorepoIdentity,
+    });
+    const allProjects = [staleDuplicate, web, server];
+    const webKey = derivePhysicalProjectKey(web);
+    const serverKey = derivePhysicalProjectKey(server);
+
+    const repoSettings = settings("repository");
+    const repoGroup = buildProjectGroups({
+      projects: allProjects,
+      settings: repoSettings,
+      groupScratchProjects: true,
+    })[0]!;
+    expect(resolveProjectThemeKeysForProject(web, allProjects, repoSettings)).toEqual(
+      resolveProjectThemeKeysForGroup({
+        members: repoGroup.members.map((member) => member.project),
+        fallbackProject: repoGroup.representative,
+        preferredProjectRef: { environmentId: web.environmentId, projectId: web.id },
+      }),
+    );
+    expect(resolveProjectThemeKeysForProject(web, allProjects, repoSettings)).toEqual([
+      webKey,
+      serverKey,
+    ]);
+    // Passing the stale duplicate record still prioritizes the active checkout's physical winner.
+    expect(resolveProjectThemeKeysForProject(staleDuplicate, allProjects, repoSettings)).toEqual([
+      webKey,
+      serverKey,
+    ]);
+
+    for (const modeSettings of [
+      repoSettings,
+      settings("separate"),
+      settings("repository_path"),
+      {
+        sidebarProjectGroupingMode: "repository" as const,
+        sidebarProjectGroupingOverrides: { [serverKey]: "separate" as const },
+      },
+    ]) {
+      const groups = buildProjectGroups({
+        projects: allProjects,
+        settings: modeSettings,
+        groupScratchProjects: true,
+      });
+      for (const group of groups) {
+        for (const member of group.members) {
+          expect(
+            resolveProjectThemeKeysForProject(member.project, allProjects, modeSettings),
+          ).toEqual(
+            resolveProjectThemeKeysForGroup({
+              members: group.members.map((entry) => entry.project),
+              fallbackProject: group.representative,
+              preferredProjectRef: {
+                environmentId: member.project.environmentId,
+                projectId: member.project.id,
+              },
+            }),
+          );
+        }
+      }
+    }
   });
 });

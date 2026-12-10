@@ -1778,6 +1778,22 @@ export function applyThemeColorPreview(
   setThemePreviewAppearance(appearance);
 }
 
+/** Looks up a theme definition, treating an explicit `themeDefinitions` list as authoritative alongside built-ins. */
+export function findThemeDefinition(
+  theme: ThemePreference,
+  themeDefinitions?: ReadonlyArray<ThemeDefinition>,
+): ThemeDefinition | null {
+  const canonicalId = themeIdFromPreference(theme);
+  if (themeDefinitions !== undefined) {
+    return (
+      BUILT_IN_THEMES.find((candidate) => candidate.id === canonicalId) ??
+      themeDefinitions.find((candidate) => candidate.id === canonicalId) ??
+      null
+    );
+  }
+  return getThemeDefinition(canonicalId);
+}
+
 export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppearance): void {
   if (typeof document === "undefined") return;
 
@@ -1785,11 +1801,7 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
   if (!root?.style) return;
 
   setThemePreviewAppearance(null);
-  const palette = getThemeDefinition(theme);
-  setAppliedThemeSyntax(palette?.syntax);
-  applyThemeCss(palette?.css);
-  applyThemeBackground(palette?.id);
-
+  const palette = findThemeDefinition(theme);
   if (palette) {
     root.dataset.themeId = palette.id;
     const mode = appearance ?? legacyThemeMode(theme) ?? palette.appearance;
@@ -1798,6 +1810,9 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
       root.style.setProperty(APP_THEME_VARIABLES[role], value);
     }
     applyContextChipVariables(root, colors);
+    setAppliedThemeSyntax(palette.syntax);
+    applyThemeCss(palette.css);
+    applyThemeBackground(palette.id);
     return;
   }
 
@@ -1806,6 +1821,9 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
     root.style.removeProperty(variable);
   }
   applyContextChipVariables(root, getStandardPaintedThemeColors(appearance ?? "light"));
+  setAppliedThemeSyntax(undefined);
+  applyThemeCss(undefined);
+  applyThemeBackground(undefined);
 }
 
 export function resolveThemeAppearance(

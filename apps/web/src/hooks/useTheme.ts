@@ -25,6 +25,12 @@ import {
   type ThemeHalves,
   type ThemePreferenceMode,
 } from "../themePalette";
+import { resolveEffectiveThemeState } from "../projectThemes";
+import {
+  getActiveProjectOverrideEntry,
+  seedBootProjectThemeContext,
+  subscribeProjectThemeRepaint,
+} from "./projectThemeStore";
 
 type Theme = ThemePreference;
 type ThemeSnapshot = {
@@ -34,6 +40,13 @@ type ThemeSnapshot = {
   followSystem: boolean;
   appearanceMode: ThemePreferenceMode;
   themeHalves: ThemeHalves | null;
+};
+
+export type RenderedThemeSnapshot = {
+  theme: Theme;
+  resolvedTheme: ThemeAppearance;
+  themeHalves: ThemeHalves | null;
+  appliedOverrideId: Theme | null;
 };
 
 type DesktopThemeBridge = Pick<DesktopBridge, "setTheme">;
@@ -47,6 +60,12 @@ const DEFAULT_THEME_SNAPSHOT: ThemeSnapshot = {
   followSystem: true,
   appearanceMode: "system",
   themeHalves: null,
+};
+const DEFAULT_RENDERED_THEME_SNAPSHOT: RenderedThemeSnapshot = {
+  theme: "system",
+  resolvedTheme: "light",
+  themeHalves: null,
+  appliedOverrideId: null,
 };
 
 export function readThemeHalves(): ThemeHalves | null {
@@ -124,15 +143,67 @@ export class DesktopThemeSyncError extends Schema.TaggedError<DesktopThemeSyncEr
 const isDesktopThemeSyncError = Schema.is(DesktopThemeSyncError);
 
 let listeners: Array<() => void> = [];
+let renderedThemeListeners: Array<() => void> = [];
 let lastSnapshot: ThemeSnapshot | null = null;
 let snapshotStale = true;
+let lastRenderedSnapshot: RenderedThemeSnapshot | null = null;
+let renderedSnapshotStale = true;
 let lastDesktopTheme: "light" | "dark" | "system" | null = null;
-let lastAppliedTheme: Omit<ThemeSnapshot, "resolvedTheme"> | null = null;
+let lastAppliedTheme: {
+  renderedTheme: Theme;
+  renderedHalvesSignature: string;
+  resolvedAppearance: ThemeAppearance;
+  systemDark: boolean;
+} | null = null;
+let noTransitionsFrame: number | null = null;
 let themeStorageReadFailure: ThemeStorageError | null = null;
 
-function emitChange() {
+function emitGlobalChange() {
   snapshotStale = true;
+  renderedSnapshotStale = true;
   for (const listener of listeners) listener();
+  for (const listener of renderedThemeListeners) listener();
+}
+
+function emitRenderedChange() {
+  renderedSnapshotStale = true;
+  for (const listener of renderedThemeListeners) listener();
+}
+
+function resolveEffectiveTheme(globalThemeOverride?: Theme) {
+  const globalTheme = globalThemeOverride ?? getStored();
+  const appearanceMode = readAppearanceModePreference(globalTheme);
+  const followSystem = appearanceMode === "system";
+  const systemDark = followSystem ? getSystemDark() : false;
+  const globalHalves = readStoredThemeHalves();
+  const globalResolvedAppearance = resolveThemeAppearance(
+    globalTheme,
+    systemDark,
+    followSystem,
+    appearanceMode,
+    globalHalves,
+  );
+  const overrideEntry = getActiveProjectOverrideEntry();
+  const rendered = resolveEffectiveThemeState({
+    globalTheme,
+    globalHalves,
+    globalResolvedAppearance,
+    overrideThemeId: overrideEntry?.themeId ?? null,
+  });
+  return {
+    global: {
+      theme: globalTheme,
+      halves: globalHalves,
+      appearanceMode,
+      followSystem,
+      systemDark,
+      resolvedAppearance: globalResolvedAppearance,
+    },
+    rendered: {
+      ...rendered,
+      resolvedAppearance: globalResolvedAppearance,
+    },
+  };
 }
 
 function getSystemDark() {
@@ -303,45 +374,53 @@ export function syncBrowserChromeTheme() {
   }
 }
 
-function applyTheme(theme: Theme, { suppressTransitions = false, preservePreview = true } = {}) {
+function applyTheme(
+  globalThemeOverride?: Theme,
+  { suppressTransitions = false, preservePreview = true } = {},
+) {
   if (typeof document === "undefined" || typeof window === "undefined") return;
+  snapshotStale = true;
+  renderedSnapshotStale = true;
   if (preservePreview && document.documentElement.dataset?.themeId === THEME_PREVIEW_ID) {
     return;
   }
-  const appearanceMode = readAppearanceModePreference(theme);
-  const followSystem = appearanceMode === "system";
-  const systemDark = followSystem ? getSystemDark() : false;
-  const themeHalves = readStoredThemeHalves();
+  const { global, rendered } = resolveEffectiveTheme(globalThemeOverride);
+  const nextRenderedHalvesSignature = themeHalvesSignature(rendered.renderedHalves);
   if (
-    lastAppliedTheme?.theme === theme &&
-    lastAppliedTheme.systemDark === systemDark &&
-    lastAppliedTheme.followSystem === followSystem &&
-    lastAppliedTheme.appearanceMode === appearanceMode &&
-    themeHalvesSignature(lastAppliedTheme.themeHalves) === themeHalvesSignature(themeHalves)
+    lastAppliedTheme?.renderedTheme === rendered.renderedTheme &&
+    lastAppliedTheme.renderedHalvesSignature === nextRenderedHalvesSignature &&
+    lastAppliedTheme.resolvedAppearance === rendered.resolvedAppearance &&
+    lastAppliedTheme.systemDark === global.systemDark
   ) {
-    syncDesktopTheme(theme, followSystem, appearanceMode);
+    syncDesktopTheme(global.theme, global.followSystem, global.appearanceMode, global.halves);
     return;
   }
 
   if (suppressTransitions) {
+    if (noTransitionsFrame !== null) {
+      cancelAnimationFrame(noTransitionsFrame);
+      noTransitionsFrame = null;
+    }
     document.documentElement.classList.add("no-transitions");
   }
-  const resolvedAppearance = resolveThemeAppearance(
-    theme,
-    systemDark,
-    followSystem,
-    appearanceMode,
-    themeHalves,
+  applyThemePalette(
+    resolveThemeHalf(rendered.renderedTheme, rendered.renderedHalves, rendered.resolvedAppearance),
+    rendered.resolvedAppearance,
   );
-  applyThemePalette(resolveThemeHalf(theme, themeHalves, resolvedAppearance), resolvedAppearance);
-  document.documentElement.classList.toggle("dark", resolvedAppearance === "dark");
-  lastAppliedTheme = { theme, systemDark, followSystem, appearanceMode, themeHalves };
+  document.documentElement.classList.toggle("dark", rendered.resolvedAppearance === "dark");
+  lastAppliedTheme = {
+    renderedTheme: rendered.renderedTheme,
+    renderedHalvesSignature: nextRenderedHalvesSignature,
+    resolvedAppearance: rendered.resolvedAppearance,
+    systemDark: global.systemDark,
+  };
   syncBrowserChromeTheme();
-  syncDesktopTheme(theme, followSystem, appearanceMode);
+  syncDesktopTheme(global.theme, global.followSystem, global.appearanceMode, global.halves);
   if (suppressTransitions) {
     // Force a reflow so the no-transitions class takes effect before removal
     void document.documentElement.offsetHeight;
-    requestAnimationFrame(() => {
+    noTransitionsFrame = requestAnimationFrame(() => {
+      noTransitionsFrame = null;
       document.documentElement.classList.remove("no-transitions");
     });
   }
@@ -365,10 +444,10 @@ function syncDesktopTheme(
   theme: Theme,
   followSystem?: boolean,
   appearanceMode?: ThemePreferenceMode,
+  halves: ThemeHalves | null = readStoredThemeHalves(),
 ) {
   if (typeof window === "undefined") return;
   const bridge = window.desktopBridge;
-  const halves = readStoredThemeHalves();
   const desktopTheme = resolveDesktopTheme(theme, followSystem, appearanceMode, halves);
   if (!bridge || typeof bridge.setTheme !== "function" || lastDesktopTheme === desktopTheme) {
     return;
@@ -391,8 +470,14 @@ function syncDesktopTheme(
   );
 }
 
+subscribeProjectThemeRepaint(() => {
+  applyTheme(undefined, { suppressTransitions: true, preservePreview: true });
+  emitRenderedChange();
+});
+
 if (typeof document !== "undefined" && typeof window !== "undefined") {
-  applyTheme(getStored());
+  seedBootProjectThemeContext();
+  applyTheme();
 }
 
 function getSnapshot(): ThemeSnapshot {
@@ -433,62 +518,119 @@ function getServerSnapshot() {
   return DEFAULT_THEME_SNAPSHOT;
 }
 
+function getRenderedSnapshot(): RenderedThemeSnapshot {
+  if (typeof window === "undefined") return DEFAULT_RENDERED_THEME_SNAPSHOT;
+  if (!renderedSnapshotStale && lastRenderedSnapshot) return lastRenderedSnapshot;
+  renderedSnapshotStale = false;
+  const { rendered } = resolveEffectiveTheme();
+  if (
+    lastRenderedSnapshot &&
+    lastRenderedSnapshot.theme === rendered.renderedTheme &&
+    lastRenderedSnapshot.resolvedTheme === rendered.resolvedAppearance &&
+    lastRenderedSnapshot.appliedOverrideId === rendered.appliedOverrideId &&
+    themeHalvesSignature(lastRenderedSnapshot.themeHalves) ===
+      themeHalvesSignature(rendered.renderedHalves)
+  ) {
+    return lastRenderedSnapshot;
+  }
+  lastRenderedSnapshot = {
+    theme: rendered.renderedTheme,
+    resolvedTheme: rendered.resolvedAppearance,
+    themeHalves: rendered.renderedHalves,
+    appliedOverrideId: rendered.appliedOverrideId,
+  };
+  return lastRenderedSnapshot;
+}
+
+function getRenderedServerSnapshot() {
+  return DEFAULT_RENDERED_THEME_SNAPSHOT;
+}
+
 function handleSystemAppearanceChange() {
   const storedTheme = getStored();
   if (readAppearanceModePreference(storedTheme) === "system") {
     applyTheme(storedTheme, { suppressTransitions: true });
   }
-  emitChange();
+  emitGlobalChange();
 }
 
 function handleStorageChange(e: StorageEvent) {
   if (e.key === STORAGE_KEY) {
     themeStorageReadFailure = null;
     applyTheme(getStored(), { suppressTransitions: true });
-    emitChange();
+    emitGlobalChange();
   } else if (e.key === THEME_FOLLOW_SYSTEM_STORAGE_KEY) {
     applyTheme(getStored(), { suppressTransitions: true });
-    emitChange();
+    emitGlobalChange();
   } else if (e.key === THEME_APPEARANCE_MODE_STORAGE_KEY || e.key === THEME_HALVES_STORAGE_KEY) {
     applyTheme(getStored(), { suppressTransitions: true });
-    emitChange();
+    emitGlobalChange();
   } else if (e.key === CUSTOM_THEMES_STORAGE_KEY || e.key === null) {
-    if (e.key === null) themeStorageReadFailure = null;
+    if (e.key === null) {
+      themeStorageReadFailure = null;
+    }
     invalidateCustomThemes();
     lastAppliedTheme = null;
     applyTheme(getStored(), { suppressTransitions: true });
-    emitChange();
+    emitGlobalChange();
   }
 }
 
 let removeWindowListeners: (() => void) | null = null;
 
+function ensureWindowListeners(): void {
+  if (typeof window === "undefined" || removeWindowListeners) return;
+  const mq = typeof window.matchMedia === "function" ? window.matchMedia(MEDIA_QUERY) : null;
+  mq?.addEventListener("change", handleSystemAppearanceChange);
+  window.addEventListener("storage", handleStorageChange);
+  removeWindowListeners = () => {
+    mq?.removeEventListener("change", handleSystemAppearanceChange);
+    window.removeEventListener("storage", handleStorageChange);
+  };
+}
+
+function releaseWindowListenersIfIdle(): void {
+  if (listeners.length === 0 && renderedThemeListeners.length === 0) {
+    removeWindowListeners?.();
+    removeWindowListeners = null;
+  }
+}
+
 function subscribe(listener: () => void): () => void {
   if (typeof window === "undefined") return () => {};
   listeners.push(listener);
-
-  if (!removeWindowListeners) {
-    const mq = typeof window.matchMedia === "function" ? window.matchMedia(MEDIA_QUERY) : null;
-    mq?.addEventListener("change", handleSystemAppearanceChange);
-    window.addEventListener("storage", handleStorageChange);
-    removeWindowListeners = () => {
-      mq?.removeEventListener("change", handleSystemAppearanceChange);
-      window.removeEventListener("storage", handleStorageChange);
-    };
-  }
-
+  ensureWindowListeners();
   return () => {
     listeners = listeners.filter((l) => l !== listener);
-    if (listeners.length === 0) {
-      removeWindowListeners?.();
-      removeWindowListeners = null;
-    }
+    releaseWindowListenersIfIdle();
+  };
+}
+
+function subscribeRenderedTheme(listener: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  renderedThemeListeners.push(listener);
+  ensureWindowListeners();
+  return () => {
+    renderedThemeListeners = renderedThemeListeners.filter((l) => l !== listener);
+    releaseWindowListenersIfIdle();
   };
 }
 
 /** For shortcuts and other handlers outside React that read the theme at event time. */
 export function getThemeSnapshot(): ThemeSnapshot {
   return getSnapshot();
+}
+
+export function getRenderedThemeSnapshot(): RenderedThemeSnapshot {
+  return getRenderedSnapshot();
+}
+
+export function useRenderedTheme(): RenderedThemeSnapshot {
+  return useSyncExternalStore(
+    subscribeRenderedTheme,
+    getRenderedSnapshot,
+    getRenderedServerSnapshot,
+  );
 }
 
 /** For code outside React (worker pools) that follows the rendered appearance. */
@@ -505,8 +647,8 @@ export function getRenderedAppearance(): ThemeAppearance {
   return getThemePreviewAppearance() ?? getSnapshot().resolvedTheme;
 }
 
-export function useRenderedAppearance() {
-  const { resolvedTheme } = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+export function useRenderedAppearance(): ThemeAppearance {
+  const { resolvedTheme } = useTheme();
   const previewAppearance = useSyncExternalStore(
     subscribeToThemePreview,
     getThemePreviewAppearance,
@@ -551,7 +693,7 @@ export function setTheme(next: Theme): boolean {
     return false;
   }
   applyTheme(next, { suppressTransitions: true });
-  emitChange();
+  emitGlobalChange();
   return true;
 }
 
@@ -576,7 +718,7 @@ export function setAppearanceMode(nextAppearanceMode: ThemePreferenceMode): bool
   }
   themeStorageReadFailure = null;
   applyTheme(getStored(), { suppressTransitions: true });
-  emitChange();
+  emitGlobalChange();
   return true;
 }
 
@@ -606,7 +748,7 @@ function setThemeHalf(appearance: ThemeAppearance, themeId: string | null): bool
     return false;
   }
   applyTheme(getStored(), { suppressTransitions: true });
-  emitChange();
+  emitGlobalChange();
   return true;
 }
 
@@ -628,7 +770,7 @@ function clearThemeHalves(): boolean {
     return false;
   }
   applyTheme(getStored(), { suppressTransitions: true });
-  emitChange();
+  emitGlobalChange();
   return true;
 }
 
@@ -636,7 +778,7 @@ export function refreshTheme({ preservePreview = false } = {}): void {
   if (typeof window === "undefined") return;
   lastAppliedTheme = null;
   applyTheme(getStored(), { suppressTransitions: true, preservePreview });
-  emitChange();
+  emitGlobalChange();
 }
 
 export function useTheme() {
