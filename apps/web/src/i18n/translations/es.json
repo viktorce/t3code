@@ -6781,7 +6781,6 @@
   "f844c41fac2d339c": "Actual",
   "69154433587763c0": "No hay acciones que coincidan.",
   "90c3a382ecefa0ce": "No hay comandos, proyectos ni hilos que coincidan.",
-  "55d9530a0a1374e0": ["Ajustes · ", ["section"]],
   "0462710704f77d56": "Sistema",
   "4aba6b8ab9dc0484": "Claro",
   "cfa1cbe98de1978a": "Oscuro",
@@ -8619,13 +8618,10 @@
   "9d28d58651b90271": "Marcar como no leído",
   "37217296b2d03faf": "Mover a un proyecto…",
   "73b1134b02efda15": "Continuar en otra máquina…",
-  "c3f232dde5df8094": "Mostrar todos los proyectos",
-  "67e4f470a455ad23": ["Filtrar por ", ["project"]],
   "be9c6f9e4e9bd781": "Convertir en proyecto",
   "662e3aee2fab6995": "Resolución automática",
   "b342eb56e62beedd": "Según los ajustes",
   "8f769eaef1b7d7e8": "Nunca",
-  "1f8bf7d711574275": "Hilo",
   "53f81ff92ff07943": "ID del hilo",
   "875235e18aff9e7e": "Archivar hilo",
   "22cdd22bba830acc": "Eliminar",
@@ -8899,9 +8895,20 @@
   "d76787f796274a3c": ["¿Desfijar el hilo \"", ["title"], "\"?"],
   "6695b76e97426e7a": "Esto sacará el hilo de tu sección de fijados.",
   "705d2c620bd5c963": "Hilo eliminado, pero falló la navegación",
+  "b6400464380c3b77": ["Eliminar también el worktree \"", ["name"], "\""],
+  "486b57891bd94185": "Ningún otro hilo lo usa. Se perderán los cambios sin confirmar que contenga.",
+  "7ad15d36f48578fc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Eliminar también ", ["count"], " worktree"],
+        "other": ["Eliminar también ", ["count"], " worktrees"]
+      }
+    ]
+  ],
+  "7aa83b46fd959fdc": "Ningún otro hilo los usa. Se perderán los cambios sin confirmar que contengan.",
   "e7948a6f2bea1555": "No se pudo deshacer el archivado",
-  "99a1e8b0fadf39c2": "Este hilo es el único vinculado a este worktree:",
-  "82c8341b89d7abbf": "¿Eliminar también el worktree?",
   "0ee960d023f87dd9": "Esta conexión ya no puede quitar worktrees.",
   "e0cbb5c79ac6b295": "No se pudo eliminar el worktree",
   "3599d3336a5a308f": "Worktree eliminado, pero falló la actualización del estado de Git",
@@ -10080,6 +10087,7 @@
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
   "be8f34b3eb795bd9": "No se pudo cargar el trabajo. Haz clic para reintentarlo.",
   "af6bc7ae73374c91": "Cargando el historial de trabajo",
+  "015a485547489ae6": "Aún no hay mensajes",
   "70267e0b78c1df51": "Envía un mensaje para empezar la conversación.",
   "8c2d81e40e6a8454": [
     {
@@ -10888,7 +10896,6 @@
   "77dfbefcf82a7a2e": "Solicitud de permiso",
   "d59f43c16eeb635a": "Aprobación de acceso de app",
   "bc19acf16bc1916c": "Solicitud de acceso de app",
-  "9c65d76ca030950f": "Esperando aprobación",
   "b7419ed1c775db7e": "El proceso del proveedor ya no existe. Interrumpe o reinicia la ejecución para responder.",
   "d7dd8bda8962c48f": "Texto pegado",
   "799ec087e40f686e": "Archivo",
@@ -19071,6 +19078,7 @@
   "9bbc5272ef9e9c14": "Confirmar al desfijar hilos",
   "3814b232dbd559e3": "Restablecer la confirmación al archivar al valor predeterminado",
   "20d38004ec3b981e": "Confirmar al archivar hilos",
+  "07735e0aa162e039": "Sigue preguntando si eliminar los worktrees sin uso cuando corresponde.",
   "1ab7dd271817a331": "Restablecer la confirmación al eliminar al valor predeterminado",
   "70b4bb9938ab89c9": "Confirmar al eliminar hilos",
   "86dc9a1220ae0f5a": "Restablecer la confirmación al cerrar terminales al valor predeterminado",
@@ -20734,8 +20742,8 @@
   "d6680863aecd5aad": "Equilibrio entre precisión y velocidad para los idiomas seleccionados en los benchmarks de referencia de Handy.",
   "99c5bc662e896a52": "Más rápido que \"Recomendado\" en este hardware de referencia, con una precisión útil.",
   "56f4cf580fe3fccc": "Mayor precisión con un tiempo de procesamiento de referencia más largo para los idiomas seleccionados.",
-  "842f60f1e7756e7f": "Vista previa en directo",
-  "a7e74fc6f2e96237": "Muestra las palabras en tu borrador mientras hablas, antes de que termine la grabación.",
+  "1f78b910c2f0f606": "Transcripción en tiempo real",
+  "9650fe80711554d9": "Este modelo puede transcribir la voz mientras grabas.",
   "0e49a875f4e8853c": "Traducir",
   "e8ec4ed1bb30bb41": "Puede escribir texto en inglés a partir de voz en otro idioma. Activa Traducir al inglés para usarlo.",
   "d7a188a723ac7d5a": [
@@ -20782,7 +20790,7 @@
   "dc6f407ba5e69d41": "Modelo en memoria",
   "eeb001ea5e6cefc8": "No se pudo liberar el modelo",
   "ab732b0fa2fbcd09": "Transcripción en streaming",
-  "ee06631d954671d1": "Transcribe mientras grabas. Desactívalo para transcribir al parar, lo que puede ayudar cuando la transcripción en directo se retrasa.",
+  "79223fd2dc2e037f": "Transcribe mientras grabas. En ambos casos, el borrador se actualiza cuando dejas de grabar. Desactívalo para transcribir al parar, lo que puede ayudar cuando la transcripción se retrasa.",
   "8fa4062d32019264": "Este modelo no admite streaming nativo.",
   "4bf3d831ca39ec14": "Hardware",
   "35ed9ff75aeec07f": "Automático usa la GPU del entorno cuando tiene una.",
@@ -23334,5 +23342,27 @@
   "906ff163a619191c": "Usar un código de emparejamiento en su lugar",
   "fd57ce952a2aa416": "opcional",
   "22061727f95c9104": "Script de control",
-  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0."
+  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
+  "f80e32a081fb3147": "Quitar de resueltos",
+  "afa99739f00a3690": "Compartir con un invitado…",
+  "7e902de2e09b5afc": "Reactivar",
+  "232e5d23fb153493": "Archivar",
+  "f9849d33b5718e2e": "Desfijar",
+  "3929694003d683ca": "Eliminar…",
+  "fcdec2506ba52c87": "Organizar",
+  "73d28359cd450c43": "Cambiar nombre…",
+  "5d17cc8341b19ee1": "Enlace del hilo",
+  "1d0c0c1419decff5": "Fijar",
+  "aefb74928bd5de6a": "Resolver",
+  "4412f47232ce48f8": "Transferir",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " hilo con pull request"],
+        "other": [["shown"], " hilos con pull request"]
+      }
+    ]
+  ]
 }

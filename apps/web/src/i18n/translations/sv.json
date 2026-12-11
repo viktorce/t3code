@@ -6725,7 +6725,6 @@
   "f844c41fac2d339c": "Aktuellt",
   "69154433587763c0": "Inga matchande åtgärder.",
   "90c3a382ecefa0ce": "Inga matchande kommandon, projekt eller trådar.",
-  "55d9530a0a1374e0": ["Inställningar · ", ["section"]],
   "0462710704f77d56": "System",
   "4aba6b8ab9dc0484": "Ljust",
   "cfa1cbe98de1978a": "Mörkt",
@@ -8565,13 +8564,10 @@
   "9d28d58651b90271": "Markera som oläst",
   "37217296b2d03faf": "Flytta till projekt…",
   "73b1134b02efda15": "Fortsätt på en annan dator…",
-  "c3f232dde5df8094": "Visa alla projekt",
-  "67e4f470a455ad23": ["Filtrera efter ", ["project"]],
   "be9c6f9e4e9bd781": "Gör om till projekt",
   "662e3aee2fab6995": "Beteende för automatisk markering som klar",
   "b342eb56e62beedd": "Följ inställningarna",
   "8f769eaef1b7d7e8": "Aldrig",
-  "1f8bf7d711574275": "Tråd",
   "53f81ff92ff07943": "Tråd-ID",
   "875235e18aff9e7e": "Arkivera tråd",
   "22cdd22bba830acc": "Ta bort",
@@ -8852,9 +8848,20 @@
   "d76787f796274a3c": ["Lossa tråden ”", ["title"], "”?"],
   "6695b76e97426e7a": "Det här flyttar tråden från dina fästa trådar.",
   "705d2c620bd5c963": "Tråden togs bort, men navigeringen misslyckades",
+  "b6400464380c3b77": ["Ta även bort worktree:n ”", ["name"], "”"],
+  "486b57891bd94185": "Ingen annan tråd använder den. Ändringar som inte har committats i den går förlorade.",
+  "7ad15d36f48578fc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ta även bort ", ["count"], " worktree"],
+        "other": ["Ta även bort ", ["count"], " worktrees"]
+      }
+    ]
+  ],
+  "7aa83b46fd959fdc": "Ingen annan tråd använder dem. Ändringar som inte har committats i dem går förlorade.",
   "e7948a6f2bea1555": "Det gick inte att ångra arkiveringen",
-  "99a1e8b0fadf39c2": "Den här tråden är den enda som är länkad till den här worktree:n:",
-  "82c8341b89d7abbf": "Ta bort worktree:n också?",
   "0ee960d023f87dd9": "Den här anslutningen kan inte längre ta bort worktrees.",
   "e0cbb5c79ac6b295": "Det gick inte att ta bort worktree:n",
   "3599d3336a5a308f": "Worktree:n togs bort, men Git-statusen kunde inte uppdateras",
@@ -10041,6 +10048,7 @@
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " token"],
   "be8f34b3eb795bd9": "Kunde inte läsa in arbetet. Klicka för att försöka igen.",
   "af6bc7ae73374c91": "Läser in arbetshistorik",
+  "015a485547489ae6": "Inga meddelanden än",
   "70267e0b78c1df51": "Skicka ett meddelande för att starta konversationen.",
   "8c2d81e40e6a8454": [
     {
@@ -10857,7 +10865,6 @@
   "77dfbefcf82a7a2e": "Behörighetsbegäran",
   "d59f43c16eeb635a": "Godkännande av appåtkomst",
   "bc19acf16bc1916c": "Begäran om appåtkomst",
-  "9c65d76ca030950f": "Väntar på godkännande",
   "b7419ed1c775db7e": "Leverantörsprocessen finns inte längre. Avbryt eller starta om körningen för att svara.",
   "d7dd8bda8962c48f": "Inklistrad text",
   "799ec087e40f686e": "Fil",
@@ -18966,6 +18973,7 @@
   "9bbc5272ef9e9c14": "Bekräfta lossning av trådar",
   "3814b232dbd559e3": "Återställ bekräftelse vid arkivering till standard",
   "20d38004ec3b981e": "Bekräfta arkivering av trådar",
+  "07735e0aa162e039": "Frågar ändå om oanvända worktrees ska tas bort när det är aktuellt.",
   "1ab7dd271817a331": "Återställ bekräftelse vid borttagning till standard",
   "70b4bb9938ab89c9": "Bekräfta borttagning av trådar",
   "86dc9a1220ae0f5a": "Återställ bekräftelse när terminaler stängs till standard",
@@ -20643,8 +20651,8 @@
   "d6680863aecd5aad": "Balanserad noggrannhet och hastighet för dina valda språk i Handys referensbenchmarks.",
   "99c5bc662e896a52": "Snabbare än ”Rekommenderad” på den här referenshårdvaran, med användbar noggrannhet.",
   "56f4cf580fe3fccc": "Högre noggrannhet med längre bearbetningstid i referenstestet för dina valda språk.",
-  "842f60f1e7756e7f": "Direktförhandsvisning",
-  "a7e74fc6f2e96237": "Visar ord i ditt utkast medan du pratar, innan inspelningen är klar.",
+  "1f78b910c2f0f606": "Strömmande transkribering",
+  "9650fe80711554d9": "Den här modellen kan transkribera tal medan du spelar in.",
   "0e49a875f4e8853c": "Översätt",
   "e8ec4ed1bb30bb41": "Kan skriva engelsk text från tal på ett annat språk. Slå på Översätt till engelska för att använda det.",
   "d7a188a723ac7d5a": [
@@ -20687,7 +20695,7 @@
   "dc6f407ba5e69d41": "Modell i minnet",
   "eeb001ea5e6cefc8": "Det gick inte att frigöra modellen",
   "ab732b0fa2fbcd09": "Strömmande transkribering",
-  "ee06631d954671d1": "Transkribera under inspelningen. Stäng av för att transkribera efter att du stoppat, vilket kan hjälpa när direkttranskriberingen ligger efter.",
+  "79223fd2dc2e037f": "Transkribera under inspelningen. Oavsett inställning uppdateras utkastet först när du stoppar. Stäng av för att transkribera efter att du stoppat, vilket kan hjälpa när transkriberingen ligger efter.",
   "8fa4062d32019264": "Den här modellen stöder inte inbyggd strömning.",
   "4bf3d831ca39ec14": "Maskinvara",
   "35ed9ff75aeec07f": "Auto använder miljöns GPU om den har en.",
@@ -23175,5 +23183,27 @@
   "906ff163a619191c": "Använd en parkopplingskod i stället",
   "fd57ce952a2aa416": "valfritt",
   "22061727f95c9104": "Kontrollskript",
-  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0."
+  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
+  "f80e32a081fb3147": "Markera som ej klar",
+  "afa99739f00a3690": "Dela med gäst…",
+  "7e902de2e09b5afc": "Väck",
+  "232e5d23fb153493": "Arkivera",
+  "f9849d33b5718e2e": "Lossa",
+  "3929694003d683ca": "Ta bort…",
+  "fcdec2506ba52c87": "Organisera",
+  "73d28359cd450c43": "Byt namn…",
+  "5d17cc8341b19ee1": "Trådlänk",
+  "1d0c0c1419decff5": "Fäst",
+  "aefb74928bd5de6a": "Markera som klar",
+  "4412f47232ce48f8": "Lämna över",
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " tråd med pull request"],
+        "other": [["shown"], " trådar med pull request"]
+      }
+    ]
+  ]
 }
