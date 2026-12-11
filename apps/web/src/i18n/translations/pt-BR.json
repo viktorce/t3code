@@ -6788,7 +6788,6 @@
   "f844c41fac2d339c": "Atual",
   "69154433587763c0": "Nenhuma ação correspondente.",
   "90c3a382ecefa0ce": "Nenhum comando, projeto ou thread correspondente.",
-  "55d9530a0a1374e0": ["Configurações · ", ["section"]],
   "0462710704f77d56": "Sistema",
   "4aba6b8ab9dc0484": "Claro",
   "cfa1cbe98de1978a": "Escuro",
@@ -10121,6 +10120,7 @@
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
   "be8f34b3eb795bd9": "Não foi possível carregar o trabalho. Clique para tentar novamente.",
   "af6bc7ae73374c91": "Carregando o histórico de trabalho",
+  "015a485547489ae6": "Nenhuma mensagem ainda",
   "70267e0b78c1df51": "Envie uma mensagem para iniciar a conversa.",
   "8c2d81e40e6a8454": [
     {
@@ -10932,7 +10932,6 @@
   "77dfbefcf82a7a2e": "Pedido de permissão",
   "d59f43c16eeb635a": "Aprovação de acesso do app",
   "bc19acf16bc1916c": "Pedido de acesso do app",
-  "9c65d76ca030950f": "Aguardando aprovação",
   "b7419ed1c775db7e": "O processo do provedor não existe mais. Interrompa ou reinicie a execução para responder.",
   "d7dd8bda8962c48f": "Texto colado",
   "799ec087e40f686e": "Arquivo",
@@ -22042,6 +22041,7 @@
   "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], "% restante"],
   "a8a79aa2f38c0d46": "Segmento",
   "6bbf019322d4310a": "Limite de $0",
+  "c2f936d37f50c223": ["Opções de limites de ", ["provider"]],
   "809a44f7d19a7a67": "Gerenciar uso",
   "a00e74aaa421c524": "restante",
   "79dc57b3b1a40f91": [
@@ -22064,6 +22064,8 @@
       "v": "v"
     }
   ],
+  "737a7b70e8a7dcc9": "Mostrar também",
+  "a1afb0d7236dcf57": "Outros modelos",
   "8bd6f07136317c8f": "Nenhum provedor nos ambientes selecionados informa limites de assinatura.",
   "2bebb2c9c65ced7b": "O T3 Code não consegue mostrar os limites das conexões do ChatGPT. Veja seu uso no ChatGPT ou use um login de assinatura do Codex CLI para ver os limites aqui.",
   "d57eef71f53204b9": "Custo",
