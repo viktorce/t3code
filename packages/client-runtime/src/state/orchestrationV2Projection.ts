@@ -433,7 +433,10 @@ export function applyOrchestrationV2ProjectionEvent(
           (session) => session.id !== event.payload.providerSessionId,
         ),
       };
-    case "provider-thread.updated":
+    case "provider-thread.updated": {
+      const previousTeamId = base.providerThreads.find(
+        (thread) => thread.id === event.payload.id,
+      )?.teamId;
       return {
         ...base,
         thread:
@@ -441,8 +444,14 @@ export function applyOrchestrationV2ProjectionEvent(
           !isQueuedProviderThreadPlaceholder(event.payload)
             ? { ...base.thread, activeProviderThreadId: event.payload.id }
             : base.thread,
-        providerThreads: upsertEntity(base.providerThreads, event.payload),
+        providerThreads: upsertEntity(
+          base.providerThreads,
+          event.payload.teamId === undefined && previousTeamId !== undefined
+            ? { ...event.payload, teamId: previousTeamId }
+            : event.payload,
+        ),
       };
+    }
     case "provider-turn.updated":
       return {
         ...base,

@@ -33,6 +33,12 @@ import { shortcutLabelForCommand } from "../../keybindings";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import {
+  OrchestrationTeamFrame,
+  showTeamRoles,
+  teamInitialFocus,
+  useTeamTrigger,
+} from "./orchestrationTeamStudy";
 
 /** Holds the page still behind the open picker; its lifetime is the popup element's. */
 function lockBackgroundScroll(popup: HTMLElement | null) {
@@ -158,6 +164,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const size = props.size ?? "sm";
   const docked = props.effortColumn !== undefined;
+  const team = useTeamTrigger(docked);
 
   const activeEntry =
     props.instanceEntries.find((entry) => entry.instanceId === props.activeInstanceId) ?? null;
@@ -216,7 +223,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   };
   const openTarget = (target: "effort" | "permissions") => {
     if (target === "effort") {
-      focusEffort("any");
+      if (!focusEffort("any") && showTeamRoles()) {
+        window.requestAnimationFrame(() => focusEffort("any"));
+      }
       return;
     }
     popupRef.current
@@ -292,7 +301,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     .filter(Boolean)
     .join(" · ");
 
-  const triggerText = props.triggerLabel ?? multipleLabel ?? triggerTitle;
+  const triggerText = team?.name ?? props.triggerLabel ?? multipleLabel ?? triggerTitle;
   const triggerTextProps = {
     className: cn(
       "min-w-0 flex-1 overflow-hidden truncate",
@@ -371,12 +380,16 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         render={
           <ComposerControl
             ref={triggerRef}
-            aria-label={[
-              props.triggerAriaLabel ?? props.triggerLabel ?? allModelNames ?? triggerLabel,
-              props.triggerDetail,
-            ]
-              .filter(Boolean)
-              .join(", ")}
+            aria-label={
+              team
+                ? team.label
+                : [
+                    props.triggerAriaLabel ?? props.triggerLabel ?? allModelNames ?? triggerLabel,
+                    props.triggerDetail,
+                  ]
+                    .filter(Boolean)
+                    .join(", ")
+            }
             size={size}
             data-chat-provider-model-picker="true"
             data-composer-shortcut={props.triggerShortcuts}
@@ -404,7 +417,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         <span
           className={cn("flex min-w-0 flex-1 items-center", size === "xs" ? "gap-1" : "gap-1.5")}
         >
-          {selectedEntries && props.triggerLabel === undefined ? (
+          {team ? (
+            <span data-chat-provider-model-picker-icon className="contents">
+              {team.icon}
+            </span>
+          ) : selectedEntries && props.triggerLabel === undefined ? (
             <span
               data-chat-provider-model-picker-icon
               className="flex shrink-0 items-center -space-x-1"
@@ -462,8 +479,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               {triggerText}
             </SharedTooltipTrigger>
           )}
-          {props.triggerSuffix}
-          {selectedModel?.isUnavailable && !selectedEntries && props.triggerLabel === undefined ? (
+          {team ? null : props.triggerSuffix}
+          {!team &&
+          selectedModel?.isUnavailable &&
+          !selectedEntries &&
+          props.triggerLabel === undefined ? (
             <Badge variant="outline" size="sm">
               <T context="badge on a model that cannot be selected">Unavailable</T>
             </Badge>
@@ -480,7 +500,14 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             unlock?.();
           };
         }}
-        initialFocus={isCoarsePointer ? popupRef : searchInputRef}
+        initialFocus={
+          isCoarsePointer
+            ? popupRef
+            : team
+              ? () => teamInitialFocus(popupRef.current) ?? searchInputRef.current
+              : searchInputRef
+        }
+        aria-label={team?.label}
         align={props.popupAlign ?? "start"}
         // Docked, the popup opens above the composer and slides over it when that space is short,
         // so a short window gets its full height (Floating UI sizes to the viewport) instead of a sliver.
@@ -494,24 +521,31 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         {props.effortColumn ? (
           <DockedPickerContext value={{ modelLabel: triggerTitle }}>
             <div className="flex max-h-(--available-height) flex-col">
-              {/* One fixed height, so a model with more options never resizes the popup. Short
-                  windows shrink it and keep the footer. */}
-              <div className="flex h-86.5 min-h-0 max-sm:h-auto max-sm:flex-col">
-                {picker}
-                <div
-                  data-model-picker-effort
-                  className="flex min-h-0 w-48 flex-col sm:shrink-0 border-l border-border/70 bg-muted/40 max-sm:h-64 max-sm:w-full max-sm:border-t max-sm:border-l-0"
-                  onKeyDown={(event) => {
-                    if (event.key !== "ArrowLeft" || event.altKey || event.ctrlKey || event.metaKey)
-                      return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    searchInputRef.current?.focus();
-                  }}
-                >
-                  {props.effortColumn}
+              <OrchestrationTeamFrame entry={activeEntry} model={selectedModel}>
+                {/* One fixed height, so a model with more options never resizes the popup. Short
+                    windows shrink it and keep the footer. */}
+                <div className="flex h-86.5 min-h-0 max-sm:h-auto max-sm:flex-col">
+                  {picker}
+                  <div
+                    data-model-picker-effort
+                    className="flex min-h-0 w-48 flex-col sm:shrink-0 border-l border-border/70 bg-muted/40 max-sm:h-64 max-sm:w-full max-sm:border-t max-sm:border-l-0"
+                    onKeyDown={(event) => {
+                      if (
+                        event.key !== "ArrowLeft" ||
+                        event.altKey ||
+                        event.ctrlKey ||
+                        event.metaKey
+                      )
+                        return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      searchInputRef.current?.focus();
+                    }}
+                  >
+                    {props.effortColumn}
+                  </div>
                 </div>
-              </div>
+              </OrchestrationTeamFrame>
               {props.footer}
             </div>
           </DockedPickerContext>

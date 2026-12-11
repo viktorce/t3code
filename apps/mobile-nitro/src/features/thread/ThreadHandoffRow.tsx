@@ -16,6 +16,7 @@ import {
   type ModelSelection,
   type OrchestrationV2ModelSwitch,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2TeamRef,
   type ProviderInstanceId,
   resolveEnvironmentMachineKind,
   type ServerProvider,
@@ -272,7 +273,7 @@ export function ThreadHandoffDivider(props: {
       >
         {endpoints.from.map((endpoint, index) => (
           <View
-            key={`${endpoint.instanceId}:${endpoint.model ?? ""}`}
+            key={`${endpoint.instanceId}:${endpoint.model ?? ""}:${endpoint.team?.id ?? ""}`}
             layout={{ flexDirection: "row", alignItems: "center" }}
           >
             <HandoffEndpoint {...endpoint} providers={providers} />
@@ -299,22 +300,25 @@ export function ThreadHandoffDivider(props: {
 function HandoffEndpoint(props: {
   readonly instanceId: ProviderInstanceId;
   readonly model?: string | undefined;
+  readonly team?: OrchestrationV2TeamRef | undefined;
   readonly providers: ReadonlyArray<HandoffProvider>;
 }) {
   const theme = useTheme();
   const provider = props.providers.find((candidate) => candidate.instanceId === props.instanceId);
   const model = provider?.models.find((candidate) => candidate.slug === props.model);
-  const label =
+  const modelLabel =
     (model ? resolveModelShortName(model, provider?.driver) : undefined) ??
     model?.name ??
     props.model ??
     (provider ? resolveProviderInstanceDisplayName(provider) : props.instanceId);
+  const providerName = provider ? resolveProviderInstanceDisplayName(provider) : props.instanceId;
+  const label = props.team?.name ?? modelLabel;
+  const detail =
+    props.team && modelLabel !== providerName ? `${providerName} · ${modelLabel}` : providerName;
   const showBadge = provider !== undefined && shouldShowInstanceBadge(provider, props.providers);
   return (
     <Pressable
-      onPress={() =>
-        alert(label, provider ? resolveProviderInstanceDisplayName(provider) : props.instanceId)
-      }
+      onPress={() => alert(label, detail)}
       layout={{
         minHeight: 24,
         flexDirection: "row",

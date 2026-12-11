@@ -914,12 +914,27 @@ export const OrchestrationV2RunOutput = Schema.Struct({
 });
 export type OrchestrationV2RunOutput = typeof OrchestrationV2RunOutput.Type;
 
+export const OrchestrationV2TeamRef = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+});
+export type OrchestrationV2TeamRef = typeof OrchestrationV2TeamRef.Type;
+
+export const OrchestrationV2Team = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  prompt: Schema.String,
+});
+export type OrchestrationV2Team = typeof OrchestrationV2Team.Type;
+
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
   ordinal: PositiveInt,
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
+  team: Schema.optional(OrchestrationV2TeamRef),
+  teamPrompt: Schema.optional(Schema.String),
   providerThreadId: Schema.NullOr(ProviderThreadId),
   userMessageId: MessageId,
   rootNodeId: Schema.NullOr(NodeId),
@@ -1368,6 +1383,7 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
   id: ProviderThreadId,
   driver: ProviderDriverKind,
   providerInstanceId: ProviderInstanceId,
+  teamId: Schema.optional(TrimmedNonEmptyString),
   providerSessionId: Schema.NullOr(ProviderSessionId),
   appThreadId: Schema.NullOr(ThreadId),
   ownerNodeId: Schema.NullOr(NodeId),
@@ -2285,6 +2301,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     toProviderInstanceId: ProviderInstanceId,
     fromModelSelections: Schema.optional(Schema.Array(ModelSelection)),
     toModel: Schema.optional(Schema.String),
+    fromTeams: Schema.optional(Schema.Array(Schema.NullOr(OrchestrationV2TeamRef))),
+    toTeam: Schema.optional(OrchestrationV2TeamRef),
     strategy: Schema.Literals([
       "delta_since_target_last_seen",
       "fork_delta_summary",
@@ -3341,6 +3359,8 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     toProviderInstanceId: ProviderInstanceId,
     fromModelSelections: Schema.optional(Schema.Array(ModelSelection)),
     toModel: Schema.optional(Schema.String),
+    fromTeams: Schema.optional(Schema.Array(Schema.NullOr(OrchestrationV2TeamRef))),
+    toTeam: Schema.optional(OrchestrationV2TeamRef),
     strategy: Schema.Literals([
       "delta_since_target_last_seen",
       "fork_delta_summary",
@@ -3741,6 +3761,7 @@ export const OrchestrationV2Command = Schema.Union([
         titleSeed: Schema.optional(TrimmedNonEmptyString),
         scheduledTaskId: Schema.optional(ScheduledTaskId),
         senderThreadId: Schema.optional(ThreadId),
+        team: Schema.optional(OrchestrationV2Team),
         outputSchema: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
         workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
       }),
@@ -4029,6 +4050,7 @@ export const OrchestrationV2Command = Schema.Union([
     attachments: Schema.Array(ChatAttachment),
     titleSeed: Schema.optional(TrimmedNonEmptyString),
     modelSelection: Schema.optional(ModelSelection),
+    team: Schema.optional(Schema.NullOr(OrchestrationV2Team)),
     sourcePlanRef: Schema.optional(Schema.Struct({ threadId: ThreadId, planId: PlanId })),
     restartContinuationOfRunId: Schema.optional(RunId),
     usageLimitContinuationOfRunId: Schema.optional(RunId),
@@ -4137,6 +4159,7 @@ export const OrchestrationV2Command = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("queued-run.edit"),
     modelSelection: Schema.optional(ModelSelection),
+    team: Schema.optional(Schema.NullOr(OrchestrationV2Team)),
     context: Schema.optional(OrchestrationMessageContext),
     commandId: CommandId,
     threadId: ThreadId,
@@ -4667,6 +4690,7 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
       text: Schema.String,
       context: Schema.optional(OrchestrationMessageContext),
       attachments: Schema.Array(ChatAttachment),
+      team: Schema.optional(OrchestrationV2Team),
     }),
   ),
 });

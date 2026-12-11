@@ -1,11 +1,14 @@
 import {
+  ContextHandoffId,
   ProviderInstanceId,
+  ProviderThreadId,
   RunId,
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  resolveHandoffEndpoints,
   resolveModelSwitchChange,
   resolvePendingHandoff,
   type HandoffTimelineRun,
@@ -93,6 +96,108 @@ describe("pending context handoff", () => {
     expect(resolvePendingHandoff(started, { instanceId: from, model: "source" }, [])?.from).toEqual(
       [{ instanceId: to, model: "first" }],
     );
+  });
+
+  it("handles Model -> Team, Team -> Team, Team -> Model, and same-team continuation switches", () => {
+    const teamA = { id: "team-a", name: "Team A" };
+    const teamB = { id: "team-b", name: "Team B" };
+    // Model -> Team on the same provider triggers a pending handoff.
+    expect(
+      resolvePendingHandoff(projection, { instanceId: from, model: "source" }, [], false, teamA),
+    ).toEqual({
+      from: [{ instanceId: from, model: "source" }],
+      to: { instanceId: from, model: "source", team: teamA },
+    });
+    // `/clear` suppresses the pending handoff even when switching to a team.
+    expect(
+      resolvePendingHandoff(projection, { instanceId: from, model: "source" }, [], true, teamA),
+    ).toBeNull();
+
+    const teamAProjection = {
+      ...projection,
+      runs: [
+        {
+          ...projection.runs[0]!,
+          team: teamA,
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+    // Omitted `pendingTeam` (unaware client) keeps the active team without a pending handoff.
+    expect(
+      resolvePendingHandoff(teamAProjection, { instanceId: from, model: "source" }, [], false),
+    ).toBeNull();
+    // Same team on the same provider does not hand off.
+    expect(
+      resolvePendingHandoff(
+        teamAProjection,
+        { instanceId: from, model: "source" },
+        [],
+        false,
+        teamA,
+      ),
+    ).toBeNull();
+    // Same team across a different provider continuation group does hand off.
+    expect(
+      resolvePendingHandoff(teamAProjection, { instanceId: to, model: "other" }, [], false, teamA),
+    ).toEqual({
+      from: [{ instanceId: from, model: "source", team: teamA }],
+      to: { instanceId: to, model: "other", team: teamA },
+    });
+    // Team -> Team on the same provider hands off.
+    expect(
+      resolvePendingHandoff(
+        teamAProjection,
+        { instanceId: from, model: "source" },
+        [],
+        false,
+        teamB,
+      ),
+    ).toEqual({
+      from: [{ instanceId: from, model: "source", team: teamA }],
+      to: { instanceId: from, model: "source", team: teamB },
+    });
+    // Team -> Model on the same provider hands off and omits `to.team`.
+    expect(
+      resolvePendingHandoff(
+        teamAProjection,
+        { instanceId: from, model: "source" },
+        [],
+        false,
+        null,
+      ),
+    ).toEqual({
+      from: [{ instanceId: from, model: "source", team: teamA }],
+      to: { instanceId: from, model: "source" },
+    });
+  });
+
+  it("resolves team endpoints on committed handoff items", () => {
+    const teamA = { id: "team-a", name: "Team A" };
+    const teamB = { id: "team-b", name: "Team B" };
+    const baseItem = {
+      runId: RunId.make("run:2"),
+      contextHandoffId: ContextHandoffId.make("handoff:1"),
+      fromProviderThreadIds: [ProviderThreadId.make("pt:1")],
+      toProviderThreadId: ProviderThreadId.make("pt:2"),
+      fromProviderInstanceIds: [from],
+      toProviderInstanceId: from,
+      fromModelSelections: [{ instanceId: from, model: "source" }],
+      toModel: "source",
+    };
+    expect(resolveHandoffEndpoints({ ...baseItem, fromTeams: [teamA], toTeam: teamB }, [])).toEqual(
+      {
+        from: [{ instanceId: from, model: "source", team: teamA }],
+        to: { instanceId: from, model: "source", team: teamB },
+      },
+    );
+    expect(resolveHandoffEndpoints({ ...baseItem, fromTeams: [teamA] }, [])).toEqual({
+      from: [{ instanceId: from, model: "source", team: teamA }],
+      to: { instanceId: from, model: "source" },
+    });
+    expect(resolveHandoffEndpoints({ ...baseItem, toTeam: teamA }, [])).toEqual({
+      from: [{ instanceId: from, model: "source" }],
+      to: { instanceId: from, model: "source", team: teamA },
+    });
   });
 });
 

@@ -22,6 +22,7 @@ import {
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
+  CommandId,
   NodeId,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
@@ -7029,5 +7030,167 @@ it.effect("vcs.refreshStatus omits the full status payload when omitResult is tr
       { cwd: "/repo", localOnly: false },
       { cwd: "/repo", localOnly: true },
     ]);
+  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+const launchThreadRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (
+      tag,
+    ): tag is Exclude<
+      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+      typeof ORCHESTRATION_V2_WS_METHODS.launchThread
+    > => tag !== ORCHESTRATION_V2_WS_METHODS.launchThread,
+  ),
+);
+
+it.effect("orchestration.launchThread forwards initialMessage.team to ThreadLaunchService", () =>
+  Effect.gen(function* () {
+    const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+    const received: Array<ThreadLaunchService.ThreadLaunchInput> = [];
+    const team = {
+      id: "team-launch",
+      name: "Launch Team",
+      prompt: "Coordinate launch roles.",
+    };
+    const threadId = ThreadId.make("thread:launch-team");
+    const projectId = ProjectId.make("project:launch-team");
+    const at = DateTime.makeUnsafe("2026-08-13T00:00:00.000Z");
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      Layer.mock(AnalyticsService.AnalyticsService)({
+        record: () => Effect.succeed(true),
+      }),
+      Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
+        enqueueCommand: (effect) => effect,
+      }),
+      Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+        resolveClientWorkspaceStrategy: (input) => Effect.succeed(input.workspaceStrategy),
+        checkWorktreeBase: () => Effect.void,
+        launch: (input) =>
+          Effect.sync(() => {
+            received.push(input);
+            return {
+              threadId: input.threadId ?? threadId,
+              resumed: false,
+              worktreeCreated: false,
+              projection: {
+                thread: {
+                  id: input.threadId ?? threadId,
+                  projectId: input.projectId,
+                  title: input.title,
+                  providerInstanceId: input.modelSelection.instanceId,
+                  modelSelection: input.modelSelection,
+                  runtimeMode: input.runtimeMode,
+                  interactionMode: input.interactionMode,
+                  branch: null,
+                  worktreePath: null,
+                  activeProviderThreadId: null,
+                  lineage: {
+                    parentThreadId: null,
+                    relationshipToParent: null,
+                    rootThreadId: input.threadId ?? threadId,
+                  },
+                  forkedFrom: null,
+                  createdBy: "user",
+                  creationSource: "web",
+                  createdAt: at,
+                  updatedAt: at,
+                  archivedAt: null,
+                  deletedAt: null,
+                  settledOverride: null,
+                  settledAt: null,
+                  lastVisitedAt: null,
+                },
+                runs: [
+                  {
+                    id: RunId.make("run:launch-team:1"),
+                    threadId: input.threadId ?? threadId,
+                    ordinal: 1,
+                    providerInstanceId: input.modelSelection.instanceId,
+                    modelSelection: input.modelSelection,
+                    team: { id: team.id, name: team.name },
+                    teamPrompt: team.prompt,
+                    providerThreadId: null,
+                    userMessageId: MessageId.make("msg:launch-team"),
+                    rootNodeId: null,
+                    activeAttemptId: null,
+                    status: "starting",
+                    requestedAt: at,
+                    startedAt: null,
+                    completedAt: null,
+                    checkpointId: null,
+                    contextHandoffId: null,
+                  },
+                ],
+                attempts: [],
+                nodes: [],
+                messages: [],
+                turnItems: [],
+                visibleTurnItems: [],
+                checkpointScopes: [],
+                checkpoints: [],
+                plans: [],
+                subagents: [],
+                runtimeRequests: [],
+                contextHandoffs: [],
+                contextTransfers: [],
+                providerSessions: [],
+                providerThreads: [],
+                providerTurns: [],
+                updatedAt: at,
+              },
+            };
+          }),
+      }),
+      Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({}),
+      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+    );
+    const client = yield* RpcTest.makeClient(launchThreadRpcs).pipe(
+      Effect.provide(
+        layerWsRpc(
+          {
+            sessionId: AuthSessionId.make("launch-team-test"),
+            subject: "launch-team-test",
+            method: "browser-session-cookie",
+            scopes,
+          },
+          {},
+          yield* ServerBrowser.ServerBrowser,
+          () => Effect.void,
+          { secretReferences: true },
+        ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+      ),
+    );
+
+    const launched = yield* client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
+      commandId: CommandId.make("cmd:launch-team"),
+      threadId,
+      projectId,
+      title: "Launch team",
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      initialMessage: {
+        messageId: MessageId.make("msg:launch-team"),
+        text: "Start in team mode",
+        attachments: [],
+        team,
+      },
+    });
+
+    assert.lengthOf(received, 1);
+    assert.deepEqual(received[0]?.initialMessage?.team, team);
+    assert.deepEqual(launched.projection.runs[0]?.team, { id: team.id, name: team.name });
+    assert.isUndefined(launched.projection.runs[0]?.teamPrompt);
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );

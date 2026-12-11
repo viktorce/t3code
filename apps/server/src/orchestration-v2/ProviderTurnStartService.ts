@@ -73,6 +73,7 @@ import {
 import {
   deliverContextHandoffs,
   isSlashCommandMessage,
+  quoteSlashCommands,
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
@@ -1470,6 +1471,19 @@ export const layer: Layer.Layer<
         }),
       );
       const slashCommand = isSlashCommandMessage(providerMessage);
+      const rawTeamPrompt =
+        (run.team === undefined
+          ? undefined
+          : (run.teamPrompt ??
+            projection.runs.findLast(
+              (candidate) =>
+                candidate.ordinal < run.ordinal &&
+                candidate.status !== "rolled_back" &&
+                candidate.team?.id === run.team?.id &&
+                candidate.teamPrompt !== undefined,
+            )?.teamPrompt)
+        )?.trim() ?? "";
+      const teamPrompt = rawTeamPrompt === "" ? "" : quoteSlashCommands(rawTeamPrompt);
       const goalDriver =
         session.driver === "codex" ||
         session.driver === "claudeAgent" ||
@@ -1532,6 +1546,31 @@ export const layer: Layer.Layer<
       const tokenCap = yield* handoffTokenCapConfig.pipe(
         Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
       );
+      const runOrdinalById = new Map(projection.runs.map((source) => [source.id, source.ordinal]));
+      const needsTeamPromptFor = (
+        targetThread: OrchestrationV2ProviderThread,
+        context: {
+          readonly lastDeliveredPromptOrdinal: number;
+          readonly settledHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
+        },
+      ): boolean => {
+        if (teamPrompt === "" || slashCommand) return false;
+        if (context.lastDeliveredPromptOrdinal === 0) return true;
+        const nativeThreadId = targetThread.nativeThreadRef?.nativeId;
+        return (
+          effectiveHandoffs.some(
+            (handoff) =>
+              nativeThreadId == null ||
+              handoff.delivery?.nativeThreadId !== nativeThreadId ||
+              handoff.delivery.status === "pending",
+          ) ||
+          context.settledHandoffs.some((handoff) => {
+            const handoffRunOrdinal =
+              runOrdinalById.get(handoff.delivery?.runId ?? handoff.targetRunId) ?? 0;
+            return handoffRunOrdinal > context.lastDeliveredPromptOrdinal;
+          })
+        );
+      };
       const handoffContextForThread = (loadedProviderThread: OrchestrationV2ProviderThread) => {
         const measuredContext = latestNativeContextUsage(projection, providerThread);
         const previousSelection =
@@ -1667,9 +1706,27 @@ export const layer: Layer.Layer<
             !deliveredAttemptIds.has(source.activeAttemptId),
         );
         const missedRunIds = new Set(missedRuns.map((source) => source.id));
+        const hasAnyNativeThreadId = acceptedAttempts.some(
+          (source) => source.nativeThreadId !== undefined,
+        );
+        const lastDeliveredPromptOrdinal = projection.runs.reduce((latest, source) => {
+          if (
+            source.ordinal >= run.ordinal ||
+            source.providerThreadId !== providerThread.id ||
+            source.status === "rolled_back" ||
+            slashCommandMessageIds.has(source.userMessageId)
+          ) {
+            return latest;
+          }
+          const deliveredToNative =
+            nativeInputRunIds.has(source.id) ||
+            (legacyInputRunIds.has(source.id) && sameNativeThread && !hasAnyNativeThreadId);
+          return deliveredToNative ? Math.max(latest, source.ordinal) : latest;
+        }, 0);
         return {
           sameNativeThread,
           handoffUsage,
+          settledHandoffs,
           deliveredItemIds,
           coveredItemIds,
           acceptedAttempts,
@@ -1677,11 +1734,20 @@ export const layer: Layer.Layer<
           legacyInputRunIds,
           missedRuns,
           missedRunIds,
+          lastDeliveredPromptOrdinal,
           budget: Effect.gen(function* () {
+            const budgetedTeamPrompt = needsTeamPromptFor(loadedProviderThread, {
+              lastDeliveredPromptOrdinal,
+              settledHandoffs,
+            })
+              ? teamPrompt
+              : "";
             return handoffBudget({
               tokenCap,
               modelContextWindow,
-              userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
+              userText: [budgetedTeamPrompt, restartNote, userText]
+                .filter((part) => part !== "")
+                .join("\n\n"),
               attachments: providerMessage.attachments,
               providerThread: budgetProviderThread,
               nativeContextEstimate:
@@ -1868,6 +1934,8 @@ export const layer: Layer.Layer<
           fromProviderInstanceIds: [providerThread.providerInstanceId],
           toProviderInstanceId: run.providerInstanceId,
           fromModelSelections: previousRun === undefined ? [] : [previousRun.modelSelection],
+          ...(previousRun?.team === undefined ? {} : { fromTeams: [previousRun.team] }),
+          ...(run.team === undefined ? {} : { toTeam: run.team }),
           toModel: run.modelSelection.model,
           strategy: handoff.strategy,
           summary: handoff.summaryText,
@@ -2463,7 +2531,8 @@ export const layer: Layer.Layer<
         retryHandoff.attachments.length > 0 ||
         sideChatHandoff !== undefined ||
         restartNote !== "" ||
-        noteContinuation;
+        noteContinuation ||
+        needsTeamPromptFor(loadedProviderThread, handoffContext);
       // Pending context turns the resume into a prompted turn, which needs no native resume.
       if (
         manualResume &&
@@ -2487,6 +2556,7 @@ export const layer: Layer.Layer<
         id: providerThread.id,
         driver: session.driver,
         providerInstanceId: run.providerInstanceId,
+        ...(providerThread.teamId === undefined ? {} : { teamId: providerThread.teamId }),
         providerSessionId,
         appThreadId: projection.thread.id,
         ownerNodeId: providerThread.ownerNodeId,
@@ -2631,13 +2701,15 @@ export const layer: Layer.Layer<
           const prompt = projection.turnItems.find(
             (item) => item.type === "user_message" && item.messageId === message.id,
           );
+          const { toTeam: _priorToTeam, ...priorWithoutToTeam } = prior;
           const items: OrchestrationV2TurnItem[] = [
             {
-              ...prior,
+              ...priorWithoutToTeam,
               runId,
               nodeId: rootNode.id,
               providerThreadId: providerThread.id,
               toProviderThreadId: providerThread.id,
+              ...(run.team === undefined ? {} : { toTeam: run.team }),
               toModel: run.modelSelection.model,
               ordinal: yield* turnItemPositions.allocate({
                 threadId,
@@ -2704,13 +2776,20 @@ export const layer: Layer.Layer<
       // A turn recovered in a fresh native session delivers to that session instead.
       let deliveryTarget = {
         providerThread: runningProviderThread,
+        handoffContext,
         budget,
         deliveredItemIds,
         retryHandoff,
       };
       const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
-          const { providerThread: targetThread, retryHandoff } = deliveryTarget;
+          const {
+            providerThread: targetThread,
+            handoffContext: targetHandoffContext,
+            retryHandoff,
+          } = deliveryTarget;
+          const teamPromptContext =
+            compact || !needsTeamPromptFor(targetThread, targetHandoffContext) ? "" : teamPrompt;
           const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
@@ -2746,7 +2825,7 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, restartNote]
+          const context = [delivery.context, sideChatContext, teamPromptContext, restartNote]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -2948,6 +3027,7 @@ export const layer: Layer.Layer<
           effectiveHandoffs = withRecoveryHandoff(handoff);
           deliveryTarget = {
             providerThread: recoveredThread,
+            handoffContext: freshContext,
             budget: freshContext.budget,
             deliveredItemIds: freshContext.deliveredItemIds,
             retryHandoff: yield* prepareRetryHandoff(freshContext),

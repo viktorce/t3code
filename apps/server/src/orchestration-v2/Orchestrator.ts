@@ -61,6 +61,7 @@ import {
   type OrchestrationV2ModelSwitch,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
+  type OrchestrationV2TeamRef,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationV2StoredEvent,
@@ -1753,18 +1754,63 @@ function uniqueSessions(
   return Array.from(new Map(sessions.map((session) => [session.id, session])).values());
 }
 
+const sameTeamId = (left: string | undefined, right: string | undefined): boolean =>
+  (left ?? null) === (right ?? null);
+
+function runTeamFields(
+  team: OrchestrationV2TeamRef | undefined,
+  teamPrompt: string | undefined,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  forcePrompt: boolean,
+): { readonly team?: OrchestrationV2TeamRef; readonly teamPrompt?: string } {
+  if (team === undefined) return {};
+  if (teamPrompt === undefined) return { team };
+  if (forcePrompt) return { team, teamPrompt };
+  const latestPrompt = runs.findLast(
+    (candidate) =>
+      candidate.status !== "rolled_back" &&
+      candidate.team?.id === team.id &&
+      candidate.teamPrompt !== undefined,
+  )?.teamPrompt;
+  return latestPrompt !== undefined && latestPrompt !== teamPrompt
+    ? { team, teamPrompt }
+    : { team };
+}
+
+function handoffTurnItemEndpoints(
+  sourceRuns: ReadonlyArray<OrchestrationV2Run>,
+  targetTeam: OrchestrationV2TeamRef | undefined,
+) {
+  const entries = Array.from(
+    new Map(
+      sourceRuns.map((run) => [
+        `${run.modelSelection.instanceId}\0${run.modelSelection.model}\0${run.team?.id ?? ""}`,
+        { selection: run.modelSelection, team: run.team ?? null },
+      ]),
+    ).values(),
+  );
+  const hasFromTeam = entries.some((entry) => entry.team !== null);
+  return {
+    fromModelSelections: entries.map((entry) => entry.selection),
+    ...(hasFromTeam ? { fromTeams: entries.map((entry) => entry.team) } : {}),
+    ...(targetTeam === undefined ? {} : { toTeam: targetTeam }),
+  };
+}
+
 function rootProviderThreadsForProvider(
   projection: Pick<
     OrchestrationV2ThreadProjection,
     "providerThreads" | "thread" | "runs" | "turnItems"
   >,
   providerInstanceId: ModelSelection["instanceId"],
+  teamId?: string,
 ): ReadonlyArray<OrchestrationV2ProviderThread> {
   const boundary = contextBoundaryOrdinal(projection);
   return projection.providerThreads
     .filter(
       (providerThread) =>
         providerThread.providerInstanceId === providerInstanceId &&
+        sameTeamId(providerThread.teamId, teamId) &&
         providerThread.appThreadId === projection.thread.id &&
         providerThread.ownerNodeId === null &&
         !providerThreadPredatesBoundary(providerThread, boundary),
@@ -2972,15 +3018,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         !freshContext &&
         (followsCurrent ||
           storedProviderThread.providerInstanceId !== queuedRun.providerInstanceId ||
+          !sameTeamId(storedProviderThread.teamId, queuedRun.team?.id) ||
           providerThreadPredatesBoundary(storedProviderThread, contextBoundary));
       const targetProviderThread = followsLatestContext
         ? activeProviderThread?.providerInstanceId === queuedRun.providerInstanceId &&
+          sameTeamId(activeProviderThread.teamId, queuedRun.team?.id) &&
           !providerThreadPredatesBoundary(activeProviderThread, contextBoundary)
           ? activeProviderThread
-          : rootProviderThreadsForProvider(projection, queuedRun.providerInstanceId)[0]
+          : rootProviderThreadsForProvider(
+              projection,
+              queuedRun.providerInstanceId,
+              queuedRun.team?.id,
+            )[0]
         : freshContext &&
             // The reserved row belongs to the instance the run queued on, which may have changed.
             (storedProviderThread.providerInstanceId !== queuedRun.providerInstanceId ||
+              !sameTeamId(storedProviderThread.teamId, queuedRun.team?.id) ||
               storedProviderThread.firstRunOrdinal !== null ||
               storedProviderThread.nativeThreadRef !== null)
           ? undefined
@@ -2992,12 +3045,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // that moved the run to another instance of the same driver must not replace that row.
           nativeThreadId: freshContext
             ? `pending:${queuedRun.id}:fresh`
-            : storedProviderThread.providerInstanceId === queuedRun.providerInstanceId
+            : storedProviderThread.providerInstanceId === queuedRun.providerInstanceId &&
+                sameTeamId(storedProviderThread.teamId, queuedRun.team?.id)
               ? `pending:${queuedRun.id}`
-              : `pending:${queuedRun.id}:${queuedRun.providerInstanceId}`,
+              : queuedRun.team === undefined
+                ? `pending:${queuedRun.id}:${queuedRun.providerInstanceId}`
+                : `pending:${queuedRun.id}:${queuedRun.providerInstanceId}:${queuedRun.team.id}`,
         }),
         driver: targetAdapter.driver,
         providerInstanceId: queuedRun.providerInstanceId,
+        ...(queuedRun.team === undefined ? {} : { teamId: queuedRun.team.id }),
         providerSessionId: null,
         appThreadId: threadId,
         ownerNodeId: null,
@@ -3015,14 +3072,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.modelSelection,
         queuedRun.modelSelection,
       );
+      const isTeamSwitch =
+        !freshContext &&
+        activeProviderThread !== undefined &&
+        !sameTeamId(activeProviderThread.teamId, queuedRun.team?.id);
       // The picker may already have moved ahead of the native conversation.
       const switchFromActiveProvider =
         followsCurrent &&
         activeProviderThread !== undefined &&
         activeProviderThread.providerInstanceId !== queuedRun.providerInstanceId;
-      // Another provider is handed what ran since it last saw the thread, so a provider switch
+      // Another provider or team is handed what ran since it last saw the thread, so a switch
       // reads the whole history before planning the handoff.
       if (
+        isTeamSwitch ||
         switchFromActiveProvider ||
         (selectionChanged &&
           projection.thread.modelSelection.instanceId !== queuedRun.providerInstanceId)
@@ -3065,7 +3127,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             session.status !== "stopped" &&
             session.status !== "error",
         ),
-        ...(freshContext ? sessionsReleasedByFreshContext(projection, activeProviderThread) : []),
+        ...(freshContext || isTeamSwitch
+          ? sessionsReleasedByFreshContext(projection, activeProviderThread)
+          : []),
       ]);
       // A busy session left behind by a user's fresh run would wake on its background work and
       // take turns outside the new conversation, so it ends; its release reports that work.
@@ -3082,6 +3146,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         busySessionIds.size > 0 &&
         !freshContext &&
+        !isTeamSwitch &&
         switchPlan?.transition.type === "restart_and_resume"
       ) {
         yield* Effect.logInfo(
@@ -3107,6 +3172,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       const canResumeAcrossInstances =
         !freshContext &&
+        !isTeamSwitch &&
         switchPlan?.instanceChanged === true &&
         switchPlan.transition.type === "restart_and_resume" &&
         activeProviderThread !== undefined &&
@@ -3136,11 +3202,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection,
         queuedProviderThread.id,
       );
+      const latestTeamChanged =
+        latestHandoffRun !== undefined &&
+        !sameTeamId(latestHandoffRun.team?.id, queuedRun.team?.id);
       const coveredRuns =
         freshContext ||
         canResumeAcrossInstances ||
         latestHandoffRun === undefined ||
-        latestHandoffRun.providerInstanceId === queuedRun.providerInstanceId
+        (latestHandoffRun.providerInstanceId === queuedRun.providerInstanceId && !latestTeamChanged)
           ? []
           : projection.runs.filter(
               (run) =>
@@ -3435,14 +3504,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 new Set(coveredRuns.map((run) => run.providerInstanceId)),
               ),
               toProviderInstanceId: queuedRun.providerInstanceId,
-              fromModelSelections: Array.from(
-                new Map(
-                  coveredRuns.map((run) => [
-                    `${run.modelSelection.instanceId}\0${run.modelSelection.model}`,
-                    run.modelSelection,
-                  ]),
-                ).values(),
-              ),
+              ...handoffTurnItemEndpoints(coveredRuns, queuedRun.team),
               toModel: queuedRun.modelSelection.model,
               strategy: activeHandoff.strategy,
               summary: activeHandoff.summaryText,
@@ -3491,7 +3553,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : [];
       const detachReason = freshContext
         ? FRESH_CONTEXT_DETACH_REASON
-        : "Provider or model selection changed.";
+        : isTeamSwitch
+          ? "Team selection changed."
+          : "Provider or model selection changed.";
       yield* writeSystemEvents(
         [
           ...(selectionChanged
@@ -7151,6 +7215,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       | "runtimeRequests"
     >;
     readonly modelSelection: ModelSelection;
+    readonly team?: OrchestrationV2TeamRef | undefined;
+    readonly teamPrompt?: string | undefined;
     readonly targetRunId: OrchestrationV2Run["id"];
     readonly messageId: OrchestrationV2ConversationMessage["id"];
     readonly text: string;
@@ -7267,6 +7333,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const selectionChanged = !modelSelectionsEqual(targetRun.modelSelection, input.modelSelection);
     const providerInstanceChanged =
       targetRun.providerInstanceId !== input.modelSelection.instanceId;
+    const teamChanged = !sameTeamId(targetRun.team?.id, input.team?.id);
     const selectionTransition =
       selectionChanged && !providerInstanceChanged
         ? yield* providerAdapters.get(targetRun.providerInstanceId).pipe(
@@ -7404,7 +7471,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: input.command.threadId,
         providerInstanceId: targetRun.providerInstanceId,
         capabilities: session.providerSession.capabilities,
-        forceRestart: input.forceRestart || selectionMustApplyNow || attachmentsNeedRestart,
+        forceRestart:
+          input.forceRestart || selectionMustApplyNow || teamChanged || attachmentsNeedRestart,
       }),
     );
 
@@ -7524,6 +7592,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let restartHandoff: OrchestrationV2ContextHandoff | null = null;
     let restartTransfer: OrchestrationV2ContextTransfer | null = null;
     const canResumeAcrossInstances =
+      !teamChanged &&
       providerInstanceChanged &&
       providerThread.nativeThreadRef !== null &&
       (yield* providerSwitchService
@@ -7536,6 +7605,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         })
         .pipe(mapDispatchError(input.command))).transition.type === "restart_and_resume";
     const requiresProviderThreadHandoff =
+      teamChanged ||
       (providerInstanceChanged && !canResumeAcrossInstances) ||
       selectionTransition?.type === "create_with_handoff";
     const requiresProviderSessionRestart =
@@ -7573,6 +7643,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const existingTargetProviderThread = rootProviderThreadsForProvider(
         input.projection,
         input.modelSelection.instanceId,
+        input.team?.id,
       ).find((candidate) => candidate.id !== providerThread.id);
       const targetProviderSessionId =
         existingTargetProviderThread?.providerSessionId ??
@@ -7592,6 +7663,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               }),
               driver: targetAdapter.driver,
               providerInstanceId: input.modelSelection.instanceId,
+              ...(input.team === undefined ? {} : { teamId: input.team.id }),
               providerSessionId: targetProviderSessionId,
               appThreadId: input.command.threadId,
               ownerNodeId: null,
@@ -7723,10 +7795,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
         ),
       );
+    const {
+      team: _previousTeam,
+      teamPrompt: _previousTeamPrompt,
+      ...targetRunWithoutTeam
+    } = targetRun;
     const restartedRun: OrchestrationV2Run = {
-      ...targetRun,
+      ...targetRunWithoutTeam,
       providerInstanceId: input.modelSelection.instanceId,
       modelSelection: input.modelSelection,
+      ...runTeamFields(
+        input.team,
+        input.teamPrompt,
+        input.projection.runs.filter((candidate) => candidate.id !== targetRun.id),
+        requiresProviderThreadHandoff || teamChanged || targetRun.teamPrompt !== undefined,
+      ),
       providerThreadId: restartProviderThread.id,
       rootNodeId: nextRootNodeId,
       activeAttemptId: nextAttemptId,
@@ -7916,14 +7999,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             new Set(coveredRuns.map((run) => run.providerInstanceId)),
           ),
           toProviderInstanceId: input.modelSelection.instanceId,
-          fromModelSelections: Array.from(
-            new Map(
-              coveredRuns.map((run) => [
-                `${run.modelSelection.instanceId}\0${run.modelSelection.model}`,
-                run.modelSelection,
-              ]),
-            ).values(),
-          ),
+          ...handoffTurnItemEndpoints(coveredRuns, input.team),
           toModel: input.modelSelection.model,
           strategy: restartHandoff.strategy,
           summary: restartHandoff.summaryText,
@@ -8080,15 +8156,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
-    const activeProviderInstanceId = projection.providerThreads.find(
+    const activeProviderThreadAtIntake = projection.providerThreads.find(
       (candidate) => candidate.id === projection.thread.activeProviderThreadId,
-    )?.providerInstanceId;
-    // Another provider is handed what ran since it last saw the thread, which can be older than
-    // the recent runs, so a provider switch reads the whole history.
+    );
+    const activeProviderInstanceId = activeProviderThreadAtIntake?.providerInstanceId;
+    const continuationRunId =
+      command.delegatedCompletion?.parentRunId ??
+      command.restartContinuationOfRunId ??
+      command.usageLimitContinuationOfRunId ??
+      command.manualContinuationOfRunId;
+    const intakeTargetTeamId =
+      command.team !== undefined
+        ? command.team?.id
+        : continuationRunId !== undefined
+          ? projection.runs.find((candidate) => candidate.id === continuationRunId)?.team?.id
+          : activeProviderThreadAtIntake?.teamId;
+    // Another provider or team is handed what ran since it last saw the thread, which can be older
+    // than the recent runs, so a provider or team switch reads the whole history.
     if (
-      activeProviderInstanceId !== undefined &&
-      activeProviderInstanceId !==
-        (command.modelSelection ?? projection.thread.modelSelection).instanceId
+      activeProviderThreadAtIntake !== undefined &&
+      (activeProviderInstanceId !==
+        (command.modelSelection ?? projection.thread.modelSelection).instanceId ||
+        !sameTeamId(activeProviderThreadAtIntake.teamId, intakeTargetTeamId))
     ) {
       projection = yield* getProjectionWithPendingEvents(command.threadId, events);
     }
@@ -8370,6 +8459,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = applyToProjection(projection, event);
     }
     let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
+    const inheritedTeamRun =
+      command.team !== undefined
+        ? undefined
+        : continuationRunId !== undefined
+          ? projection.runs.find((candidate) => candidate.id === continuationRunId)
+          : projection.thread.activeProviderThreadId === null
+            ? undefined
+            : projection.runs.findLast(
+                (candidate) =>
+                  candidate.status !== "rolled_back" &&
+                  candidate.providerThreadId === projection.thread.activeProviderThreadId,
+              );
+    const resolvedTeam: OrchestrationV2TeamRef | undefined =
+      command.team === null
+        ? undefined
+        : command.team !== undefined
+          ? { id: command.team.id, name: command.team.name }
+          : inheritedTeamRun?.team;
+    const resolvedTeamPrompt: string | undefined =
+      command.team === null
+        ? undefined
+        : command.team !== undefined
+          ? command.team.prompt
+          : inheritedTeamRun?.teamPrompt;
     // Native goal commands must not steer an existing turn.
     const parsedGoalCommand = parseGoalCommand(command);
     const goalCommand =
@@ -8778,16 +8891,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
       yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
+      const steerTargetRun =
+        delegatedCompletion === undefined && notification === undefined
+          ? undefined
+          : projection.runs.find((run) => run.id === dispatchMode.targetRunId);
+      const steerTeam = steerTargetRun?.team ?? resolvedTeam;
+      const steerTeamPrompt =
+        steerTargetRun?.team !== undefined ? steerTargetRun.teamPrompt : resolvedTeamPrompt;
       yield* dispatchSteerIntoRun({
         command,
         events,
         effects,
         projection,
-        modelSelection:
-          delegatedCompletion === undefined && notification === undefined
-            ? modelSelection
-            : (projection.runs.find((run) => run.id === dispatchMode.targetRunId)?.modelSelection ??
-              modelSelection),
+        modelSelection: steerTargetRun?.modelSelection ?? modelSelection,
+        ...(steerTeam === undefined ? {} : { team: steerTeam }),
+        ...(steerTeamPrompt === undefined ? {} : { teamPrompt: steerTeamPrompt }),
         delegatedCompletion,
         ...(notification === undefined ? {} : { notification }),
         targetRunId: dispatchMode.targetRunId,
@@ -8928,9 +9046,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const runId = idAllocator.derive.run({ threadId: command.threadId, ordinal });
       const targetProviderThread = freshContext
         ? undefined
-        : modelSelection.instanceId === queueProviderThread.providerInstanceId
+        : modelSelection.instanceId === queueProviderThread.providerInstanceId &&
+            sameTeamId(queueProviderThread.teamId, resolvedTeam?.id)
           ? queueProviderThread
-          : rootProviderThreadsForProvider(projection, modelSelection.instanceId)[0];
+          : rootProviderThreadsForProvider(
+              projection,
+              modelSelection.instanceId,
+              resolvedTeam?.id,
+            )[0];
       const queuedAdapter = yield* providerAdapters
         .get(modelSelection.instanceId)
         .pipe(mapDispatchError(command));
@@ -8959,6 +9082,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
         driver: queuedAdapter.driver,
         providerInstanceId: modelSelection.instanceId,
+        ...(resolvedTeam === undefined ? {} : { teamId: resolvedTeam.id }),
         providerSessionId: null,
         appThreadId: command.threadId,
         ownerNodeId: null,
@@ -9045,6 +9169,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ordinal,
         providerInstanceId: modelSelection.instanceId,
         modelSelection,
+        ...runTeamFields(
+          resolvedTeam,
+          resolvedTeamPrompt,
+          projection.runs,
+          freshContext ||
+            targetProviderThread === undefined ||
+            !sameTeamId(queueProviderThread.teamId, resolvedTeam?.id),
+        ),
         providerThreadId: queuedProviderThread.id,
         userMessageId: command.messageId,
         rootNodeId,
@@ -9327,9 +9459,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection.thread.historyOrigin === "v1_import" && contextBoundary === 0
         ? yield* readHandoffItems(command.threadId, [null])
         : [];
+    const isTeamSwitch =
+      activeProviderThread !== undefined &&
+      !sameTeamId(activeProviderThread.teamId, resolvedTeam?.id);
     const isProviderSwitch =
       activeProviderThread !== undefined &&
       activeProviderThread.providerInstanceId !== modelSelection.instanceId;
+    const isContextSwitch = isProviderSwitch || isTeamSwitch;
     // Account overlays share native history. Selection commands may already
     // have updated the app thread, so classify against the native thread's owner.
     const providerSwitchPlan = isProviderSwitch
@@ -9351,6 +9487,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : null;
     const canResumeAcrossInstances =
       !freshContext &&
+      !isTeamSwitch &&
       isProviderSwitch &&
       activeProviderThread.nativeThreadRef !== null &&
       providerSwitchPlan?.transition.type === "restart_and_resume";
@@ -9361,7 +9498,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           session.status !== "stopped" &&
           session.status !== "error",
       ),
-      ...(freshContext ? sessionsReleasedByFreshContext(projection, activeProviderThread) : []),
+      ...(freshContext || isTeamSwitch
+        ? sessionsReleasedByFreshContext(projection, activeProviderThread)
+        : []),
     ]);
     const sessionsToDetach: Array<OrchestrationV2ProviderSession> = [];
     for (const detaching of releasableSessions) {
@@ -9369,7 +9508,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // A schedule has nobody to wait or press Stop; like a queued fresh start, leave it running.
         if (freshContext && command.scheduledTaskId !== undefined) continue;
         // A handoff starts its own session, so the busy one stays up, as for a queued handoff.
-        if (!freshContext && providerSwitchPlan?.transition.type !== "restart_and_resume") {
+        if (
+          !freshContext &&
+          (isTeamSwitch || providerSwitchPlan?.transition.type !== "restart_and_resume")
+        ) {
           continue;
         }
         return yield* new OrchestratorDispatchError({
@@ -9386,7 +9528,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       pendingForkTransfer === undefined &&
       pendingMergeBackTransfer === undefined &&
-      (!isProviderSwitch || freshContext)
+      (!isContextSwitch || freshContext)
     ) {
       const reusableProviderThread = freshContext ? undefined : activeProviderThread;
       const adapter = yield* providerAdapters.get(modelSelection.instanceId).pipe(
@@ -9438,6 +9580,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               id: providerThreadId,
               driver: adapter.driver,
               providerInstanceId: modelSelection.instanceId,
+              ...(resolvedTeam === undefined ? {} : { teamId: resolvedTeam.id }),
               providerSessionId,
               appThreadId: command.threadId,
               ownerNodeId: null,
@@ -9492,6 +9635,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ordinal,
         providerInstanceId: modelSelection.instanceId,
         modelSelection,
+        ...runTeamFields(
+          resolvedTeam,
+          resolvedTeamPrompt,
+          projection.runs,
+          freshContext || reusableProviderThread === undefined,
+        ),
         providerThreadId,
         userMessageId: command.messageId,
         rootNodeId,
@@ -9845,8 +9994,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
     const targetProviderThread =
-      isProviderSwitch && !canResumeAcrossInstances
-        ? rootProviderThreadsForProvider(projection, modelSelection.instanceId)[0]
+      isContextSwitch && !canResumeAcrossInstances
+        ? rootProviderThreadsForProvider(projection, modelSelection.instanceId, resolvedTeam?.id)[0]
         : activeProviderThread;
     const providerSessionId =
       (canResumeAcrossInstances ? undefined : targetProviderThread?.providerSessionId) ??
@@ -9963,6 +10112,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
             driver: adapter.driver,
             providerInstanceId: modelSelection.instanceId,
+            ...(resolvedTeam === undefined ? {} : { teamId: resolvedTeam.id }),
             providerSessionId,
             appThreadId: command.threadId,
             ownerNodeId: null,
@@ -10078,13 +10228,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             })
             .pipe(mapDispatchError(command));
     const requiresFullProviderSwitchContext =
-      isProviderSwitch && pendingMergeBackTransfer !== undefined;
+      isContextSwitch && pendingMergeBackTransfer !== undefined;
     const targetLastCompletedRun =
       targetProviderThread === undefined
         ? undefined
         : lastDeliveredRunForProviderThread(projection, targetProviderThread.id);
     const providerSwitchCoveredRuns =
-      !isProviderSwitch || canResumeAcrossInstances || latestHandoffRun === undefined
+      !isContextSwitch || canResumeAcrossInstances || latestHandoffRun === undefined
         ? []
         : projection.runs.filter(
             (run) =>
@@ -10174,7 +10324,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ),
             );
     const legacyImportRecoveryHandoff =
-      isProviderSwitch &&
+      isContextSwitch &&
       !canResumeAcrossInstances &&
       ensuredProviderThread.nativeThreadRef === null &&
       latestCompletedRun === undefined &&
@@ -10342,6 +10492,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ordinal,
       providerInstanceId: modelSelection.instanceId,
       modelSelection,
+      ...runTeamFields(resolvedTeam, resolvedTeamPrompt, projection.runs, true),
       providerThreadId: providerThread.id,
       userMessageId: command.messageId,
       rootNodeId,
@@ -10479,14 +10630,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? []
             : [mergeBackSourceRun]
           : providerSwitchCoveredRuns;
-    const handoffFromModelSelections = Array.from(
-      new Map(
-        handoffSourceRuns.map((run) => [
-          `${run.modelSelection.instanceId}\0${run.modelSelection.model}`,
-          run.modelSelection,
-        ]),
-      ).values(),
-    );
+    const handoffEndpoints = handoffTurnItemEndpoints(handoffSourceRuns, resolvedTeam);
     const handoffTurnItem: OrchestrationV2TurnItem | null =
       activeHandoff === null
         ? null
@@ -10523,7 +10667,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               new Set(handoffSourceRuns.map((run) => run.providerInstanceId)),
             ),
             toProviderInstanceId: modelSelection.instanceId,
-            fromModelSelections: handoffFromModelSelections,
+            ...handoffEndpoints,
             toModel: modelSelection.model,
             strategy: activeHandoff.strategy,
             summary: activeHandoff.summaryText,
@@ -10814,7 +10958,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const detachDetail = canResumeAcrossInstances
       ? "Provider account changed; continuing the native thread."
-      : "Provider or model selection changed.";
+      : isTeamSwitch
+        ? "Team selection changed."
+        : "Provider or model selection changed.";
     for (const session of sessionsToDetach) {
       yield* emitEvent({
         type: "provider-session.detached",
@@ -13579,6 +13725,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       effects,
       projection,
       modelSelection,
+      ...(queuedRun.team === undefined ? {} : { team: queuedRun.team }),
+      ...(queuedRun.teamPrompt === undefined ? {} : { teamPrompt: queuedRun.teamPrompt }),
       targetRunId: command.targetRunId,
       messageId: queuedMessage.id,
       text: queuedMessage.text,
@@ -13891,6 +14039,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.modelSelection === undefined
         ? queuedRun
         : { ...queuedRun, modelSelection, providerInstanceId: modelSelection.instanceId };
+    if (command.team !== undefined) {
+      const { team: _removedTeam, teamPrompt: _removedTeamPrompt, ...withoutTeam } = updatedRun;
+      updatedRun =
+        command.team === null
+          ? withoutTeam
+          : {
+              ...withoutTeam,
+              ...runTeamFields(
+                { id: command.team.id, name: command.team.name },
+                command.team.prompt,
+                projection.runs.filter((candidate) => candidate.id !== queuedRun.id),
+                queuedRun.teamPrompt !== undefined ||
+                  !sameTeamId(queuedRun.team?.id, command.team.id),
+              ),
+            };
+    }
     if (
       updatedRun.steerWhenReadyRunId !== undefined &&
       (isSlashCommand({

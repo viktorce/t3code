@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import {
   CommandId,
   MessageId,
@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2Team,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -943,4 +944,532 @@ it.live.each(accountSwitchModes)(
         assert.deepEqual(messages, ["first", "second", "third"]);
       }).pipe(Effect.provide(ProviderReplayHarness.layerWithRegistry({ name }, layerRegistry)));
     }),
+);
+
+const withTeamHandoffHarness = <A, E>(
+  name: string,
+  options: {
+    readonly extraInstanceIds?: ReadonlyArray<ProviderInstanceId>;
+    readonly nativeInjectInstanceIds?: ReadonlyArray<ProviderInstanceId>;
+    readonly initialMessage?: {
+      readonly text: string;
+      readonly team?: OrchestrationV2Team;
+    };
+  },
+  body: (ctx: {
+    readonly threadId: ThreadId;
+    readonly defaultSelection: ModelSelection;
+    readonly orchestrator: Orchestrator.OrchestratorV2["Service"];
+    readonly worker: EffectWorker.OrchestrationEffectWorkerV2["Service"];
+    readonly messages: ReadonlyArray<string>;
+    readonly getInjectedHistoryCount: () => number;
+    readonly send: (
+      step: string,
+      sendOptions?: {
+        readonly text?: string;
+        readonly modelSelection?: ModelSelection;
+        readonly team?: OrchestrationV2Team | null;
+        readonly freshContext?: boolean;
+        readonly senderThreadId?: ThreadId;
+      },
+    ) => Effect.Effect<OrchestrationV2ThreadProjection>;
+    readonly awaitCompletedRun: (
+      runId?: RunId,
+    ) => Effect.Effect<Fiber.Fiber<void, never>, never, import("effect/Scope").Scope>;
+  }) => Effect.Effect<A, E>,
+) =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace(name);
+    const threadId = ThreadId.make(`thread:${name}`);
+    const instanceIds = [providerInstanceId, ...(options.extraInstanceIds ?? [])];
+    const nativeInjectSet = new Set(options.nativeInjectInstanceIds ?? []);
+    const state = yield* Ref.make<RestartAdapterState>({
+      activeTurn: null,
+      opened: [],
+      started: [],
+      closedSessionCount: 0,
+      failedReplacementOpen: true,
+    });
+    const messages: string[] = [];
+    let injectedHistoryCount = 0;
+    const adapters = instanceIds.map((instanceId) => {
+      const base = makeRestartAdapter(state, pooledCapabilities, instanceId);
+      return {
+        ...base,
+        openSession: (input) =>
+          base.openSession(input).pipe(
+            Effect.map((session) => ({
+              ...session,
+              ...(nativeInjectSet.has(instanceId)
+                ? {
+                    injectHistory: () =>
+                      Effect.sync(() => {
+                        injectedHistoryCount += 1;
+                        return true;
+                      }),
+                  }
+                : {}),
+              startTurn: (turnInput) =>
+                Effect.gen(function* () {
+                  messages.push(turnInput.message.text);
+                  yield* session.startTurn(turnInput);
+                }),
+            })),
+          ),
+      } satisfies ProviderAdapter.ProviderAdapterV2["Service"];
+    });
+    const layerRegistry = Layer.succeed(ProviderAdapterRegistry.ProviderAdapterRegistryV2, {
+      get: (instanceId) =>
+        Effect.succeed(adapters.find((adapter) => adapter.instanceId === instanceId)!),
+      list: () => Effect.succeed(instanceIds),
+      getMetadata: (instanceId) =>
+        Effect.succeed({
+          driver,
+          continuationKey: `codex:home:/${instanceId}`,
+          enabled: true,
+          capabilities: pooledCapabilities,
+        }),
+    });
+    const defaultSelection: ModelSelection = { instanceId: providerInstanceId, model: "complete" };
+    return yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const awaitCompletedRun = (runId?: RunId) =>
+        orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.status === "completed" &&
+              (runId === undefined || event.payload.id === runId),
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.orDie,
+          Effect.forkScoped,
+        );
+      const createDone = options.initialMessage === undefined ? null : yield* awaitCompletedRun();
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${name}:create`),
+        threadId,
+        projectId: ProjectId.make(`project:${name}`),
+        title: name,
+        modelSelection: defaultSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        ...(options.initialMessage === undefined
+          ? {}
+          : {
+              initialMessage: {
+                messageId: MessageId.make(`${name}:initial`),
+                text: options.initialMessage.text,
+                attachments: [],
+                ...(options.initialMessage.team === undefined
+                  ? {}
+                  : { team: options.initialMessage.team }),
+              },
+            }),
+        createdBy: "user",
+        creationSource: "web",
+      });
+      if (createDone !== null) {
+        yield* worker.drain();
+        yield* Fiber.join(createDone);
+        yield* worker.drain();
+      }
+      const send = (
+        step: string,
+        sendOptions: {
+          readonly text?: string;
+          readonly modelSelection?: ModelSelection;
+          readonly team?: OrchestrationV2Team | null;
+          readonly freshContext?: boolean;
+          readonly senderThreadId?: ThreadId;
+        } = {},
+      ) =>
+        Effect.gen(function* () {
+          const terminal = yield* awaitCompletedRun();
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`${name}:${step}`),
+            threadId,
+            messageId: MessageId.make(`${name}:${step}`),
+            text: sendOptions.text ?? step,
+            attachments: [],
+            modelSelection: sendOptions.modelSelection ?? defaultSelection,
+            ...(sendOptions.team === undefined ? {} : { team: sendOptions.team }),
+            ...(sendOptions.freshContext ? { freshContext: true } : {}),
+            ...(sendOptions.senderThreadId === undefined
+              ? {}
+              : { senderThreadId: sendOptions.senderThreadId }),
+            dispatchMode: { type: "start_immediately" },
+            createdBy: sendOptions.senderThreadId === undefined ? "user" : "agent",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(terminal);
+          yield* worker.drain();
+          return yield* orchestrator.getThreadProjection(threadId);
+        }).pipe(Effect.scoped, Effect.orDie);
+      return yield* body({
+        threadId,
+        defaultSelection,
+        orchestrator,
+        worker,
+        messages,
+        getInjectedHistoryCount: () => injectedHistoryCount,
+        send,
+        awaitCompletedRun,
+      });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(ProviderReplayHarness.layerWithRegistry({ name }, layerRegistry)),
+    );
+  });
+
+it.live(
+  "hands off and injects team prompts across Model <-> Team and Team <-> Team switches on the same provider",
+  () =>
+    withTeamHandoffHarness("team-transitions-same-provider", {}, ({ messages, send }) =>
+      Effect.gen(function* () {
+        const teamA: OrchestrationV2Team = {
+          id: "team-a",
+          name: "Team Alpha",
+          prompt: "  Coordinate Alpha roles.  ",
+        };
+        const teamB: OrchestrationV2Team = {
+          id: "team-b",
+          name: "Team Beta",
+          prompt: "Coordinate Beta roles.",
+        };
+
+        // 1. Model turn: no handoff, raw user message.
+        const r1 = yield* send("turn-1");
+        const modelThreadId = r1.thread.activeProviderThreadId!;
+        assert.isEmpty(r1.contextHandoffs);
+        assert.equal(messages[0], "turn-1");
+
+        // 2. Model -> Team A (same provider): real handoff + trimmed Team A prompt.
+        const r2 = yield* send("turn-2", { team: teamA });
+        const teamAThreadId = r2.thread.activeProviderThreadId!;
+        assert.notEqual(teamAThreadId, modelThreadId);
+        assert.equal(r2.providerThreads.find((t) => t.id === teamAThreadId)?.teamId, teamA.id);
+        assert.equal(r2.runs.at(-1)?.teamPrompt, teamA.prompt);
+        assert.lengthOf(r2.contextHandoffs, 1);
+        const h2 = r2.turnItems.find((item) => item.type === "handoff");
+        expect(h2?.type).toBe("handoff");
+        if (h2?.type !== "handoff") throw new Error("expected handoff item");
+        assert.isUndefined(h2.fromTeams);
+        assert.deepEqual(h2.toTeam, { id: teamA.id, name: teamA.name });
+        assert.include(messages[1]!, "Coordinate Alpha roles.");
+        assert.notInclude(messages[1]!, "  Coordinate Alpha roles.  ");
+        assert.include(messages[1]!, "User message:\nturn-2");
+
+        // 3. Team A -> Team A (same prompt): NO handoff, NO re-injection, NO duplicate teamPrompt persisted.
+        const r3 = yield* send("turn-3", { team: teamA });
+        assert.equal(r3.thread.activeProviderThreadId, teamAThreadId);
+        assert.lengthOf(r3.contextHandoffs, 1);
+        assert.isUndefined(r3.runs.at(-1)?.teamPrompt);
+        assert.equal(messages[2], "turn-3");
+
+        // 3b. Omitted `team` (`undefined`, e.g. agent message with senderThreadId) keeps Team A with NO handoff.
+        const r3b = yield* send("turn-3b", {
+          senderThreadId: ThreadId.make("thread:peer-agent"),
+        });
+        assert.equal(r3b.thread.activeProviderThreadId, teamAThreadId);
+        assert.deepEqual(r3b.runs.at(-1)?.team, { id: teamA.id, name: teamA.name });
+        assert.lengthOf(r3b.contextHandoffs, 1);
+        assert.notInclude(messages[3]!, "Coordinate Alpha roles.");
+
+        // 4. Team A -> Team B (same provider): real handoff + Team B prompt.
+        const r4 = yield* send("turn-4", { team: teamB });
+        const teamBThreadId = r4.thread.activeProviderThreadId!;
+        assert.notEqual(teamBThreadId, teamAThreadId);
+        assert.notEqual(teamBThreadId, modelThreadId);
+        assert.lengthOf(r4.contextHandoffs, 2);
+        const h4 = r4.turnItems.findLast((item) => item.type === "handoff");
+        expect(h4?.type).toBe("handoff");
+        if (h4?.type !== "handoff") throw new Error("expected handoff item");
+        // Team B starts fresh and receives the full history across Run 1 (Model) and Runs 2-3b (Team A).
+        assert.deepEqual(h4.fromTeams, [null, { id: teamA.id, name: teamA.name }]);
+        assert.deepEqual(h4.toTeam, { id: teamB.id, name: teamB.name });
+        assert.include(messages[4]!, "Coordinate Beta roles.");
+        assert.include(messages[4]!, "User message:\nturn-4");
+
+        // 5. Team B -> Team A (round-trip): delta handoff back to Team A AND re-injects Team A prompt.
+        const r5 = yield* send("turn-5", { team: teamA });
+        assert.equal(r5.thread.activeProviderThreadId, teamAThreadId);
+        assert.lengthOf(r5.contextHandoffs, 3);
+        assert.equal(r5.contextHandoffs.at(-1)?.strategy, "delta_since_target_last_seen");
+        assert.include(messages[5]!, "Coordinate Alpha roles.");
+        assert.include(messages[5]!, "User message:\nturn-5");
+
+        // 6. Team A -> Model (explicit `team: null`): handoff back to Model thread, NO team prompt injected.
+        const r6 = yield* send("turn-6", { team: null });
+        assert.equal(r6.thread.activeProviderThreadId, modelThreadId);
+        assert.isUndefined(r6.runs.at(-1)?.team);
+        assert.lengthOf(r6.contextHandoffs, 4);
+        const h6 = r6.turnItems.findLast((item) => item.type === "handoff");
+        expect(h6?.type).toBe("handoff");
+        if (h6?.type !== "handoff") throw new Error("expected handoff item");
+        // Model's delta covers Runs 2-5 across Team A and Team B.
+        assert.deepEqual(h6.fromTeams, [
+          { id: teamA.id, name: teamA.name },
+          { id: teamB.id, name: teamB.name },
+        ]);
+        assert.isUndefined(h6.toTeam);
+        assert.notInclude(messages[6]!, "Coordinate Alpha roles.");
+        assert.notInclude(messages[6]!, "Coordinate Beta roles.");
+        assert.include(messages[6]!, "User message:\nturn-6");
+      }),
+    ),
+);
+
+it.live(
+  "injects team prompt on first turn, after slash commands and /clear, slash-quotes prompts, handles cross-provider native injectHistory, and skips empty prompts",
+  () => {
+    const secondInstanceId = ProviderInstanceId.make("codex-other-group");
+    return withTeamHandoffHarness(
+      "team-prompt-lifecycle-and-native-inject",
+      {
+        extraInstanceIds: [secondInstanceId],
+        nativeInjectInstanceIds: [secondInstanceId],
+      },
+      ({ messages, getInjectedHistoryCount, send }) =>
+        Effect.gen(function* () {
+          const selection2: ModelSelection = { instanceId: secondInstanceId, model: "complete" };
+          const teamA: OrchestrationV2Team = {
+            id: "team-a",
+            name: "Team Alpha",
+            prompt: "Alpha instructions.",
+          };
+          const teamSlash: OrchestrationV2Team = {
+            id: "team-slash",
+            name: "Slash Team",
+            prompt: "/plan first\nCheck /status and /usr/bin",
+          };
+          const teamEmpty: OrchestrationV2Team = {
+            id: "team-empty",
+            name: "Silent Team",
+            prompt: "   \n\t  ",
+          };
+
+          // 1. Slash command on first turn stays clean; team prompt defers to the first real turn.
+          const r1 = yield* send("slash", { text: "/status", team: teamA });
+          assert.isEmpty(r1.contextHandoffs);
+          assert.equal(messages[0], "/status");
+
+          // 2. First real turn gets the team prompt with no handoff (reading prompt from Turn 1).
+          const r2 = yield* send("first-real", { text: "hello", team: teamA });
+          assert.isEmpty(r2.contextHandoffs);
+          assert.equal(messages[1], "Alpha instructions.\n\nUser message:\nhello");
+
+          // 3. Second real turn on the same team does not re-inject.
+          yield* send("second-real", { text: "follow-up", team: teamA });
+          assert.equal(messages[2], "follow-up");
+
+          // 4. `/clear` (`freshContext: true`) starts a fresh team session and injects the team prompt.
+          const r4 = yield* send("fresh", {
+            text: "after clear",
+            team: teamA,
+            freshContext: true,
+          });
+          assert.isEmpty(r4.contextHandoffs);
+          assert.equal(messages[3], "Alpha instructions.\n\nUser message:\nafter clear");
+
+          // 5. Same team on a different provider continuation group hands off (via native injectHistory) AND injects the team prompt.
+          const r5 = yield* send("cross-provider", {
+            text: "on provider 2",
+            modelSelection: selection2,
+            team: teamA,
+          });
+          assert.lengthOf(r5.contextHandoffs, 1);
+          assert.equal(getInjectedHistoryCount(), 1);
+          assert.equal(messages[4], "Alpha instructions.\n\nUser message:\non provider 2");
+
+          // 6. Team prompt starting with `/` is slash-quoted while paths like `/usr/bin` stay intact.
+          const r6 = yield* send("slash-prompt", {
+            text: "run slash team",
+            modelSelection: selection2,
+            team: teamSlash,
+          });
+          assert.lengthOf(r6.contextHandoffs, 2);
+          assert.equal(
+            messages[5],
+            "/\u2060plan first\nCheck /\u2060status and /usr/bin\n\nUser message:\nrun slash team",
+          );
+
+          // 7. Empty/whitespace team prompt still triggers a team-switch handoff without injecting an empty wrapper.
+          const r7 = yield* send("empty-team", {
+            text: "silent turn",
+            modelSelection: selection2,
+            team: teamEmpty,
+          });
+          assert.lengthOf(r7.contextHandoffs, 3);
+          assert.equal(getInjectedHistoryCount(), 3);
+          assert.equal(messages[6], "silent turn");
+        }),
+    );
+  },
+);
+
+it.live(
+  "launches in team mode, starts edited queued runs across team/model changes, and restarts active steer on team switch",
+  () => {
+    const teamA: OrchestrationV2Team = {
+      id: "team-a",
+      name: "Team Alpha",
+      prompt: "Launch Alpha prompt.",
+    };
+    const teamB: OrchestrationV2Team = {
+      id: "team-b",
+      name: "Team Beta",
+      prompt: "Edited Beta prompt.",
+    };
+    return withTeamHandoffHarness(
+      "team-launch-queue-edit-steer",
+      { initialMessage: { text: "initial turn", team: teamA } },
+      ({ threadId, defaultSelection, orchestrator, worker, messages, send, awaitCompletedRun }) =>
+        Effect.gen(function* () {
+          const dispatchUser = (
+            step: string,
+            dispatchOptions: {
+              readonly text: string;
+              readonly modelSelection: ModelSelection;
+              readonly team?: OrchestrationV2Team | null;
+              readonly dispatchMode:
+                | { readonly type: "start_immediately" }
+                | { readonly type: "queue_after_active" }
+                | { readonly type: "steer_active"; readonly targetRunId: RunId };
+            },
+          ) =>
+            orchestrator
+              .dispatch({
+                type: "message.dispatch",
+                commandId: CommandId.make(`team-q:${step}`),
+                threadId,
+                messageId: MessageId.make(`team-q:${step}`),
+                text: dispatchOptions.text,
+                attachments: [],
+                modelSelection: dispatchOptions.modelSelection,
+                ...(dispatchOptions.team === undefined ? {} : { team: dispatchOptions.team }),
+                dispatchMode: dispatchOptions.dispatchMode,
+                createdBy: "user",
+                creationSource: "web",
+              })
+              .pipe(Effect.andThen(worker.drain()));
+
+          const runEditedQueuedTurn = (step: {
+            readonly id: string;
+            readonly activeTeam: OrchestrationV2Team;
+            readonly editText: string;
+            readonly editTeam: OrchestrationV2Team | null;
+          }) =>
+            Effect.gen(function* () {
+              yield* dispatchUser(`active-${step.id}`, {
+                text: `long turn ${step.id}`,
+                modelSelection: initialSelection,
+                team: step.activeTeam,
+                dispatchMode: { type: "start_immediately" },
+              });
+              const activeRun = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+              yield* dispatchUser(`queued-${step.id}`, {
+                text: `queued ${step.id}`,
+                modelSelection: defaultSelection,
+                team: step.activeTeam,
+                dispatchMode: { type: "queue_after_active" },
+              });
+              const queuedRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+                (run) => run.status === "queued",
+              )!;
+              yield* orchestrator.dispatch({
+                type: "queued-run.edit",
+                commandId: CommandId.make(`team-q:edit-${step.id}`),
+                threadId,
+                runId: queuedRun.id,
+                text: step.editText,
+                modelSelection: defaultSelection,
+                team: step.editTeam,
+              });
+              yield* worker.drain();
+              const queuedDone = yield* awaitCompletedRun(queuedRun.id);
+              yield* orchestrator.dispatch({
+                type: "run.interrupt",
+                commandId: CommandId.make(`team-q:interrupt-${step.id}`),
+                threadId,
+                runId: activeRun.id,
+                holdQueue: false,
+              });
+              yield* worker.drain();
+              yield* Fiber.join(queuedDone);
+              yield* worker.drain();
+              return yield* orchestrator.getThreadProjection(threadId);
+            });
+
+          // 1. Thread created with initialMessage.team injected the team prompt on Turn 1.
+          const afterLaunch = yield* orchestrator.getThreadProjection(threadId);
+          const teamAThreadId = afterLaunch.thread.activeProviderThreadId!;
+          assert.deepEqual(afterLaunch.runs[0]?.team, { id: teamA.id, name: teamA.name });
+          assert.equal(messages[0], "Launch Alpha prompt.\n\nUser message:\ninitial turn");
+
+          // 2. Turn 2 on same team reuses session without handoff or duplicate teamPrompt.
+          const r2 = yield* send("same-team-2", { team: teamA });
+          assert.equal(r2.thread.activeProviderThreadId, teamAThreadId);
+          assert.isEmpty(r2.contextHandoffs);
+          assert.isUndefined(r2.runs.at(-1)?.teamPrompt);
+          assert.equal(messages[1], "same-team-2");
+
+          // 3. Queued run edited from Team A -> Team B starts with handoff + Beta prompt.
+          const afterQueueBeta = yield* runEditedQueuedTurn({
+            id: "1",
+            activeTeam: teamA,
+            editText: "edited for beta",
+            editTeam: teamB,
+          });
+          assert.deepEqual(afterQueueBeta.runs.at(-1)?.team, { id: teamB.id, name: teamB.name });
+          assert.lengthOf(afterQueueBeta.contextHandoffs, 1);
+          assert.include(messages.at(-1)!, "Edited Beta prompt.");
+          assert.include(messages.at(-1)!, "User message:\nedited for beta");
+
+          // 4. Queued run edited with `team: null` (clear to Model) starts with handoff and NO team prompt.
+          const afterQueueModel = yield* runEditedQueuedTurn({
+            id: "2",
+            activeTeam: teamB,
+            editText: "edited to model",
+            editTeam: null,
+          });
+          assert.isUndefined(afterQueueModel.runs.at(-1)?.team);
+          assert.lengthOf(afterQueueModel.contextHandoffs, 2);
+          assert.notInclude(messages.at(-1)!, "Edited Beta prompt.");
+          assert.notInclude(messages.at(-1)!, "Launch Alpha prompt.");
+          assert.include(messages.at(-1)!, "User message:\nedited to model");
+
+          // 5. Active steer across a team switch forces restart with handoff + target team prompt.
+          yield* dispatchUser("active-steer", {
+            text: "long steer source",
+            modelSelection: initialSelection,
+            team: teamA,
+            dispatchMode: { type: "start_immediately" },
+          });
+          const activeSteerRun = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+          const steerRestartDone = yield* awaitCompletedRun(activeSteerRun.id);
+          yield* dispatchUser("steer-switch", {
+            text: "steer into beta",
+            modelSelection: defaultSelection,
+            team: teamB,
+            dispatchMode: { type: "steer_active", targetRunId: activeSteerRun.id },
+          });
+          yield* Fiber.join(steerRestartDone);
+          yield* worker.drain();
+
+          const afterSteer = yield* orchestrator.getThreadProjection(threadId);
+          const restarted = afterSteer.runs.find((run) => run.id === activeSteerRun.id)!;
+          assert.deepEqual(restarted.team, { id: teamB.id, name: teamB.name });
+          assert.include(messages.at(-1)!, "Edited Beta prompt.");
+          assert.include(messages.at(-1)!, "User message:\nsteer into beta");
+        }).pipe(Effect.scoped),
+    );
+  },
 );

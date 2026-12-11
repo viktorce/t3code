@@ -28,6 +28,7 @@ import {
   DEFAULT_MODEL,
   type EnvironmentId,
   type ModelSelection,
+  type OrchestrationV2Team,
   type PreviewAnnotationPayload,
   type ResponseContextRecord,
   type ScopedThreadRef,
@@ -142,6 +143,7 @@ import {
   environmentFileAttachmentBytes,
   fileAttachmentCapabilityBlockReason,
 } from "./composerAttachmentFiles";
+import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
@@ -321,6 +323,12 @@ interface ComposerSendInput {
   }) => Promise<AtomCommandResult<void, unknown>>;
   /** Links a checked-out pull request to its thread; best effort, failures only logged. */
   readonly linkCheckoutPullRequest: (threadRef: ScopedThreadRef, url: string) => void;
+  /** Dev-only Team picker override; resolves active team and orchestrator model at send time. */
+  readonly readTeamDispatch?: (
+    fallbackSelection: ModelSelection,
+  ) =>
+    | { readonly team: OrchestrationV2Team | null; readonly modelSelection: ModelSelection }
+    | undefined;
 }
 
 /**
@@ -829,12 +837,38 @@ export function useComposerSend(input: ComposerSendInput) {
       reviewComments: composerReviewComments,
       threadContexts: composerThreadContexts,
       environmentContexts: composerEnvironmentContexts,
-      selectedProvider: ctxSelectedProvider,
-      selectedModel: ctxSelectedModel,
-      selectedProviderModels: ctxSelectedProviderModels,
-      selectedPromptEffort: ctxSelectedPromptEffort,
-      selectedModelSelection: ctxSelectedModelSelection,
+      selectedProvider: rawSelectedProvider,
+      selectedModel: rawSelectedModel,
+      selectedProviderModels: rawSelectedProviderModels,
+      selectedPromptEffort: rawSelectedPromptEffort,
+      selectedModelSelection: rawSelectedModelSelection,
     } = sendCtx;
+    const activeTeamDispatch = input.readTeamDispatch?.(rawSelectedModelSelection);
+    const ctxSelectedModelSelection =
+      activeTeamDispatch?.modelSelection ?? rawSelectedModelSelection;
+    const ctxSelectedTeam = activeTeamDispatch?.team;
+    const selectionOverridden =
+      ctxSelectedModelSelection.instanceId !== rawSelectedModelSelection.instanceId ||
+      ctxSelectedModelSelection.model !== rawSelectedModelSelection.model;
+    const effectiveProviderEntry = selectionOverridden
+      ? providerInstanceEntries.find(
+          (entry) => entry.instanceId === ctxSelectedModelSelection.instanceId,
+        )
+      : undefined;
+    const ctxSelectedProvider = effectiveProviderEntry?.driverKind ?? rawSelectedProvider;
+    const ctxSelectedModel = selectionOverridden
+      ? ctxSelectedModelSelection.model
+      : rawSelectedModel;
+    const ctxSelectedProviderModels = effectiveProviderEntry?.models ?? rawSelectedProviderModels;
+    const ctxSelectedPromptEffort = selectionOverridden
+      ? getComposerProviderState({
+          provider: ctxSelectedProvider,
+          model: ctxSelectedModel,
+          models: ctxSelectedProviderModels,
+          modelOptions: ctxSelectedModelSelection.options,
+          promptInjectionState: getComposerPromptInjectionState(promptAtSend),
+        }).promptEffort
+      : rawSelectedPromptEffort;
     const { images: composerImages, previewAnnotations: composerPreviewAnnotations } =
       mergeDirectPreviewAnnotation({
         images: sendContextImages,
@@ -872,6 +906,7 @@ export function useComposerSend(input: ComposerSendInput) {
       await queuedRunEdit.saveEdit(
         {
           modelSelection: ctxSelectedModelSelection,
+          ...(ctxSelectedTeam === undefined ? {} : { team: ctxSelectedTeam }),
           prompt: promptForSend,
           images: composerImages,
           files: composerFiles,
@@ -1595,6 +1630,7 @@ export function useComposerSend(input: ComposerSendInput) {
             idleCompaction: "onReturn",
           },
           modelSelection: ctxSelectedModelSelection,
+          ...(ctxSelectedTeam === undefined ? {} : { team: ctxSelectedTeam }),
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
         },
@@ -1672,6 +1708,7 @@ export function useComposerSend(input: ComposerSendInput) {
             }),
           },
           modelSelection: ctxSelectedModelSelection,
+          ...(ctxSelectedTeam === undefined ? {} : { team: ctxSelectedTeam }),
           titleSeed: title,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
