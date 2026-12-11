@@ -427,6 +427,7 @@ describe("mobile task permissions", () => {
     state.grantedEnvironments.add("secondary");
     state.serverConfig = {
       ...state.serverConfig,
+      settings: { ...DEFAULT_SERVER_SETTINGS, promptSuggestionsEnabled: false },
       environment: { capabilities: { freshContext: true } },
     } as ServerConfig;
     state.thread.latestRun = { runId: "run" };
