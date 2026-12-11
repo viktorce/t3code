@@ -33,6 +33,7 @@ import {
   type ModelSelection,
   type OrchestrationV2ModelSwitch,
   type OrchestrationV2Notification,
+  type OrchestrationV2TeamRef,
   type OrchestrationV2TurnItem,
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2Subagent,
@@ -733,13 +734,14 @@ export function HandoffRow(props: {
         <span className="inline-flex min-w-0 flex-wrap items-center justify-center gap-1.5">
           {fromEndpoints.map((endpoint, index) => (
             <span
-              key={`${endpoint.instanceId}:${endpoint.model ?? ""}`}
+              key={`${endpoint.instanceId}:${endpoint.model ?? ""}:${endpoint.team?.id ?? ""}`}
               className="inline-flex min-w-0 items-center"
             >
               <HandoffEndpoint
                 entries={entries}
                 instanceId={endpoint.instanceId}
                 model={endpoint.model}
+                team={endpoint.team}
               />
               {index < fromEndpoints.length - 1 ? (
                 <span aria-hidden="true" className="ml-0.5">
@@ -751,7 +753,12 @@ export function HandoffRow(props: {
           {fromEndpoints.length > 0 ? (
             <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" />
           ) : null}
-          <HandoffEndpoint entries={entries} instanceId={to.instanceId} model={to.model} />
+          <HandoffEndpoint
+            entries={entries}
+            instanceId={to.instanceId}
+            model={to.model}
+            team={to.team}
+          />
         </span>
       }
     />
@@ -762,6 +769,7 @@ function HandoffEndpoint(props: {
   readonly entries: ReadonlyArray<ProviderInstanceEntry>;
   readonly instanceId: ProviderInstanceId;
   readonly model?: string | undefined;
+  readonly team?: OrchestrationV2TeamRef | undefined;
 }) {
   const entry = props.entries.find((candidate) => candidate.instanceId === props.instanceId);
   const showBadge = entry !== undefined && shouldShowInstanceBadge(entry, props.entries);
@@ -770,12 +778,13 @@ function HandoffEndpoint(props: {
     model === undefined || model.length === 0
       ? undefined
       : entry?.models.find((candidate) => candidate.slug === model);
-  const label =
+  const modelLabel =
     providerModel !== undefined
       ? getTriggerDisplayModelName(providerModel, entry?.driverKind)
       : model !== undefined && model.length > 0
         ? model
         : (entry?.displayName ?? props.instanceId);
+  const label = props.team !== undefined ? props.team.name : modelLabel;
   const labelColor = providerTextColor(
     entry?.driverKind ?? ProviderDriverKind.make(props.instanceId),
   );
@@ -807,7 +816,8 @@ function HandoffEndpoint(props: {
       }
       label={
         <>
-          {entry?.displayName ?? props.instanceId} · {label}
+          {props.team ? `${props.team.name} · ` : null}
+          {entry?.displayName ?? props.instanceId} · {modelLabel}
         </>
       }
     />

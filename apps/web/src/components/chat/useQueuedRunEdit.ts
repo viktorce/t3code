@@ -20,6 +20,7 @@ import {
   type MessageId,
   type ModelSelection,
   type OrchestrationMessageContext,
+  type OrchestrationV2Team,
   type PreviewAnnotationPayload,
   type RunId,
   type ScopedThreadRef,
@@ -106,6 +107,7 @@ const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
 
 interface QueuedRunEditContent {
   readonly modelSelection: ModelSelection;
+  readonly team?: OrchestrationV2Team | null;
   readonly prompt: string;
   readonly images: ReadonlyArray<ComposerImageAttachment>;
   readonly files: ReadonlyArray<ComposerFileAttachment>;
@@ -126,6 +128,7 @@ async function submitQueuedRunEdit(input: {
   readonly editing: EditingQueuedRun;
   readonly content: QueuedRunEditContent;
   readonly modelSelection?: ModelSelection;
+  readonly team?: OrchestrationV2Team | null;
   readonly editQueuedRun: ReturnType<typeof useEditQueuedRunCommand>;
   readonly draftChanged: () => boolean;
 }): Promise<string | null> {
@@ -195,6 +198,7 @@ async function submitQueuedRunEdit(input: {
         runId: editing.runId,
         text: restoreAttachmentOnlyBootstrapPrompt(editText, uploads.length > 0),
         ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
+        ...(input.team === undefined ? {} : { team: input.team }),
         edit: {
           messageId: editing.messageId,
           attachments: uploads,
@@ -578,9 +582,12 @@ export function useQueuedRunEdit(input: {
       draftTarget,
       editing,
       content,
-      ...(!editing.followsThreadSelection || draftBeforeSave?.modelSelectionExplicit
+      ...(!editing.followsThreadSelection ||
+      draftBeforeSave?.modelSelectionExplicit ||
+      content.team != null
         ? { modelSelection: content.modelSelection }
         : {}),
+      ...(content.team === undefined ? {} : { team: content.team }),
       editQueuedRun: editQueuedRunCommand,
       draftChanged,
     });

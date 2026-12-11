@@ -3031,6 +3031,9 @@ export const layerWsRpc = (
                                 ...(input.initialMessage.context === undefined
                                   ? {}
                                   : { context: input.initialMessage.context }),
+                                ...(input.initialMessage.team === undefined
+                                  ? {}
+                                  : { team: input.initialMessage.team }),
                               },
                             }),
                         createdBy: "user",

@@ -137,6 +137,7 @@ import {
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
+import { readTeamDispatch, useTeamDispatch } from "./chat/orchestrationTeamStudy";
 import { HandoffRow } from "./chat/V2LifecycleRow";
 import {
   codexFeedbackMessage,
@@ -668,7 +669,9 @@ export default function ChatView(props: ChatViewProps) {
         });
   const promptRef = useRef("");
   const localComposerRef = useRef<ChatComposerHandle | null>(null);
-  const composerRef = useComposerHandleContext() ?? localComposerRef;
+  const sharedComposerRef = useComposerHandleContext();
+  const inMainComposer = sharedComposerRef !== null;
+  const composerRef = sharedComposerRef ?? localComposerRef;
   const queuedRunEdit = useQueuedRunEdit({
     environmentId,
     routeThreadRef,
@@ -2918,11 +2921,19 @@ export default function ChatView(props: ChatViewProps) {
       entry.enabled &&
       entry.isAvailable,
   );
+  const usablePendingHandoffSelection = pendingHandoffSelectionUsable
+    ? (pendingHandoffSelection ?? null)
+    : null;
+  const activeTeamDispatch = useTeamDispatch(
+    providerInstanceEntries,
+    usablePendingHandoffSelection,
+  );
   const pendingHandoff = resolvePendingHandoff(
     serverProjection,
-    pendingHandoffSelectionUsable ? pendingHandoffSelection : null,
+    activeTeamDispatch?.modelSelection ?? usablePendingHandoffSelection,
     providerStatuses,
     freshSessionPending,
+    activeTeamDispatch?.team,
   );
   const compactThreadUnavailable =
     !canOperateThread ||
@@ -3519,6 +3530,8 @@ export default function ChatView(props: ChatViewProps) {
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
     linkCheckoutPullRequest,
+    readTeamDispatch: (fallbackSelection) =>
+      readTeamDispatch(inMainComposer, providerInstanceEntries, fallbackSelection),
   });
 
   const onWorktreeSetupWorkLocally = () => {

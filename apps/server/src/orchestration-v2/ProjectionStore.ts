@@ -1103,21 +1103,25 @@ const pendingBackgroundTasksNeedStamps = (
   );
 
 /**
- * Adapters resend whole rosters without runs, so a task keeps the run it first appeared under.
- * A wait that needs the user keeps the time it was marked, so a snooze outlasts later runs.
+ * Adapters resend whole rosters without runs or team scope, so a provider thread keeps its team
+ * identity and each task keeps the run it first appeared under.
  */
 function attributePendingBackgroundTasks(
   next: OrchestrationV2ProviderThread,
-  previous: Pick<OrchestrationV2ProviderThread, "pendingBackgroundTasks"> | undefined,
+  previous: Pick<OrchestrationV2ProviderThread, "pendingBackgroundTasks" | "teamId"> | undefined,
   event: Pick<OrchestrationV2DomainEvent, "runId" | "occurredAt">,
 ): OrchestrationV2ProviderThread {
-  const tasks = next.pendingBackgroundTasks ?? [];
-  if (!pendingBackgroundTasksNeedStamps(tasks)) return next;
+  const withTeam =
+    next.teamId === undefined && previous?.teamId !== undefined
+      ? { ...next, teamId: previous.teamId }
+      : next;
+  const tasks = withTeam.pendingBackgroundTasks ?? [];
+  if (!pendingBackgroundTasksNeedStamps(tasks)) return withTeam;
   const known = new Map(
     (previous?.pendingBackgroundTasks ?? []).map((task) => [task.taskId, task]),
   );
   return {
-    ...next,
+    ...withTeam,
     pendingBackgroundTasks: tasks.map((task) => {
       const prior = known.get(task.taskId);
       const owner = task.runId ?? (prior === undefined ? event.runId : prior.runId);
@@ -3320,7 +3324,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 first_run_ordinal = excluded.first_run_ordinal,
                 last_run_ordinal = excluded.last_run_ordinal,
                 updated_at = excluded.updated_at,
-                payload_json = excluded.payload_json
+                payload_json = CASE
+                  WHEN json_type(excluded.payload_json, '$.teamId') IS NULL
+                    AND json_type(orchestration_v2_projection_provider_threads.payload_json, '$.teamId') IS NOT NULL
+                  THEN json_set(
+                    excluded.payload_json,
+                    '$.teamId',
+                    json_extract(
+                      orchestration_v2_projection_provider_threads.payload_json,
+                      '$.teamId'
+                    )
+                  )
+                  ELSE excluded.payload_json
+                END
             `;
               if (
                 event.payload.appThreadId !== null &&

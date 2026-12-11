@@ -28,7 +28,14 @@ import {
 } from "./orchestrationTeamState";
 
 export { TeamIcon } from "./OrchestrationTeamIcon";
-export { getTeamTrigger, showTeamRoles, subscribeTeam } from "./orchestrationTeamState";
+export { resolveOrchestratorModelSelection } from "./orchestrationTeamMock";
+export {
+  getTeamDispatch,
+  getTeamPreview,
+  getTeamTrigger,
+  showTeamRoles,
+  subscribeTeam,
+} from "./orchestrationTeamState";
 
 // The header outlives Model and Team switches, so Undo survives them. Closing the popup drops a
 // discard or reset Undo; Undo delete stays.

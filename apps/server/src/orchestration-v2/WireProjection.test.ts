@@ -10,9 +10,11 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
@@ -913,5 +915,57 @@ describe("compactItemBodies wire projection", () => {
     const clientItem = restoreSubagentBodies(third.event.payload, clientSettled);
     expect(clientItem.result).toBe(clientSettled.result);
     expect(clientItem.resultOmitted).toBe(true);
+  });
+
+  it("strips teamPrompt from runs in thread projections and live run.updated events while keeping team ref", () => {
+    const at = DateTime.makeUnsafe("2026-08-13T00:00:00.000Z");
+    const run: OrchestrationV2Run = {
+      id: RunId.make("run:team-wire"),
+      threadId: base.threadId,
+      ordinal: 1,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+      team: { id: "team-a", name: "Team Alpha" },
+      teamPrompt: "SECRET_TEAM_INSTRUCTIONS",
+      providerThreadId: null,
+      userMessageId: MessageId.make("msg:team-wire"),
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "completed",
+      requestedAt: at,
+      startedAt: at,
+      completedAt: at,
+      checkpointId: null,
+      contextHandoffId: null,
+    };
+    const projection = {
+      runs: [run],
+      checkpoints: [],
+      contextHandoffs: [],
+      subagents: [],
+      turnItems: [],
+      visibleTurnItems: [],
+    } as unknown as OrchestrationV2ThreadProjection;
+
+    const projected = projectThreadProjectionForWire(projection);
+    expect(projected.runs[0]?.team).toEqual({ id: "team-a", name: "Team Alpha" });
+    expect(projected.runs[0]?.teamPrompt).toBeUndefined();
+    expect(JSON.stringify(projected)).not.toContain("SECRET_TEAM_INSTRUCTIONS");
+
+    const event: OrchestrationV2DomainEvent = {
+      id: EventId.make("evt:team-wire"),
+      type: "run.updated",
+      threadId: base.threadId,
+      runId: run.id,
+      occurredAt: at,
+      payload: run,
+    };
+    const projectedEvent = projectDomainEventForWire(event);
+    expect(projectedEvent.type).toBe("run.updated");
+    if (projectedEvent.type !== "run.updated") throw new Error("expected run.updated");
+    expect(projectedEvent.payload.team).toEqual({ id: "team-a", name: "Team Alpha" });
+    expect(projectedEvent.payload.teamPrompt).toBeUndefined();
+    expect(JSON.stringify(projectedEvent)).not.toContain("SECRET_TEAM_INSTRUCTIONS");
+    expect(run.teamPrompt).toBe("SECRET_TEAM_INSTRUCTIONS");
   });
 });

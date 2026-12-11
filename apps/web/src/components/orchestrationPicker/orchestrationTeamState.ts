@@ -1,5 +1,7 @@
+import type { OrchestrationV2Team, OrchestrationV2TeamRef } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
+import { randomUUID } from "../../lib/utils";
 import { activeOrchestrationTeamSlug } from "../chat/orchestrationTeamStudy";
 import {
   BUILT_IN_TEAMS,
@@ -112,6 +114,46 @@ type TeamTrigger = {
 
 let trigger: TeamTrigger | null = null;
 
+type TeamPreviewSnapshot = {
+  readonly team: OrchestrationV2TeamRef;
+  readonly orchestratorModel: TeamModel;
+};
+
+let previewSnapshot: TeamPreviewSnapshot | null = null;
+
+/** Stays the same object until id, name, or orchestrator changes, so prompt edits skip renders. */
+export function getTeamPreview(): TeamPreviewSnapshot | null {
+  if (state.mode !== "team") return null;
+  const current = activeTeam(state);
+  const { draft } = current;
+  const orchestratorModel = teamIconSource(draft, state.models).model;
+  if (
+    previewSnapshot?.team.id !== current.id ||
+    previewSnapshot.team.name !== draft.name ||
+    previewSnapshot.orchestratorModel !== orchestratorModel
+  ) {
+    previewSnapshot = {
+      team: { id: current.id, name: draft.name },
+      orchestratorModel,
+    };
+  }
+  return previewSnapshot;
+}
+
+/** Active team snapshot and orchestrator model read at send time; `null` in Model mode. */
+export function getTeamDispatch(): {
+  readonly team: OrchestrationV2Team;
+  readonly orchestratorModel: TeamModel;
+} | null {
+  const preview = getTeamPreview();
+  return preview === null
+    ? null
+    : {
+        team: { ...preview.team, prompt: activeTeam(state).draft.prompt },
+        orchestratorModel: preview.orchestratorModel,
+      };
+}
+
 /** Stays the same object until the trigger's name or icon changes, so prompt edits skip its render. */
 export function getTeamTrigger(): TeamTrigger | null {
   if (state.mode !== "team") return null;
@@ -163,14 +205,13 @@ export const teamNameTaken = (teams: ReadonlyArray<Team>, name: string) =>
 export function saveTeamAs(name: string) {
   const source = activeTeam(state);
   const config = { ...source.draft, name: name.trim() };
-  const id = `team-${state.nextId}`;
+  const id = `team-${randomUUID()}`;
   setState({
     teams: [
       ...state.teams.map((team) => (team.id === source.id ? { ...team, draft: team.saved } : team)),
       { id, builtIn: false, defaultPrompt: source.draft.prompt, saved: config, draft: config },
     ],
     activeTeamId: id,
-    nextId: state.nextId + 1,
     ...SETTLED,
     // Reusing a deleted team's name forfeits its Undo, so a restore never duplicates a name.
     deleted: state.deleted && teamNameTaken([state.deleted.team], name) ? null : state.deleted,
@@ -263,7 +304,7 @@ export function setPickerMode(mode: TeamState["mode"], picked: TeamModel | null 
     // An Undo that would restore the same draft is a dead button.
     undo: patched && JSON.stringify(patched.team.draft) !== JSON.stringify(draft) ? patched : null,
     models: state.models.some((model) => model.id === picked.id)
-      ? state.models
+      ? state.models.map((model) => (model.id === picked.id ? picked : model))
       : [...state.models, picked],
   });
 }

@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- dev-only UI exploration; its copy never ships */
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { type ModelSelection, ProviderDriverKind } from "@t3tools/contracts";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import {
   getDisplayModelName,
@@ -35,6 +35,7 @@ export interface TeamModel {
   readonly shortName: string;
   readonly driverKind: ProviderDriverKind;
   readonly providerName: string;
+  readonly selection?: ModelSelection | undefined;
   readonly acpRegistryAgentId?: string | undefined;
   readonly acpRegistryIconUrl?: string | undefined;
 }
@@ -125,21 +126,71 @@ function captionWord(name: string) {
 export function teamModelOf(entry: ProviderInstanceEntry, picked: ModelEsque): TeamModel {
   const name = getDisplayModelName(picked);
   const triggerName = getTriggerDisplayModelName(picked, entry.driverKind);
-  return (
-    TEAM_MODELS.find(
-      (model) =>
-        model.driverKind === entry.driverKind &&
-        (model.name === name || model.name === triggerName),
-    ) ?? {
-      id: `${entry.instanceId}:${picked.slug}`,
-      name,
-      shortName: captionWord(triggerName),
-      driverKind: entry.driverKind,
-      providerName: entry.displayName,
-      acpRegistryAgentId: entry.acpRegistryAgentId,
-      acpRegistryIconUrl: entry.acpRegistryIconUrl,
-    }
+  const selection: ModelSelection = { instanceId: entry.instanceId, model: picked.slug };
+  const stock = TEAM_MODELS.find(
+    (model) =>
+      model.driverKind === entry.driverKind && (model.name === name || model.name === triggerName),
   );
+  return stock !== undefined
+    ? { ...stock, selection }
+    : {
+        id: `${entry.instanceId}:${picked.slug}`,
+        name,
+        shortName: captionWord(triggerName),
+        driverKind: entry.driverKind,
+        providerName: entry.displayName,
+        selection,
+        acpRegistryAgentId: entry.acpRegistryAgentId,
+        acpRegistryIconUrl: entry.acpRegistryIconUrl,
+      };
+}
+
+/**
+ * Resolves a team's Orchestrator to a usable live `ModelSelection`: first any exact selection
+ * handed off from the Model tab, then an enabled available provider of the same driver, else the
+ * composer's active usable selection (for example `Replay (dev)` when mock providers are absent).
+ */
+export function resolveOrchestratorModelSelection(
+  orchestrator: TeamModel,
+  entries: ReadonlyArray<ProviderInstanceEntry>,
+  fallback: ModelSelection | null,
+): ModelSelection | null {
+  const usable = entries.filter((entry) => entry.enabled && entry.isAvailable);
+  const pick = (instanceId: ModelSelection["instanceId"], model: string): ModelSelection =>
+    fallback?.instanceId === instanceId && fallback.model === model && fallback.options
+      ? { instanceId, model, options: fallback.options }
+      : { instanceId, model };
+
+  const exact = orchestrator.selection;
+  if (exact) {
+    const entry = usable.find((candidate) => candidate.instanceId === exact.instanceId);
+    if (
+      entry &&
+      (entry.models.length === 0 || entry.models.some((model) => model.slug === exact.model))
+    ) {
+      return pick(entry.instanceId, exact.model);
+    }
+  }
+
+  const entry = usable.find((candidate) => candidate.driverKind === orchestrator.driverKind);
+  if (!entry) return fallback;
+  const shortLower = orchestrator.shortName.toLowerCase();
+  const matchedModel =
+    entry.models.find(
+      (model) =>
+        getDisplayModelName(model) === orchestrator.name ||
+        getTriggerDisplayModelName(model, entry.driverKind) === orchestrator.name,
+    ) ??
+    entry.models.find(
+      (model) =>
+        model.slug.toLowerCase().includes(shortLower) ||
+        model.name.toLowerCase().includes(shortLower),
+    );
+  const slug =
+    matchedModel?.slug ??
+    (fallback?.instanceId === entry.instanceId ? fallback.model : undefined) ??
+    entry.models[0]?.slug;
+  return slug !== undefined ? pick(entry.instanceId, slug) : fallback;
 }
 
 /** Every team has exactly one Orchestrator. */

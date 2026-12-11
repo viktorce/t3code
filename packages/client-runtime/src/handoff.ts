@@ -2,6 +2,7 @@ import type {
   ModelSelection,
   OrchestrationV2ModelSwitch,
   OrchestrationV2Run,
+  OrchestrationV2TeamRef,
   OrchestrationV2TurnItem,
   ProviderInstanceId,
   ServerProvider,
@@ -19,8 +20,14 @@ import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
 
 export type HandoffTimelineRun = Pick<
   OrchestrationV2Run,
-  "id" | "ordinal" | "providerInstanceId" | "modelSelection"
+  "id" | "ordinal" | "providerInstanceId" | "modelSelection" | "team"
 >;
+
+interface HandoffEndpoint {
+  readonly instanceId: ProviderInstanceId;
+  readonly model?: string | undefined;
+  readonly team?: OrchestrationV2TeamRef | undefined;
+}
 
 export type HandoffEndpoints = ReturnType<typeof resolveHandoffEndpoints>;
 
@@ -30,6 +37,7 @@ export function resolvePendingHandoff(
   providers: ReadonlyArray<ServerProvider>,
   // `/clear` armed a fresh session for the next message.
   freshSession = false,
+  pendingTeam?: OrchestrationV2TeamRef | null,
 ): HandoffEndpoints | null {
   // A thread with an empty timeline has nothing to hand off. Any loaded row
   // counts: paging can leave a window of only tool rows.
@@ -53,46 +61,71 @@ export function resolvePendingHandoff(
   }
   // The handoff row is committed before the provider starts. Use its destination
   // during startup so the footer does not duplicate the committed handoff.
-  const from = projection.runs.findLast(
+  const fromRun = projection.runs.findLast(
     (run) =>
       run.status !== "rolled_back" &&
       (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)),
-  )?.modelSelection;
+  );
+  const from = fromRun?.modelSelection;
   if (from === undefined || selection == null) return null;
+  const fromTeam: OrchestrationV2TeamRef | null = fromRun?.team ?? null;
+  const effectivePendingTeam = pendingTeam === undefined ? fromTeam : pendingTeam;
+  const teamChanged = (fromTeam?.id ?? null) !== (effectivePendingTeam?.id ?? null);
   const source = providers.find((provider) => provider.instanceId === from.instanceId);
   const target = providers.find((provider) => provider.instanceId === selection.instanceId);
-  const needsHandoff =
+  const providerChanged =
     from.instanceId !== selection.instanceId &&
     (source?.continuation?.groupKey === undefined ||
       source.driver !== target?.driver ||
       source.continuation.groupKey !== target.continuation?.groupKey);
-  return needsHandoff ? { from: [from], to: selection } : null;
+  if (!teamChanged && !providerChanged) return null;
+  return {
+    from: [fromTeam === null ? from : { ...from, team: fromTeam }],
+    to: effectivePendingTeam === null ? selection : { ...selection, team: effectivePendingTeam },
+  };
 }
 
 export function resolveHandoffEndpoints(
   item: Pick<
     Extract<OrchestrationV2TurnItem, { type: "handoff" }>,
-    "runId" | "fromModelSelections" | "fromProviderInstanceIds" | "toModel" | "toProviderInstanceId"
+    | "runId"
+    | "fromModelSelections"
+    | "fromProviderInstanceIds"
+    | "fromTeams"
+    | "toModel"
+    | "toProviderInstanceId"
+    | "toTeam"
   >,
   runs: ReadonlyArray<HandoffTimelineRun>,
-) {
+): {
+  readonly from: ReadonlyArray<HandoffEndpoint>;
+  readonly to: HandoffEndpoint;
+} {
   const handoffRun = item.runId === null ? undefined : runs.find((run) => run.id === item.runId);
   const toModel =
     item.toModel ??
     (handoffRun !== undefined && handoffRun.providerInstanceId === item.toProviderInstanceId
       ? handoffRun.modelSelection.model
       : undefined);
-  const fromEndpoints: ReadonlyArray<{
-    readonly instanceId: ProviderInstanceId;
-    readonly model?: string | undefined;
-  }> =
+  const toTeam = item.toTeam ?? handoffRun?.team;
+  const fromEndpoints: ReadonlyArray<HandoffEndpoint> =
     item.fromModelSelections !== undefined && item.fromModelSelections.length > 0
-      ? item.fromModelSelections
+      ? item.fromModelSelections.map((selection, index) => {
+          const team = item.fromTeams?.[index] ?? undefined;
+          return team === undefined ? selection : { ...selection, team };
+        })
       : item.fromProviderInstanceIds.map((instanceId) => ({
           instanceId,
           model: latestRunModelBefore(runs, instanceId, handoffRun?.ordinal),
         }));
-  return { from: fromEndpoints, to: { instanceId: item.toProviderInstanceId, model: toModel } };
+  return {
+    from: fromEndpoints,
+    to: {
+      instanceId: item.toProviderInstanceId,
+      model: toModel,
+      ...(toTeam === undefined ? {} : { team: toTeam }),
+    },
+  };
 }
 
 function latestRunModelBefore(

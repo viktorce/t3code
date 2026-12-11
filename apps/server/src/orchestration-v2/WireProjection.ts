@@ -8,6 +8,7 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2ContextHandoff,
   OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2Run,
   OrchestrationV2StoredEvent,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
@@ -641,6 +642,12 @@ export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): Orchest
   }
 }
 
+function projectRunForWire(run: OrchestrationV2Run): OrchestrationV2Run {
+  if (run.teamPrompt === undefined) return run;
+  const { teamPrompt: _teamPrompt, ...projected } = run;
+  return projected;
+}
+
 export function projectContextHandoffForWire(
   handoff: OrchestrationV2ContextHandoff,
 ): OrchestrationV2ContextHandoff {
@@ -676,6 +683,9 @@ export function projectThreadProjectionForWire(
   };
   return {
     ...projection,
+    ...(projection.runs.some((run) => run.teamPrompt !== undefined)
+      ? { runs: projection.runs.map(projectRunForWire) }
+      : {}),
     checkpoints: projection.checkpoints.map(projectRewindCheckpoint),
     contextHandoffs: projection.contextHandoffs.map(projectContextHandoffForWire),
     ...(options?.compactItemBodies === true
@@ -692,6 +702,10 @@ export function projectThreadProjectionForWire(
 export function projectDomainEventForWire(
   event: OrchestrationV2DomainEvent,
 ): OrchestrationV2DomainEvent {
+  if (event.type === "run.updated") {
+    const payload = projectRunForWire(event.payload);
+    return payload === event.payload ? event : { ...event, payload };
+  }
   return event.type === "turn-item.updated"
     ? { ...event, payload: projectTurnItemForWire(event.payload) }
     : event.type === "context-handoff.updated"

@@ -1,3 +1,8 @@
+import type {
+  ModelSelection,
+  OrchestrationV2Team,
+  OrchestrationV2TeamRef,
+} from "@t3tools/contracts";
 import { type ReactNode, useSyncExternalStore } from "react";
 
 import { useComposerHandleContext } from "../../composerHandleContext";
@@ -58,6 +63,7 @@ function subscribe(listener: () => void) {
 
 const getStudy = () => study;
 const getTrigger = () => study?.getTeamTrigger() ?? null;
+const getPreview = () => study?.getTeamPreview() ?? null;
 
 /**
  * The loaded study wherever `ComposerHandleContext` is set. `CommandPalette.tsx` provides it
@@ -104,8 +110,58 @@ function useDevTeamFooterLead() {
   return loaded && trigger ? <loaded.TeamFooterLead /> : null;
 }
 
+/**
+ * Prompt-free team preview while the dev Team UI is loaded (`team: null` in Model mode);
+ * `undefined` when inactive so stock clients never claim a Team -> Model switch.
+ */
+function useDevTeamDispatch(
+  entries: ReadonlyArray<ProviderInstanceEntry>,
+  fallback: ModelSelection | null,
+):
+  | {
+      readonly team: OrchestrationV2TeamRef | null;
+      readonly modelSelection: ModelSelection | null;
+    }
+  | undefined {
+  const loaded = useStudy();
+  const preview = useSyncExternalStore(subscribe, getPreview, getPreview);
+  if (!loaded) return undefined;
+  if (!preview) return { team: null, modelSelection: null };
+  return {
+    team: preview.team,
+    modelSelection: loaded.resolveOrchestratorModelSelection(
+      preview.orchestratorModel,
+      entries,
+      fallback,
+    ),
+  };
+}
+
+/**
+ * Reads the latest team and Orchestrator selection at send time (`team: null` in Model mode);
+ * `undefined` when the dev Team UI is inactive so sends omit `team` and keep the server's team.
+ */
+function readDevTeamDispatch(
+  inComposer: boolean,
+  entries: ReadonlyArray<ProviderInstanceEntry>,
+  fallback: ModelSelection,
+):
+  | { readonly team: OrchestrationV2Team | null; readonly modelSelection: ModelSelection }
+  | undefined {
+  if (!inComposer || !study) return undefined;
+  const dispatch = study.getTeamDispatch();
+  if (!dispatch) return { team: null, modelSelection: fallback };
+  return {
+    team: dispatch.team,
+    modelSelection:
+      study.resolveOrchestratorModelSelection(dispatch.orchestratorModel, entries, fallback) ??
+      fallback,
+  };
+}
+
 // Production builds take the no-ops, so the composer runs none of the study's hooks there.
 const none = () => null;
+const absent = () => undefined;
 const never = () => false;
 const passthrough = ({ children }: { children: ReactNode }) => children;
 
@@ -115,6 +171,12 @@ export const useTeamTrigger: typeof useDevTeamTrigger = import.meta.env.DEV
 export const useTeamFooterLead: typeof useDevTeamFooterLead = import.meta.env.DEV
   ? useDevTeamFooterLead
   : none;
+export const useTeamDispatch: typeof useDevTeamDispatch = import.meta.env.DEV
+  ? useDevTeamDispatch
+  : absent;
+export const readTeamDispatch: typeof readDevTeamDispatch = import.meta.env.DEV
+  ? readDevTeamDispatch
+  : absent;
 export const OrchestrationTeamFrame: typeof DevTeamFrame = import.meta.env.DEV
   ? DevTeamFrame
   : passthrough;

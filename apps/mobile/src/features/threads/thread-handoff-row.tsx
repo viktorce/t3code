@@ -18,6 +18,7 @@ import type {
   ModelSelection,
   OrchestrationV2ModelSwitch,
   OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2TeamRef,
   ProviderInstanceId,
   ServerProvider,
 } from "@t3tools/contracts";
@@ -200,7 +201,7 @@ export function ThreadHandoffDivider(props: {
       <View className="flex-row flex-wrap items-center justify-center gap-1.5">
         {endpoints.from.map((endpoint, index) => (
           <View
-            key={`${endpoint.instanceId}:${endpoint.model ?? ""}`}
+            key={`${endpoint.instanceId}:${endpoint.model ?? ""}:${endpoint.team?.id ?? ""}`}
             className="max-w-full flex-row items-center"
           >
             <HandoffEndpoint {...endpoint} {...endpointProps} />
@@ -223,17 +224,22 @@ export function ThreadHandoffDivider(props: {
 function HandoffEndpoint(props: {
   instanceId: ProviderInstanceId;
   model?: string | undefined;
+  team?: OrchestrationV2TeamRef | undefined;
   providers: ReadonlyArray<HandoffProvider>;
   surfaceColor: string;
 }) {
   const gt = useGT();
   const provider = props.providers.find((candidate) => candidate.instanceId === props.instanceId);
   const model = provider?.models.find((candidate) => candidate.slug === props.model);
-  const label =
+  const modelLabel =
     (model ? resolveModelShortName(model, provider?.driver) : undefined) ??
     model?.name ??
     props.model ??
     (provider ? resolveProviderInstanceDisplayName(provider) : props.instanceId);
+  const providerName = provider ? resolveProviderInstanceDisplayName(provider) : props.instanceId;
+  const label = props.team?.name ?? modelLabel;
+  const detail =
+    props.team && modelLabel !== providerName ? `${providerName} · ${modelLabel}` : providerName;
   const showBadge = provider !== undefined && shouldShowInstanceBadge(provider, props.providers);
   return (
     <Pressable
@@ -242,12 +248,7 @@ function HandoffEndpoint(props: {
       accessibilityHint={gt`Show provider account`}
       className="min-h-6 max-w-full flex-row items-center justify-center gap-1.5"
       hitSlop={{ top: 8, bottom: 8 }}
-      onPress={() =>
-        Dialog.alert(
-          label,
-          provider ? resolveProviderInstanceDisplayName(provider) : props.instanceId,
-        )
-      }
+      onPress={() => Dialog.alert(label, detail)}
     >
       {showBadge && provider !== undefined ? (
         <ProviderInstanceIcon
