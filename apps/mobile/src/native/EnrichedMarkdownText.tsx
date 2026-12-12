@@ -8,7 +8,7 @@ import {
   markdownWithTextDirection,
 } from "../lib/markdownDocument";
 import { useGT } from "gt-react-native";
-import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
+import { isValidElement, use, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { Platform, Share, StyleSheet, useWindowDimensions, View } from "react-native";
 import {
   EnrichedMarkdownText,
@@ -21,7 +21,7 @@ import {
   type TextSelectionMenuConfig,
 } from "react-native-enriched-markdown";
 import { codeFenceRenderer } from "./codeBlockMarkdown";
-import { HighlightedCodeBlock } from "./HighlightedCodeBlock";
+import { CodeBlockReplyContext, HighlightedCodeBlock } from "./HighlightedCodeBlock";
 import { MermaidCodeBlock } from "./MermaidCodeBlock";
 import type { SelectableMarkdownTextProps } from "./SelectableMarkdownText.types";
 
@@ -235,6 +235,7 @@ function codeBlockElement(
 export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const { renderImage, resolveImageSource, fileEmbedLabel } = props;
   const gt = useGT();
+  const onReply = use(CodeBlockReplyContext);
   const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
   const mathEnabled = mathRenderingEnabled && !props.userMessage;
   // The library fills in {n}, {content} and {speech} itself when VoiceOver or TalkBack speaks.
@@ -475,6 +476,15 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
                           text: gt({ context: "verb, quote selected text" })`Cite`,
                           icon: "quote.bubble",
                           onPress: ({ text }: { text: string }) => props.onCiteText?.(text),
+                        },
+                      ]
+                    : []),
+                  ...(onReply
+                    ? [
+                        {
+                          text: gt({ context: "verb, reply to an assistant response" })`Reply`,
+                          icon: "arrowshape.turn.up.left",
+                          onPress: onReply,
                         },
                       ]
                     : []),

@@ -3,6 +3,7 @@ import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   type ComposerContextRecord,
   OrchestrationMessageContext,
+  ResponseContextRecord,
 } from "@t3tools/contracts";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { Atom } from "effect/reactivity";
@@ -22,6 +23,7 @@ const SAVE_DELAY_MS = 300;
 export interface ComposerDraft {
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
+  readonly replyTo?: ResponseContextRecord;
 }
 
 const EMPTY_DRAFT: ComposerDraft = { text: "", records: [] };
@@ -30,7 +32,11 @@ const DraftsDocument = Schema.Struct({
   version: Schema.Literal(1),
   drafts: Schema.Record(
     Schema.String,
-    Schema.Struct({ text: Schema.String, context: Schema.optional(OrchestrationMessageContext) }),
+    Schema.Struct({
+      text: Schema.String,
+      context: Schema.optional(OrchestrationMessageContext),
+      replyTo: Schema.optional(ResponseContextRecord),
+    }),
   ),
 });
 const decodeDocument = Schema.decodeUnknownOption(Schema.fromJsonString(DraftsDocument));
@@ -42,6 +48,8 @@ const state = Atom.make<{
 }>({ drafts: {}, ready: false }).pipe(Atom.keepAlive, Atom.withLabel("nitro:composer-drafts"));
 
 let loading: Promise<void> | undefined;
+// Edits made before the file was read, applied over what it holds once it is.
+let early: Array<readonly [string, (draft: ComposerDraft) => ComposerDraft]> | undefined = [];
 let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -53,13 +61,13 @@ function load() {
       const document = raw === undefined ? undefined : decodeDocument(raw);
       const saved: Record<string, ComposerDraft> = {};
       if (document?._tag === "Some") {
-        for (const [key, draft] of Object.entries(document.value.drafts)) {
-          saved[key] = { text: draft.text, records: draft.context?.records ?? [] };
+        for (const [key, { context, ...draft }] of Object.entries(document.value.drafts)) {
+          saved[key] = { ...draft, records: context?.records ?? [] };
         }
       }
-      // Edits made before the file was read win over what it holds.
-      const current = appAtomRegistry.get(state).drafts;
-      appAtomRegistry.set(state, { drafts: { ...saved, ...current }, ready: true });
+      for (const [key, transform] of early ?? []) saved[key] = transform(saved[key] ?? EMPTY_DRAFT);
+      early = undefined;
+      appAtomRegistry.set(state, { drafts: saved, ready: true });
     });
   return loading;
 }
@@ -73,7 +81,7 @@ function scheduleSave() {
       .then(() => {
         const drafts = Object.fromEntries(
           Object.entries(appAtomRegistry.get(state).drafts).flatMap(([key, draft]) =>
-            draft.text.trim() === "" && draft.records.length === 0
+            draft.text.trim() === "" && draft.records.length === 0 && !draft.replyTo
               ? []
               : [
                   [
@@ -83,6 +91,7 @@ function scheduleSave() {
                       ...(draft.records.length > 0
                         ? { context: { version: 1 as const, records: draft.records } }
                         : {}),
+                      ...(draft.replyTo ? { replyTo: draft.replyTo } : {}),
                     },
                   ] as const,
                 ],
@@ -97,6 +106,7 @@ function scheduleSave() {
 
 function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft) {
   void load();
+  early?.push([key, transform]);
   const current = appAtomRegistry.get(state);
   appAtomRegistry.set(state, {
     ...current,
@@ -153,10 +163,11 @@ export function composerDraftContext(
   return readComposerDraft(key).records.filter((record) => named.has(record.contextId));
 }
 
+/** Empties the text and records; a pending reply stays for the next message. */
 export function clearComposerDraft(key: string): void {
   const draft = readComposerDraft(key);
   if (draft.text === "" && draft.records.length === 0) return;
-  update(key, () => EMPTY_DRAFT);
+  update(key, ({ replyTo }) => (replyTo ? { ...EMPTY_DRAFT, replyTo } : EMPTY_DRAFT));
 }
 
 /** Puts a failed send's text and records back ahead of any text and records added since. */
@@ -166,6 +177,7 @@ export function restoreComposerDraft(
   records: ReadonlyArray<ComposerContextRecord>,
 ): void {
   update(key, (draft) => ({
+    ...draft,
     text:
       text === "" || draft.text === text
         ? draft.text
@@ -179,6 +191,27 @@ export function restoreComposerDraft(
       ),
     ],
   }));
+}
+
+export function setComposerDraftReplyTo(
+  key: string,
+  replyTo: ResponseContextRecord | undefined,
+): void {
+  update(key, ({ text, records }) => ({ text, records, ...(replyTo ? { replyTo } : {}) }));
+}
+
+export function useComposerDraftReplyTo(key: string) {
+  return useAtomValue(state, (value) => value.drafts[key]?.replyTo);
+}
+
+/** Takes the reply a send carries off the draft; one chosen while the send was set up stays. */
+export function finishComposerDraftReply(key: string, sent: ResponseContextRecord): void {
+  if (readComposerDraft(key).replyTo === sent) setComposerDraftReplyTo(key, undefined);
+}
+
+/** Puts back the reply a failed send carried, unless another was chosen since. */
+export function restoreComposerDraftReply(key: string, sent: ResponseContextRecord): void {
+  if (!readComposerDraft(key).replyTo) setComposerDraftReplyTo(key, sent);
 }
 
 const freshSessionFamily = Atom.family((_key: string) => Atom.make(false).pipe(Atom.keepAlive));

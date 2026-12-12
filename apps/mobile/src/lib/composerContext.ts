@@ -18,6 +18,7 @@ import {
   ComposerContextId,
   type ComposerContextRecord,
   OrchestrationMessageContext,
+  type ResponseContextRecord,
   type ServerProviderSkill,
   type EnvironmentContextRecord,
   type EnvironmentId,
@@ -28,6 +29,8 @@ import {
   collectComposerContextReferences,
   isImageReferencesOnly,
   sanitizeComposerContextLabel,
+  splitLeadingReply,
+  withLeadingReply,
 } from "@t3tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
@@ -251,4 +254,27 @@ export function serializeComposerMessageForServer(
     ? ATTACHMENT_ONLY_BOOTSTRAP_PROMPT
     : composerText;
   return { text, ...(context ? { context } : {}) };
+}
+
+export function withReplyMessage(
+  text: string,
+  context: OrchestrationMessageContext | undefined,
+  replyTo: ResponseContextRecord | undefined,
+) {
+  if (!replyTo) return { text, context };
+  const reply = withLeadingReply(text, context?.records ?? [], replyTo);
+  return { text: reply.text, context: { version: 1 as const, records: reply.records } };
+}
+
+/**
+ * Splits a leading reply reference out of a serialized message so editors and failed-send
+ * restores show it in the reply bar while leaving any non-leading response chips inline.
+ */
+export function extractReplyFromMessage(
+  text: string,
+  context: OrchestrationMessageContext | undefined,
+) {
+  const { replyTo, text: rest } = splitLeadingReply(text, context?.records);
+  if (!replyTo) return { text, context, replyTo };
+  return { text: rest, context: referencedComposerContext(rest, context), replyTo };
 }
