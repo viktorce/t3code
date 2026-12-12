@@ -27,6 +27,7 @@ import {
   composerDraftContext,
   finishComposerDraftReply,
   readComposerDraft,
+  restoreComposerDraft,
   restoreComposerDraftReply,
   setComposerDraftReplyTo,
   setComposerDraftText,
@@ -135,4 +136,14 @@ it("saves a draft that holds only a reply", async () => {
   setComposerDraftReplyTo("saved", pending);
   await vi.runAllTimersAsync();
   expect(JSON.parse(files.written.at(-1)!).drafts.saved).toEqual({ text: "", replyTo: pending });
+});
+
+it("keeps the follow-up typed while a failed send was pending", () => {
+  setComposerDraftText("pending", "Check the build");
+  clearComposerDraft("pending");
+  setComposerDraftText("pending", "Also check the logs");
+
+  restoreComposerDraft("pending", "Check the build", []);
+
+  expect(readComposerDraft("pending").text).toBe("Check the build\n\nAlso check the logs");
 });
