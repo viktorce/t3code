@@ -1706,6 +1706,11 @@ export default function ChatView(props: ChatViewProps) {
     composerRef,
     setThreadError,
   });
+  const questionProvider = activePendingUserInput
+    ? serverProjection?.runtimeRequests.find(
+        (request) => request.id === activePendingUserInput.requestId,
+      )?.nativeRequestRef?.driver
+    : undefined;
   const [heldApprovalRequestIds, setHeldApprovalRequestIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -1981,6 +1986,9 @@ export default function ChatView(props: ChatViewProps) {
     panelAnimationDurationMs,
   );
   const turnDiffSummaries = useThreadCheckpointSummaries(routeThreadDetailRef);
+  // The revert dialog reads only checkpoints, which keep their identity through tool updates.
+  const checkpoints = serverProjection?.checkpoints;
+  const checkpointScopes = serverProjection?.checkpointScopes;
   const availableRevertTurnCounts = deriveAvailableRevertTurnCounts(serverProjection);
   const threadStartCheckpointAvailable = hasThreadStartCheckpoint(
     serverProjection,
@@ -2397,22 +2405,29 @@ export default function ChatView(props: ChatViewProps) {
         projection: serverProjection,
         shells: childSubagentShells,
       }));
-  const childSubagentPendingRequest = childSubagentShells.reduce<"approval" | "user_input" | null>(
-    (acc, shell) => {
-      if (acc === "approval") return acc;
-      const kind = subagentRequest(shell);
-      return kind === "approval" ? "approval" : (acc ?? kind);
-    },
-    null,
-  );
-  const subagentsTabStatus =
-    childSubagentPendingRequest === "approval"
-      ? ("approval" as const)
-      : childSubagentPendingRequest === "user_input"
-        ? ("user_input" as const)
-        : hasActiveSubagents
-          ? ("running" as const)
-          : null;
+  // Built only from hook outputs that keep their identity, so the compiler reuses the map and
+  // timeline rows skip a render each time this view does.
+  let subagentRequests: ReadonlyMap<ThreadId, "approval" | "user_input"> | undefined;
+  if (rawChildSubagentShells.length > 0) {
+    const runs = serverProjection?.runs;
+    const subagents = serverProjection?.subagents;
+    const rolledBack = partitionProjectionSubagents(
+      runs && subagents ? { runs, subagents } : null,
+    ).rolledBackOnlyChildThreadIds;
+    const next = new Map<ThreadId, "approval" | "user_input">();
+    for (const shell of filterNonRolledBackSubagentShells(rawChildSubagentShells, rolledBack)) {
+      const request = subagentRequest(shell);
+      if (request) next.set(shell.id, request);
+    }
+    if (next.size > 0) subagentRequests = next;
+  }
+  const subagentsTabStatus = [...(subagentRequests?.values() ?? [])].includes("approval")
+    ? ("approval" as const)
+    : subagentRequests !== undefined
+      ? ("user_input" as const)
+      : hasActiveSubagents
+        ? ("running" as const)
+        : null;
   const proactiveSubagents =
     isServerThread && !embedded
       ? deriveProactiveSubagentsKey({
@@ -4191,6 +4206,7 @@ export default function ChatView(props: ChatViewProps) {
                   // A fork would promote the side chat.
                   {...(embedded ? {} : { onForkFromRun: onForkFromRunStable })}
                   onOpenThread={onOpenRelatedThreadStable}
+                  subagentRequests={subagentRequests}
                   parentThreadLink={parentThreadLink}
                   workflowOpening={workflowOpening}
                   supportsConversationRollback={supportsConversationRollback}
@@ -4405,6 +4421,7 @@ export default function ChatView(props: ChatViewProps) {
                                 pendingApprovals={pendingApprovals}
                                 onHeldRequestIdsChange={onHeldRequestIdsChange}
                                 pendingUserInputs={pendingUserInputs}
+                                questionProvider={questionProvider}
                                 activePendingIsResponding={activePendingIsResponding}
                                 respondingRequestIds={respondingRequestIds}
                                 runtimeMode={runtimeMode}
@@ -4583,7 +4600,7 @@ export default function ChatView(props: ChatViewProps) {
               </div>
             </div>
 
-            {canOperatePreview && activeThreadRef && activeEnvironmentServerBrowser && !embedded ? (
+            {canOperatePreview && activeThreadRef && activeEnvironmentServerBrowser ? (
               <PreviewSessionSync threadRef={activeThreadRef} />
             ) : null}
             {activeThreadRef && shownPreviewMiniPlayer && !embedded ? (
@@ -4785,7 +4802,7 @@ export default function ChatView(props: ChatViewProps) {
         threadKey={routeThreadKey}
         environmentId={environmentId}
         taskFolderPath={activeThreadWorktreePath}
-        projection={serverProjection}
+        projection={checkpoints && checkpointScopes ? { checkpoints, checkpointScopes } : null}
         worktreePath={activeThread?.worktreePath ?? null}
         onConfirm={onConfirmRevertStable}
       />
