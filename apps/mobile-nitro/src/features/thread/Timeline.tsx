@@ -746,8 +746,10 @@ const UserMessage = memo(function UserMessage(props: {
       ? []
       : // A referenced file reads as a plain label in the text, so its card stays to open it.
         attachments.filter((attachment) => !(standaloneMedia && isMediaAttachment(attachment)));
+  // A reply header needs the bubble chrome it sits in.
   const voiceOnly =
     standaloneMedia &&
+    sent.replyTo === undefined &&
     !body.text.trim() &&
     body.quotes.length === 0 &&
     bubbleAttachments.length > 0 &&
