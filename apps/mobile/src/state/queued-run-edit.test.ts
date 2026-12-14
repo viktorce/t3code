@@ -11,6 +11,7 @@ import {
   type ComposerContextRecord,
   type OrchestrationMessageContext,
 } from "@t3tools/contracts";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
 import {
   beginQueuedRunEdit,
@@ -237,5 +238,37 @@ describe("beginQueuedRunEdit", () => {
     expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBe(
       "That message already started. Your edit is back in the composer.",
     );
+  });
+
+  it("drops a voice recording's chip and keeps the reply in the banner", () => {
+    const reply = makeReplyFixture();
+    const voice: ChatAttachment = {
+      type: "file",
+      id: ChatAttachmentId.make("voice-1"),
+      name: "recording-1700000000000.wav",
+      mimeType: "audio/wav",
+      sizeBytes: 32_044,
+    };
+    const voiceRecord = record(voice, 0);
+    const threadKey = "env-exit:thread-voice-reply";
+    const runId = RunId.make("run-1");
+    const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
+      { id: runId, status: "queued" },
+    ]);
+    const sent = withReplyMessage(
+      `${formatComposerContextReference(voiceRecord)} Follow up`,
+      { version: 1, records: [voiceRecord] },
+      reply,
+    );
+    beginQueuedRunEdit(
+      threadKey,
+      { ...edit([voice]), originalText: sent.text, context: sent.context },
+      runs,
+    );
+
+    const draft = getComposerDraftSnapshot(queuedEditDraftKey(threadKey, runId));
+    expect(draft).toMatchObject({ text: "Follow up", replyTo: reply });
+    expect(draft.context).toBeUndefined();
+    expect(getQueuedRunEdit(threadKey)?.originalReplyTo).toEqual(reply);
   });
 });
