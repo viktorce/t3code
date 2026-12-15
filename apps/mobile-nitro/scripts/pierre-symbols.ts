@@ -53,6 +53,7 @@ const SYMBOLS: Record<string, string> = {
   "arrow.up.right.square": "IconArrowUpRight",
   "arrow.uturn.backward": "IconArrowUturnLeft",
   "arrow.uturn.forward": "IconArrowUturnLeft:flipX",
+  "arrowshape.turn.up.left": "IconArrowUturnLeft",
   at: "IconAt",
   atom: "IconAtom",
   bell: "IconBell",
