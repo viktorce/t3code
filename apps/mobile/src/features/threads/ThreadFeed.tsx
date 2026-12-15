@@ -1518,7 +1518,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   const onReply =
     onReplyToResponse && replyThreadId && replyMessageId && replyItemId
       ? () => {
-          const opening = captureMobileAssistantMessageOpening(liveMarkdown);
+          const opening = captureMobileAssistantMessageOpening(liveMarkdown, m);
           if (!opening) return;
           onReplyToResponse(
             responseContextRecord({

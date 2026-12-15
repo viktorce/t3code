@@ -131,8 +131,8 @@ export function collectMobileAssistantTextSelectors(
   });
 }
 
-export function captureMobileAssistantMessageOpening(markdown: string) {
-  const rendered = citationSegments(markdown)
+export function captureMobileAssistantMessageOpening(markdown: string, m: M = mSource) {
+  const rendered = citationSegments(markdown, undefined, undefined, m)
     .map((segment) => segment.text)
     .filter((text) => text.trim().length > 0)
     .join("\n");
