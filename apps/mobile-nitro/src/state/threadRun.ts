@@ -284,7 +284,9 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
     threadDraftEmpty:
       (draft.text.trim() !== "" || attachments.length > 0) &&
       threadDraft.text.trim() === "" &&
-      readDraftAttachments(key).length === 0,
+      readDraftAttachments(key).length === 0 &&
+      // A pending reply is unsent work too, and the move would replace it.
+      threadDraft.replyTo === undefined,
   });
   if (exit !== "kept") {
     discardEditDraft(ref, edit.runId);
