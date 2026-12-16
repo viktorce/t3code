@@ -110,6 +110,7 @@ import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import { userMessageMarkdown } from "./userMessageText.ts";
+import { HomeWidgetCard } from "./HomeWidgetCard.tsx";
 import { TimelineHtmlRender } from "./HtmlRender.tsx";
 import { TimelineMcpApp } from "./McpApp.tsx";
 import { useMcpSignIn } from "./McpSignInSheet.tsx";
@@ -499,6 +500,7 @@ function UserMessageBubbleContent(props: {
     readonly start: number;
   }>;
 }) {
+  const { workspaceRoot } = useActions();
   const theme = useTheme();
   const bubbleImages = props.bubbleAttachments.filter(isImageAttachment);
   return (
@@ -566,7 +568,12 @@ function UserMessageBubbleContent(props: {
         ),
       )}
       {props.markdown !== null ? (
-        <MessageMarkdown threadRef={props.threadRef} text={props.markdown} variant="userBubble" />
+        <MessageMarkdown
+          threadRef={props.threadRef}
+          workspaceRoot={workspaceRoot}
+          text={props.markdown}
+          variant="userBubble"
+        />
       ) : props.text.length > 0 ? (
         <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
           {props.shown}
@@ -889,7 +896,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   readonly showMeta: boolean;
 }) {
   const theme = useTheme();
-  const { threadRef, canQuote, onQuote, onReply } = useActions();
+  const { threadRef, workspaceRoot, canQuote, onQuote, onReply } = useActions();
   const { message } = props.entry;
   const embedWidth = useTimelineEmbedWidth();
   const views = useState(() => new Map<string, NativeView>())[0];
@@ -908,9 +915,11 @@ const AssistantMessage = memo(function AssistantMessage(props: {
       {hasText ? (
         <MessageMarkdown
           threadRef={threadRef}
+          workspaceRoot={workspaceRoot}
           text={text}
           streaming={message.streaming}
           mediaSizes={message.mediaSizes}
+          reply={message.projectedItem}
         />
       ) : null}
       {attachments.map((attachment) =>
@@ -1289,7 +1298,7 @@ function WorkRowDetail(props: {
 }) {
   const { row } = props;
   const m = useMessages();
-  const { threadRef } = useActions();
+  const { threadRef, workspaceRoot } = useActions();
   const theme = useTheme();
   const answer = row.workEntry.questionAnswer;
   if (answer) {
@@ -1336,7 +1345,9 @@ function WorkRowDetail(props: {
             : m(msg("Loading output…"));
     return (
       <View layout={{ paddingLeft: 28, paddingTop: 4, paddingBottom: 4, gap: 6 }}>
-        {text ? <MessageMarkdown threadRef={threadRef} text={text} /> : null}
+        {text ? (
+          <MessageMarkdown threadRef={threadRef} workspaceRoot={workspaceRoot} text={text} />
+        ) : null}
         {status ? <DetailText text={status} /> : null}
       </View>
     );
@@ -1746,7 +1757,11 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
             </Pressable>
           ) : null}
         </View>
-        <MessageMarkdown threadRef={threadRef} text={stripDisplayedPlanMarkdown(props.markdown)} />
+        <MessageMarkdown
+          threadRef={threadRef}
+          workspaceRoot={workspaceRoot}
+          text={stripDisplayedPlanMarkdown(props.markdown)}
+        />
         <View layout={{ flexDirection: "row" }}>
           <Button
             label={saving ? m(msg("Saving...")) : m(msg("Save to workspace"))}
@@ -1989,16 +2004,18 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
       return <ViewedImagesEntry images={entry.images} />;
     case "html-render":
       return <HtmlRenderEntry entry={entry} />;
+    case "home-widget":
+      return <HomeWidgetEntry widgetId={entry.widgetId} />;
     case "mcp-app":
       return <McpAppEntry entry={entry} />;
   }
 }
 
 function SentMessageEntry(props: { readonly text: string }) {
-  const { threadRef } = useActions();
+  const { threadRef, workspaceRoot } = useActions();
   return (
     <View layout={SENT_MESSAGE_OUTER}>
-      <MessageMarkdown threadRef={threadRef} text={props.text} />
+      <MessageMarkdown threadRef={threadRef} workspaceRoot={workspaceRoot} text={props.text} />
     </View>
   );
 }
@@ -2022,6 +2039,11 @@ function HtmlRenderEntry(props: {
       render={props.entry.render}
     />
   );
+}
+
+function HomeWidgetEntry(props: { readonly widgetId: string }) {
+  const { threadRef } = useActions();
+  return <HomeWidgetCard environmentId={threadRef.environmentId} widgetId={props.widgetId} />;
 }
 
 function McpAppEntry(props: { readonly entry: Extract<ThreadFeedEntry, { type: "mcp-app" }> }) {
