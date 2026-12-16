@@ -147,3 +147,59 @@ it("keeps the follow-up typed while a failed send was pending", () => {
 
   expect(readComposerDraft("pending").text).toBe("Check the build\n\nAlso check the logs");
 });
+
+it("returns an edit left open at quit to its thread's composer only when that is empty", async () => {
+  files.read.mockResolvedValueOnce(
+    JSON.stringify({
+      version: 1,
+      drafts: {
+        "env:idle~queued-edit~run-1": { text: "Unsaved edit" },
+        "env:typing": { text: "Unsent draft" },
+        "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
+      },
+    }),
+  );
+  vi.resetModules();
+  const drafts = await import("./composerDrafts.ts");
+  await drafts.waitForComposerDraftsLoaded();
+
+  expect(drafts.readComposerDraft("env:idle").text).toBe("Unsaved edit");
+  expect(drafts.readComposerDraft("env:idle~queued-edit~run-1").text).toBe("");
+  expect(drafts.readComposerDraft("env:typing").text).toBe("Unsent draft");
+  expect(drafts.readComposerDraft("env:typing~queued-edit~run-2").text).toBe("");
+});
+
+it("keeps a thread's pending reply over an edit left open at quit", async () => {
+  let finishRead = (_raw: string) => {};
+  files.read.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishRead = resolve;
+      }),
+  );
+  vi.resetModules();
+  const drafts = await import("./composerDrafts.ts");
+  const saved = reply("m7");
+  const chosen = reply("m8");
+  drafts.setComposerDraftReplyTo("env:chosen", chosen);
+  finishRead(
+    JSON.stringify({
+      version: 1,
+      drafts: {
+        "env:saved": { text: "", replyTo: saved },
+        "env:saved~queued-edit~run-1": { text: "Unsaved edit" },
+        "env:chosen~queued-edit~run-2": { text: "Other unsaved edit" },
+      },
+    }),
+  );
+  await drafts.waitForComposerDraftsLoaded();
+
+  expect(drafts.readComposerDraft("env:saved")).toEqual({ text: "", records: [], replyTo: saved });
+  expect(drafts.readComposerDraft("env:saved~queued-edit~run-1").text).toBe("");
+  expect(drafts.readComposerDraft("env:chosen")).toEqual({
+    text: "",
+    records: [],
+    replyTo: chosen,
+  });
+  expect(drafts.readComposerDraft("env:chosen~queued-edit~run-2").text).toBe("");
+});
