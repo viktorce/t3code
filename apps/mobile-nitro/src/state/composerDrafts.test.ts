@@ -153,7 +153,9 @@ it("returns an edit left open at quit to its thread's composer only when that is
     JSON.stringify({
       version: 1,
       drafts: {
-        "env:idle~queued-edit~run-1": { text: "Unsaved edit" },
+        "env:idle~queued-edit~run-1": {
+          text: "Unsaved edit [notes.txt](t3-context://v1/file/att-1)",
+        },
         "env:typing": { text: "Unsent draft" },
         "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
       },
@@ -163,7 +165,8 @@ it("returns an edit left open at quit to its thread's composer only when that is
   const drafts = await import("./composerDrafts.ts");
   await drafts.waitForComposerDraftsLoaded();
 
-  expect(drafts.readComposerDraft("env:idle").text).toBe("Unsaved edit");
+  // The queued message keeps its attachment, so its chip stays behind.
+  expect(drafts.readComposerDraft("env:idle").text).toBe("Unsaved edit ");
   expect(drafts.readComposerDraft("env:idle~queued-edit~run-1").text).toBe("");
   expect(drafts.readComposerDraft("env:typing").text).toBe("Unsent draft");
   expect(drafts.readComposerDraft("env:typing~queued-edit~run-2").text).toBe("");
