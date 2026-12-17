@@ -41,6 +41,8 @@ const OFFICE_MATH_NAMESPACES = new Set([
   "http://purl.oclc.org/ooxml/officeDocument/math",
 ]);
 const OFFICE_MATH_ELEMENTS = new Set([
+  "m",
+  "mr",
   "f",
   "num",
   "den",
@@ -190,6 +192,7 @@ interface XmlNode {
   epubTable?: boolean;
   mathmlFirstChildSeen?: boolean;
   epubBlock?: boolean;
+  epubScript?: "superscript" | "subscript" | undefined;
   odfInlineParagraphs?: boolean;
   odfFloating?: boolean;
   odtTable?: boolean;
@@ -322,6 +325,30 @@ function formatOfficeMathFraction(node: XmlNode) {
       ...groupOfficeMathOperand(denominator),
     ];
   }
+}
+
+function formatOfficeMathMatrix(node: XmlNode) {
+  if (!node.hasText) return;
+  const matrix: XmlNode["children"] = ["["];
+  for (const row of node.children) {
+    if (typeof row === "string") return;
+    if (row.name !== "mr" || row.officeMath !== "element") {
+      if (row.hasText) return;
+      continue;
+    }
+    if (matrix.length > 1) matrix.push(", ");
+    matrix.push("[");
+    // Keep empty entries in place so later values stay in their original columns.
+    for (const [index, cell] of row.children.entries()) {
+      if (typeof cell === "string" || cell.name !== "e" || cell.officeMath !== "element") return;
+      if (index) matrix.push(", ");
+      matrix.push(cell);
+    }
+    matrix.push("]");
+  }
+  matrix.push("]");
+  node.mathExpression = true;
+  node.children = matrix;
 }
 
 function formatOfficeMathRadical(node: XmlNode) {
@@ -751,6 +778,13 @@ function xml(
     )
       node.epubBlock = true;
     if (
+      extension === ".epub" &&
+      (node.name === "sup" || node.name === "sub" || parent.epubScript) &&
+      isXhtmlElement(tag.name, stack, rootTagName)
+    )
+      node.epubScript =
+        node.name === "sup" ? "superscript" : node.name === "sub" ? "subscript" : parent.epubScript;
+    if (
       (node.name === "AlternateContent" || node.name === "Choice") &&
       namespaceOf(tag.name, stack) === MARKUP_COMPATIBILITY_NS
     )
@@ -1128,6 +1162,7 @@ function xml(
       const scope = [...stack, node];
       if (OFFICE_MATH_NAMESPACES.has(namespaceOf(tag.name, scope) ?? "")) {
         if (node.name === "f") formatOfficeMathFraction(node);
+        else if (node.name === "m") formatOfficeMathMatrix(node);
         else if (node.name === "rad") formatOfficeMathRadical(node);
         else if (node.name === "sSup" || node.name === "sSub" || node.name === "sSubSup")
           formatOfficeMathScript(node);
@@ -1208,6 +1243,9 @@ function xml(
     // A sign can arrive in its own callback (separate span or CDATA), so it converts alone too.
     if (node.odfScript && value.length <= MAX_OUTPUT && /^(?:[+−-]?\d+|[+−-])$/.test(value))
       value = scriptNumber(value, node.odfScript);
+    // XHTML can place the sign on either side of the digits, as in 10⁻³ and Ca²⁺.
+    if (node.epubScript && value.length <= MAX_OUTPUT && /^[\d+−\s-]+$/u.test(value))
+      value = scriptNumber(value, node.epubScript);
     // Keep whitespace in Word, DrawingML and math text runs (<w:t>, <a:t>, <m:t>).
     if (office && node.name !== "t" && /^[\t\n\r ]*$/.test(value)) return;
     node.children.push(value);
@@ -1282,8 +1320,8 @@ function scriptNumber(value: string, script: "superscript" | "subscript" = "supe
   return value
     .slice(0, MAX_OUTPUT)
     .replaceAll(/\d/g, (digit) => digits[Number(digit)]!)
-    .replace(/^[−-]/, sub ? "₋" : "⁻")
-    .replace(/^\+/, sub ? "₊" : "⁺");
+    .replaceAll(/[−-]/g, sub ? "₋" : "⁻")
+    .replaceAll("+", sub ? "₊" : "⁺");
 }
 
 function pptxFirstSlideNumber(value: string | undefined) {
