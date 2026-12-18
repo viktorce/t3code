@@ -39,6 +39,7 @@ import {
   composerDraftContext,
   finishComposerDraftReply,
   flushComposerDrafts,
+  forgetNewChatTarget,
   readComposerDraft,
   restoreComposerDraft,
   restoreComposerDraftReply,
@@ -219,6 +220,31 @@ it("keeps a thread's pending reply over an edit left open at quit", async () => 
     replyTo: chosen,
   });
   expect(drafts.readComposerDraft("env:chosen~queued-edit~run-2").text).toBe("");
+});
+
+it("keeps a new chat's target under a reply and a reply under a forgotten target", () => {
+  const target = {
+    environmentId: EnvironmentId.make("env"),
+    threadId: ThreadId.make("new-chat"),
+    projectId: ProjectId.make("project"),
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  const pending = reply("m9");
+  setNewChatTarget(target, { attachments: [] });
+  setComposerDraftReplyTo("env:new-chat", pending);
+  expect(readComposerDraft("env:new-chat")).toEqual({
+    text: "",
+    records: [],
+    newChat: target,
+    newChatPicks: { attachments: [] },
+    replyTo: pending,
+  });
+
+  forgetNewChatTarget("env:new-chat");
+  expect(readComposerDraft("env:new-chat")).toEqual({ text: "", records: [], replyTo: pending });
 });
 
 it("writes an edit at once when the app leaves the foreground", async () => {

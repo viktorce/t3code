@@ -231,7 +231,10 @@ export function setNewChatTarget(
 export function forgetNewChatTarget(key: string): void {
   const { newChat, newChatPicks } = readComposerDraft(key);
   if (newChat === undefined && newChatPicks === undefined) return;
-  update(key, ({ text, records }) => ({ text, records }));
+  update(
+    key,
+    ({ newChat: _newChat, newChatFromCache: _fromCache, newChatPicks: _picks, ...draft }) => draft,
+  );
 }
 
 export function setComposerDraftText(key: string, text: string): void {
@@ -323,7 +326,7 @@ export function setComposerDraftReplyTo(
   key: string,
   replyTo: ResponseContextRecord | undefined,
 ): void {
-  update(key, ({ text, records }) => ({ text, records, ...(replyTo ? { replyTo } : {}) }));
+  update(key, ({ replyTo: _replyTo, ...draft }) => (replyTo ? { ...draft, replyTo } : draft));
 }
 
 export function useComposerDraftReplyTo(key: string) {
