@@ -99,7 +99,6 @@ import {
   addVoiceRecording,
   attachmentSendBlockReason,
   type DraftAttachment,
-  discardAttachmentFiles,
   draftImportsPending,
   pickDraftAttachments,
   previewDraftAttachments,
@@ -113,6 +112,7 @@ import {
   useDraftAttachments,
   useDraftImportsPending,
 } from "../../state/composerAttachments.ts";
+import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
   clearComposerDraft,
   composerDraftContext,
