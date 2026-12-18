@@ -8,6 +8,7 @@ import {
   type KnownComposerContextRecord,
   type ResponseContextRecord,
   type ScopedThreadRef,
+  type EnvironmentContextRecord,
   type ThreadContextRecord,
 } from "@t3tools/contracts";
 
@@ -207,6 +208,20 @@ export function threadContextRecord(ref: ScopedThreadRef, title: string): Thread
     environmentId: ref.environmentId,
     threadId: ref.threadId,
     title: label,
+  };
+}
+
+/** One record per machine, so mentioning the same machine twice reuses its chip. */
+export function environmentContextRecord(
+  environmentId: EnvironmentId,
+  label: string,
+): EnvironmentContextRecord {
+  return {
+    version: 1,
+    kind: "environment",
+    contextId: toKindScopedComposerContextId("environment", environmentId),
+    label: sanitizeComposerContextLabel(label, "environment"),
+    environmentId,
   };
 }
 

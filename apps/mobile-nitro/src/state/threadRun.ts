@@ -253,7 +253,7 @@ export function isEditingQueuedRun(ref: ThreadRef): boolean {
   return queuedRunEdits.get(threadKey(ref)) !== null;
 }
 
-export function isCurrentQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit): boolean {
+export function isCurrentQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit | null): boolean {
   return queuedRunEdits.get(threadKey(ref)) === edit;
 }
 
