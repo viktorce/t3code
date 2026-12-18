@@ -89,6 +89,7 @@ it("treats only the commands the composer runs itself as local", () => {
   expect(composerRunsDraftLocally({ ...replying, text: "/side why?" })).toBe(true);
   expect(composerRunsDraftLocally({ ...replying, text: "/clear" })).toBe(false);
   expect(composerRunsDraftLocally({ ...replying, text: "/usage-limits" })).toBe(false);
+  expect(composerRunsDraftLocally({ ...replying, text: "/fork" })).toBe(false);
   const reference = "[Reply](t3-context://v1/response/response_gone)";
   expect(
     composerRunsDraftLocally({

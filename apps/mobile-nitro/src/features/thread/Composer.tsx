@@ -1121,7 +1121,7 @@ export const Composer = memo(function Composer(props: {
     if (
       local.handlesFork &&
       sending.length === 0 &&
-      records.length === 0 &&
+      outgoing.records.length === 0 &&
       isForkComposerCommand(text)
     ) {
       if (!local.forkLatest) {
@@ -1133,7 +1133,8 @@ export const Composer = memo(function Composer(props: {
           !navigation.isFocused() ||
           shownDraftKey.current !== draftKey ||
           trimMessageText(draftRef.current) !== text ||
-          !attachmentsCurrent()
+          !attachmentsCurrent() ||
+          readComposerDraft(composerKey).replyTo !== undefined
         )
           return false;
         clearDraft();

@@ -751,6 +751,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       handlesFork &&
       draftAtSend.attachments.length === 0 &&
       draftAtSend.context === undefined &&
+      draftAtSend.replyTo === undefined &&
       isForkComposerCommand(draftAtSend.text)
     ) {
       inFlightThreadIdsRef.current.delete(threadKey);
@@ -767,7 +768,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey] ||
           draft.text !== draftAtSend.text ||
           draft.attachments.length > 0 ||
-          draft.context !== undefined
+          draft.context !== undefined ||
+          draft.replyTo !== undefined
         )
           return false;
         onChangeDraftMessage("");
