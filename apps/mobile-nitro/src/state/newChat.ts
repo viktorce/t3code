@@ -331,7 +331,10 @@ export async function startNewChat(input: {
   readonly isGitRepo: boolean | null;
   /** A non-Git project folder whose tracked Git repositories can still get a worktree. */
   readonly tracksGitRepositories: boolean;
-}): Promise<{ readonly failure: string } | { readonly failure: null; readonly queued: boolean }> {
+}): Promise<
+  | { readonly failure: string }
+  | { readonly failure: null; readonly queued: boolean; readonly title: string }
+> {
   const { draft, text } = input;
   if (draft.environmentId === null || draft.projectId === null) {
     return { failure: mNow(msg("Choose a project first.")) };
@@ -366,7 +369,7 @@ export async function startNewChat(input: {
   // Context chips added to the draft, such as the pull request it starts from.
   const chips = takeReviewComments({ environmentId, threadId: draft.threadId }, text);
   const records = [...(input.mentions?.records ?? []), ...(chips.context?.records ?? [])];
-  const title = newChatTitle(text, input.attachments);
+  const title = newChatTitle(text.trim() !== "" ? text : chips.text, input.attachments);
   const outcome = await enqueueNewChat({
     environmentId,
     threadId: draft.threadId,
@@ -409,7 +412,7 @@ export async function startNewChat(input: {
       void savePreferences({ lastThreadProject: { environmentId, projectId: project.id } });
     }
   }
-  return { failure: null, queued: outcome.queued };
+  return { failure: null, queued: outcome.queued, title };
 }
 
 /** Starts the next draft once the sent one has left the screen, so it never shows blank. */

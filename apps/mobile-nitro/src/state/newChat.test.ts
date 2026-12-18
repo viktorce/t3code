@@ -234,6 +234,23 @@ it("clears pending file quotes when switching projects or environments, but keep
   expect(addReviewComment(ref, fileTarget, "")).toBe(true);
   updateNewChat({ environmentId: EnvironmentId.make("other"), projectId: null });
   expect(appAtomRegistry.get(pendingReviewCommentsAtom(ref))).toEqual([]);
+
+  updateNewChat({ environmentId: EnvironmentId.make("env"), projectId: ProjectId.make("project") });
+  expect(addReviewComment(ref, fileTarget, "")).toBe(true);
+  const draft = appAtomRegistry.get(newChatDraftAtom)!;
+  const started = await startNewChat({
+    draft,
+    text: "   ",
+    attachments: [],
+    currentBranch: "main",
+    isGitRepo: true,
+    tracksGitRepositories: false,
+  });
+  expect(started).toEqual({ failure: null, queued: true, title: "alpha.ts L1" });
+  expect(enqueueNewChat.mock.calls[1]?.[0]).toMatchObject({
+    title: "alpha.ts L1",
+    context: { records: [expect.objectContaining({ filePath: "alpha.ts" })] },
+  });
 });
 
 it("keeps the pull request chip for retry when the outbox could not be read", async () => {

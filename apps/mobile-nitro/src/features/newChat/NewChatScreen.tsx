@@ -9,9 +9,10 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import {
   AuthFilesystemReadScope,
   type OrchestrationMessageContext,
+  type ReviewCommentContextRecord,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
-import { truncate } from "@t3tools/shared/String";
+import { isFileReviewSectionId } from "@t3tools/shared/reviewCommentFormat";
 import { Atom } from "effect/reactivity";
 import { msg, part, select } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -315,6 +316,22 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     dismissKeyboard();
     navigation.push("ThreadFiles", { environmentId, threadId: draft.threadId });
   };
+  const canOpenQuotedFile = (record: ReviewCommentContextRecord) =>
+    environmentId !== null &&
+    project !== null &&
+    canReadFiles &&
+    project.workspaceRoot !== "" &&
+    isFileReviewSectionId(record.sectionId);
+  const openQuotedFile = (record: ReviewCommentContextRecord) => {
+    if (environmentId === null || !canOpenQuotedFile(record)) return;
+    dismissKeyboard();
+    navigation.push("ThreadFile", {
+      environmentId,
+      threadId: draft.threadId,
+      path: record.filePath,
+      line: record.startIndex + 1,
+    });
+  };
 
   // Offline, the thread waits in the outbox (listed as Unsent) and its refs stay unread.
   const send = async (
@@ -351,7 +368,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         navigation.replace("Thread", {
           environmentId,
           threadId: draft.threadId,
-          title: truncate(text.split("\n")[0]!, 60) || mNow(msg("New thread")),
+          title: result.title,
           subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
         });
       }
@@ -503,7 +520,11 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
             {isScratchDraft ? null : workspaceControls}
           </View>
         ) : null}
-        <PendingReviewComments threadRef={threadRef} />
+        <PendingReviewComments
+          threadRef={threadRef}
+          onOpenReview={openQuotedFile}
+          canOpenReview={canOpenQuotedFile}
+        />
       </>
     );
   const headingText = { fontSize: 24, fontWeight: "medium", color: theme.foreground } as const;
