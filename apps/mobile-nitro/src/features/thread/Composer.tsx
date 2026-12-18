@@ -982,8 +982,9 @@ export const Composer = memo(function Composer(props: {
     [...keptAttachments.map(({ id }) => ({ id })), ...attachments],
     uploadStatuses,
   );
-  const reviewCommentCount = useAtomValue(pendingReviewCommentsAtom(props.threadRef), (comments) =>
-    props.run === undefined ? 0 : comments.length,
+  const reviewCommentCount = useAtomValue(
+    pendingReviewCommentsAtom(props.threadRef),
+    (comments) => comments.length,
   );
   const hasContent =
     draft.trim() !== "" ||

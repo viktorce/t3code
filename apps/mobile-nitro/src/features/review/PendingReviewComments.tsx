@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ReviewCommentContextRecord, ScopedThreadRef } from "@t3tools/contracts";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
@@ -20,10 +20,11 @@ const LABEL_LAYOUT = {
   paddingLeft: 12,
 } as const;
 
-/** apps/mobile's review comment chips in the draft: each opens review when provided, or comes out of the draft. */
+/** apps/mobile's review comment chips in the draft: each opens its target, or comes out of the draft. */
 export function PendingReviewComments(props: {
   readonly threadRef: ScopedThreadRef;
-  readonly onOpenReview?: () => void;
+  readonly onOpenReview: (record: ReviewCommentContextRecord) => void;
+  readonly canOpenReview?: (record: ReviewCommentContextRecord) => boolean;
 }) {
   const theme = useTheme();
   const comments = useAtomValue(pendingReviewCommentsAtom(props.threadRef));
@@ -32,6 +33,7 @@ export function PendingReviewComments(props: {
   return (
     <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
       {comments.map(({ record }) => {
+        const canOpen = props.canOpenReview?.(record) ?? true;
         const label = (
           <>
             <Icon
@@ -58,12 +60,12 @@ export function PendingReviewComments(props: {
             cornerRadius={18}
             layout={{ flexDirection: "row", alignItems: "center", height: 36, maxWidth: "100%" }}
           >
-            {props.onOpenReview === undefined ? (
-              <View layout={LABEL_LAYOUT}>{label}</View>
-            ) : (
-              <Pressable onPress={props.onOpenReview} layout={LABEL_LAYOUT}>
+            {canOpen ? (
+              <Pressable onPress={() => props.onOpenReview(record)} layout={LABEL_LAYOUT}>
                 {label}
               </Pressable>
+            ) : (
+              <View layout={LABEL_LAYOUT}>{label}</View>
             )}
             <Pressable
               onPress={() => removeReviewComment(props.threadRef, record.contextId)}
