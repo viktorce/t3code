@@ -3,6 +3,7 @@ import {
   isOlderSettledThreadShell,
   ORCHESTRATION_V2_WS_METHODS,
   type EnvironmentId,
+  type OrchestrationV2IntelligentSearchThreadsInput,
   type OrchestrationV2OlderSettledCursor,
   type OrchestrationV2OlderSettledThreadsPage,
   type OrchestrationV2SearchThreadsInput,
@@ -424,6 +425,30 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     }).pipe(Atom.withLabel(`environment-older-settled-search:${key}`));
   });
 
+  const intelligentSearchReadAtom = createEnvironmentQueryAtomFamily(runtime, {
+    label: "environment-data:orchestration:older-settled-intelligent-search",
+    staleTimeMs: 30_000,
+    idleTtlMs: 30_000,
+    execute: Effect.fn("OlderSettledThreads.searchIntelligent")(function* (input: {
+      readonly generation: number;
+      readonly search: OrchestrationV2IntelligentSearchThreadsInput;
+    }) {
+      return yield* request(ORCHESTRATION_V2_WS_METHODS.searchThreadsIntelligent, input.search);
+    }),
+  });
+  const searchIntelligentAtom = Atom.family((key: string) => {
+    const [environmentId, search] = JSON.parse(key) as [
+      EnvironmentId,
+      OrchestrationV2IntelligentSearchThreadsInput,
+    ];
+    return Atom.make((get) => {
+      const generation = get(searchGenerationAtom(environmentId));
+      return typeof generation === "number"
+        ? get(intelligentSearchReadAtom({ environmentId, input: { generation, search } }))
+        : AsyncResult.initial(generation === "waiting");
+    }).pipe(Atom.withLabel(`environment-older-settled-intelligent-search:${key}`));
+  });
+
   // One read for a shelf that spans environments: each one's cut, counts and pages.
   const shelfAtom = Atom.family((key: string) => {
     const entries = JSON.parse(key) as ReadonlyArray<readonly [string, string]>;
@@ -485,5 +510,10 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     /** `orchestration.searchThreads` for a search that asks for older settled rows. */
     searchAtom: (environmentId: EnvironmentId, search: OrchestrationV2SearchThreadsInput) =>
       searchAtom(JSON.stringify([environmentId, search])),
+    /** `orchestration.searchThreadsIntelligent` for a search that asks for older settled rows. */
+    searchIntelligentAtom: (
+      environmentId: EnvironmentId,
+      search: OrchestrationV2IntelligentSearchThreadsInput,
+    ) => searchIntelligentAtom(JSON.stringify([environmentId, search])),
   };
 }

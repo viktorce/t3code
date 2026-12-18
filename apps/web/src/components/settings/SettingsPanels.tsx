@@ -40,6 +40,7 @@ import {
 import { desktopDownloadPage, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolvePastedPath } from "@t3tools/shared/path";
+import { resolveThreadSearchModelSelection } from "@t3tools/shared/serverSettings";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
@@ -2308,7 +2309,7 @@ export function ThreadsSettingsPanel() {
           serverScoped
           settingKeys={["textGenerationModelSelection"]}
           {...setting("text-generation-model")}
-          description={gt`For thread titles and other generated text. Source control has its own setting. Text generators from Providers also appear here.`}
+          description={gt`For thread titles and other generated text. Source control and thread search can use their own models. Text generators from Providers also appear here.`}
           resetAction={
             hasServerTargets && isTextGenerationModelDirty ? (
               <SettingResetButton
@@ -2410,6 +2411,7 @@ export function ThreadsSettingsPanel() {
             )
           }
         />
+        {!isProjectScope ? <ThreadSearchModelRow /> : null}
         <PromptSuggestionsRow />
         <AdvancedSettings
           targetIds={[setting("thread-title-instructions").id, setting("response-streaming").id]}
@@ -2470,6 +2472,156 @@ export function ThreadsSettingsPanel() {
         </AdvancedSettings>
       </SettingsSection>
     </SettingsPageContainer>
+  );
+}
+
+function ThreadSearchModelRow() {
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const navigate = useNavigate();
+  const { environment, connectedEnvironments } = useSettingsScope();
+  const environmentId = environment?.environmentId ?? null;
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const mixedThreadSearchModel = useScopedSettingsMixed(["threadSearchModelSelection"]);
+  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
+  const providers =
+    (environment?.serverConfig
+      ? providersByEnvironment.get(environment.environmentId)
+      : undefined) ?? EMPTY_SERVER_PROVIDERS;
+  const targets = useTextGenerationTargets({
+    environmentId,
+    settings,
+    providers: providers.filter((provider) => provider.supportsTextGeneration !== false),
+    projectId: null,
+    selections: [settings.threadSearchModelSelection, settings.textGenerationModelSelection],
+  });
+  const textGenerationProviders = targets.providers;
+  const instanceEntries = targets.entries;
+  const hasProvider = instanceEntries.some((entry) => entry.enabled && entry.isAvailable);
+  const dedicated = settings.threadSearchModelSelection !== null;
+  const selection = resolveAppModelSelectionState(
+    {
+      ...settings,
+      textGenerationModelSelection: resolveThreadSearchModelSelection(
+        settings,
+        textGenerationProviders,
+      ),
+    },
+    textGenerationProviders,
+    instanceEntries,
+  );
+  const modelOptionsByInstance = getTextGenerationModelOptionsByInstance(
+    settings,
+    textGenerationProviders,
+    selection.instanceId,
+    selection.model,
+  );
+  const instanceEntry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
+  const modelDisabledReason = useScopedModelDisabledReason(settings, instanceEntries, true);
+  const setModel = (next: ReturnType<typeof createModelSelection>) => {
+    const reason = modelDisabledReason(next.instanceId, next.model);
+    if (reason) {
+      toastManager.add({
+        type: "error",
+        title: gt`Thread search model not saved`,
+        description: reason,
+      });
+      return;
+    }
+    updateSettings({ threadSearchModelSelection: next });
+  };
+
+  return (
+    <SettingsRow
+      serverScoped
+      settingKeys={["threadSearchModelSelection"]}
+      {...setting("thread-search-model")}
+      description={gt`Model for intelligent thread search, such as a cheaper or faster one. When disabled, use the text generation model configured for this environment.`}
+      control={
+        connectedEnvironments.length === 0 ? (
+          <span className="text-sm text-muted-foreground">
+            <T>Connect an environment to choose its thread search model.</T>
+          </span>
+        ) : (
+          <div className="flex min-w-0 flex-wrap items-center gap-2 @min-[32rem]/settings-row:justify-end">
+            {(dedicated || mixedThreadSearchModel) && (!hasProvider || !instanceEntry) ? (
+              <span className="text-sm text-muted-foreground">
+                <T>No text generation providers available.</T>
+              </span>
+            ) : null}
+            {(dedicated || mixedThreadSearchModel) && hasProvider && instanceEntry ? (
+              <>
+                <ProviderModelPicker
+                  environmentId={environmentId}
+                  activeInstanceId={selection.instanceId}
+                  model={selection.model}
+                  lockedProvider={null}
+                  instanceEntries={instanceEntries}
+                  modelOptionsByInstance={modelOptionsByInstance}
+                  triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                  triggerAriaLabel={gt`Thread search model`}
+                  {...(mixedThreadSearchModel ? { triggerLabel: gt`Mixed` } : {})}
+                  {...(environmentId
+                    ? {
+                        onOpenProviderSetup: (instanceId: ProviderInstanceId) => {
+                          void navigate({
+                            to: "/settings/providers",
+                            search: { environmentId, instanceId },
+                          });
+                        },
+                      }
+                    : {})}
+                  getModelDisabledReason={modelDisabledReason}
+                  onInstanceModelChange={(instanceId, model) =>
+                    setModel(
+                      pickModelSelection(
+                        mixedThreadSearchModel ? null : selection,
+                        instanceId,
+                        model,
+                      ),
+                    )
+                  }
+                />
+                {!mixedThreadSearchModel ? (
+                  <TraitsPicker
+                    provider={instanceEntry.driverKind}
+                    models={instanceEntry.models}
+                    model={selection.model}
+                    modelOptions={selection.options ?? []}
+                    allowPromptInjectedEffort={false}
+                    includePlanAgent={selectsPlanAgent(selection.options)}
+                    triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                    onModelOptionsChange={(options) =>
+                      setModel(createModelSelection(selection.instanceId, selection.model, options))
+                    }
+                  />
+                ) : null}
+              </>
+            ) : null}
+            <Switch
+              mixed={mixedThreadSearchModel}
+              checked={mixedThreadSearchModel ? false : dedicated}
+              disabled={(mixedThreadSearchModel || !dedicated) && !hasProvider}
+              onCheckedChange={(checked) => {
+                if (checked) {
+                  setModel(
+                    createModelSelection(
+                      settings.textGenerationModelSelection.instanceId,
+                      settings.textGenerationModelSelection.model,
+                      settings.textGenerationModelSelection.options,
+                    ),
+                  );
+                  return;
+                }
+                updateSettings({ threadSearchModelSelection: null });
+              }}
+              aria-label={gt`Use a separate thread search model`}
+            />
+          </div>
+        )
+      }
+    />
   );
 }
 

@@ -533,6 +533,7 @@ function OpenCommandPaletteDialog(props: {
   const isActionsOnly = deferredQuery.startsWith(">");
   const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
   const [interactedSearchQuery, setInteractedSearchQuery] = useState<string | null>(null);
+  const [intelligentSearchQuery, setIntelligentSearchQuery] = useState<string | null>(null);
   const resultListRef = useRef<LegendListRef | null>(null);
   // A pushed view drops the typed highlight until the user moves it again.
   const highlightClearedRef = useRef(viewStack.length > 0);
@@ -666,6 +667,9 @@ function OpenCommandPaletteDialog(props: {
     setPreviousThreadSearchQuery(threadSearchQuery);
     if (interactedSearchQuery !== null) {
       setInteractedSearchQuery(null);
+    }
+    if (intelligentSearchQuery !== null) {
+      setIntelligentSearchQuery(null);
     }
   }
   const [browseGeneration, setBrowseGeneration] = useState(0);
@@ -1180,12 +1184,17 @@ function OpenCommandPaletteDialog(props: {
   const {
     threadItems: allThreadItems,
     threadMessageItems,
+    intelligentThreadItems,
     now: searchNow,
     isSearchPending: isThreadSearchPending,
     isSearchFailed: isThreadSearchFailed,
+    isIntelligentSearchPending,
+    isIntelligentSearchFailed,
+    isIntelligentSearchAvailable,
   } = useCommandPaletteThreadItems({
     activeThread: activeThread ?? null,
     threadSearchQuery,
+    intelligentSearchQuery,
     hasInteractedWithResults:
       threadSearchQuery.length > 0 && interactedSearchQuery === threadSearchQuery,
   });
@@ -1228,6 +1237,7 @@ function OpenCommandPaletteDialog(props: {
   });
 
   function handleQueryChange(nextQuery: string, source: EventTarget | null): void {
+    setIntelligentSearchQuery(null);
     browseNavigation.invalidate();
     clearTypedHighlight();
     if (isRemoteProjectRepositoryStep && nextQuery !== query) {
@@ -2262,6 +2272,7 @@ function OpenCommandPaletteDialog(props: {
             )
           : allThreadItems,
       threadMessageItems: isLinkedThreadSearch ? [] : threadMessageItems,
+      intelligentThreadItems: isLinkedThreadSearch ? [] : intelligentThreadItems,
       now: searchNow,
     },
     messages,
@@ -3184,6 +3195,22 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
+    const trimmedThreadQuery = threadSearchQuery.trim();
+    if (
+      event.key === "Enter" &&
+      event.shiftKey &&
+      currentView === null &&
+      !isBrowsing &&
+      !isLinkedThreadSearch &&
+      isIntelligentSearchAvailable &&
+      trimmedThreadQuery.length >= 2
+    ) {
+      event.preventDefault();
+      (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+      setIntelligentSearchQuery(trimmedThreadQuery);
+      return;
+    }
+
     const command = resolveShortcutCommand(event, keybindings, {
       platform: navigator.platform,
       context: { modelPickerOpen: false, editableFocus: true },
@@ -3628,6 +3655,13 @@ function OpenCommandPaletteDialog(props: {
           ? gt`Select`
           : undefined;
 
+  const canOfferIntelligentSearch =
+    currentView === null &&
+    !isBrowsing &&
+    !isLinkedThreadSearch &&
+    isIntelligentSearchAvailable &&
+    threadSearchQuery.trim().length >= 2;
+
   const footerTrailing = canOpenProjectFromFileManager ? (
     <CommandFooterAction
       disabled={isPickingProjectFolder || workspaceFolderPending}
@@ -3636,6 +3670,22 @@ function OpenCommandPaletteDialog(props: {
       }}
     >
       {gt`Open in ${{ app: fileManagerName }}`}
+    </CommandFooterAction>
+  ) : isIntelligentSearchPending ? (
+    <span className="text-muted-foreground text-xs">
+      <T>Running intelligent search…</T>
+    </span>
+  ) : canOfferIntelligentSearch ? (
+    <CommandFooterAction
+      onClick={() => {
+        setIntelligentSearchQuery((current) =>
+          current !== null ? null : threadSearchQuery.trim(),
+        );
+      }}
+    >
+      {intelligentSearchQuery !== null
+        ? gt`Hide intelligent search`
+        : gt`Intelligent search (Shift+Enter)`}
     </CommandFooterAction>
   ) : isThreadSearchPending && !isLinkedThreadSearch && !isBrowsing ? (
     // In the footer, so the list keeps its height while message results may
@@ -3768,11 +3818,17 @@ function OpenCommandPaletteDialog(props: {
                   ? {
                       emptyStateMessage: gt`Press Enter to create this folder and add it as a project.`,
                     }
-                  : isThreadSearchPending
-                    ? { emptyStateMessage: gt`Searching thread messages…` }
-                    : isThreadSearchFailed
-                      ? { emptyStateMessage: gt`Couldn't search thread messages.` }
-                      : {})}
+                  : isIntelligentSearchPending
+                    ? { emptyStateMessage: gt`Running intelligent search…` }
+                    : isIntelligentSearchFailed
+                      ? { emptyStateMessage: gt`Intelligent search failed.` }
+                      : intelligentSearchQuery !== null
+                        ? { emptyStateMessage: gt`No intelligent matches found.` }
+                        : isThreadSearchPending
+                          ? { emptyStateMessage: gt`Searching thread messages…` }
+                          : isThreadSearchFailed
+                            ? { emptyStateMessage: gt`Couldn't search thread messages.` }
+                            : {})}
         />
       </CommandPaletteThreadQueryContext>
     </CommandPaletteContent>

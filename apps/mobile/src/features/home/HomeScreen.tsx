@@ -440,9 +440,16 @@ export function HomeScreen(props: HomeScreenProps) {
       ),
     [projectScopes],
   );
+  const [intelligentQuery, setIntelligentQuery] = useState<string | null>(null);
+  const [previousSearchQuery, setPreviousSearchQuery] = useState(props.searchQuery);
+  if (previousSearchQuery !== props.searchQuery) {
+    setPreviousSearchQuery(props.searchQuery);
+    if (intelligentQuery !== null) setIntelligentQuery(null);
+  }
   const environmentLabelsById = useSavedEnvironmentLabels();
   const {
     search: threadSearch,
+    intelligentSearch,
     searchMatches: threadSearchMatchByKey,
     projectTitleByKey: searchProjectTitleByKey,
     environmentLabelById: searchEnvironmentLabelById,
@@ -453,7 +460,15 @@ export function HomeScreen(props: HomeScreenProps) {
     environmentIds: searchEnvironmentIds,
     projectRefs: scopedProjectGroup?.projectRefs ?? null,
     query: props.searchQuery,
+    intelligentQuery,
   });
+  const canRunIntelligentSearch =
+    hasSearchQuery && intelligentSearch.isAvailable && props.searchQuery.trim().length >= 2;
+  const triggerIntelligentSearch = () => {
+    const trimmed = props.searchQuery.trim();
+    if (trimmed.length < 2 || !intelligentSearch.isAvailable) return;
+    setIntelligentQuery(trimmed);
+  };
   const handleSettleThread = props.onSettleThread;
   const handleSnoozeThread = props.onSnoozeThread;
   const handleUnsnoozeThread = props.onUnsnoozeThread;
@@ -1031,7 +1046,29 @@ export function HomeScreen(props: HomeScreenProps) {
   );
 
   const listEmpty =
-    hasSearchQuery && threadSearch.isPending ? (
+    hasSearchQuery && intelligentQuery !== null && intelligentSearch.isPending ? (
+      <EmptyState
+        title={gt`Running intelligent search…`}
+        detail={gt`Finding threads related to "${{ query: props.searchQuery }}".`}
+        variant={Platform.OS === "android" ? "plain" : undefined}
+      />
+    ) : hasSearchQuery && intelligentQuery !== null && intelligentSearch.failed ? (
+      <EmptyState
+        title={gt`Intelligent search failed`}
+        detail={gt`Couldn't run intelligent search for "${{ query: props.searchQuery }}".`}
+        actionLabel={gt`Try again`}
+        onAction={triggerIntelligentSearch}
+        variant={Platform.OS === "android" ? "plain" : undefined}
+      />
+    ) : hasSearchQuery && intelligentQuery !== null ? (
+      <EmptyState
+        title={gt`No intelligent matches`}
+        detail={gt`No threads related to "${{ query: props.searchQuery }}".`}
+        actionLabel={gt`Hide intelligent search`}
+        onAction={() => setIntelligentQuery(null)}
+        variant={Platform.OS === "android" ? "plain" : undefined}
+      />
+    ) : hasSearchQuery && threadSearch.isPending ? (
       <EmptyState
         title={gt`Searching thread messages…`}
         detail={gt`Looking for "${{ query: props.searchQuery }}" in messages.`}
@@ -1041,12 +1078,18 @@ export function HomeScreen(props: HomeScreenProps) {
       <EmptyState
         title={gt`Search failed`}
         detail={gt`Couldn't search messages for "${{ query: props.searchQuery }}". Change the search to try again.`}
+        {...(canRunIntelligentSearch
+          ? { actionLabel: gt`Try intelligent search`, onAction: triggerIntelligentSearch }
+          : {})}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
     ) : hasSearchQuery ? (
       <EmptyState
         title={gt`No results`}
         detail={gt`No threads matching "${{ query: props.searchQuery }}".`}
+        {...(canRunIntelligentSearch
+          ? { actionLabel: gt`Try intelligent search`, onAction: triggerIntelligentSearch }
+          : {})}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
     ) : scopedProjectGroup !== null ? (

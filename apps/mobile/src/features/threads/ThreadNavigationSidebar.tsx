@@ -281,8 +281,15 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const selectedProjectScope = resolveHomeProjectFilterScope(projectScopes, projects, options);
   // This map reaches LegendList's extraData, which re-renders every row whenever it changes
   // identity; the hook keeps it stable.
+  const [intelligentQuery, setIntelligentQuery] = useState<string | null>(null);
+  const [previousSearchQuery, setPreviousSearchQuery] = useState(props.searchQuery);
+  if (previousSearchQuery !== props.searchQuery) {
+    setPreviousSearchQuery(props.searchQuery);
+    if (intelligentQuery !== null) setIntelligentQuery(null);
+  }
   const {
     search: threadSearch,
+    intelligentSearch,
     searchMatches: threadSearchMatchByKey,
     projectTitleByKey: searchProjectTitleByKey,
     environmentLabelById: searchEnvironmentLabelById,
@@ -293,7 +300,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     environmentIds: searchEnvironmentIds,
     projectRefs: selectedProjectScope?.projectRefs ?? null,
     query: props.searchQuery,
+    intelligentQuery,
   });
+  const canRunIntelligentSearch =
+    props.searchQuery.trim().length >= 2 && intelligentSearch.isAvailable;
   const selectedProjectKey = selectedProjectScope?.key ?? null;
   const projectByKey = useMemo(() => {
     const map = new Map<string, EnvironmentProject>();
@@ -810,15 +820,36 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           : showAddEnvironment
             ? gt`No environments connected`
             : props.searchQuery.trim().length > 0
-              ? threadSearch.isPending
-                ? gt`Searching thread messages…`
-                : threadSearch.failed
-                  ? gt`Couldn't search thread messages`
-                  : gt`No matching threads`
+              ? intelligentQuery !== null && intelligentSearch.isPending
+                ? gt`Running intelligent search…`
+                : intelligentQuery !== null && intelligentSearch.failed
+                  ? gt`Intelligent search failed`
+                  : intelligentQuery !== null
+                    ? gt`No intelligent matches`
+                    : threadSearch.isPending
+                      ? gt`Searching thread messages…`
+                      : threadSearch.failed
+                        ? gt`Couldn't search thread messages`
+                        : gt`No matching threads`
               : selectedProjectScope !== null
                 ? gt`No threads in ${{ project: selectedProjectScope.title }}`
                 : gt`No threads yet`}
       </Text>
+      {canRunIntelligentSearch && !intelligentSearch.isPending ? (
+        <View className={Platform.OS === "android" ? "self-center" : "px-2"}>
+          <Button
+            tone="secondary"
+            size="compact"
+            icon="magnifyingglass"
+            label={
+              intelligentQuery !== null ? gt`Hide intelligent search` : gt`Try intelligent search`
+            }
+            onPress={() =>
+              setIntelligentQuery((current) => (current !== null ? null : props.searchQuery.trim()))
+            }
+          />
+        </View>
+      ) : null}
       {showAddEnvironment ? (
         <View className={Platform.OS === "android" ? "self-center" : "px-2"}>
           <Button

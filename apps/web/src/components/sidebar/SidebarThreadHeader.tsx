@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
+import { ScanSearchIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
 import {
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -12,6 +12,7 @@ import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Spinner } from "../ui/spinner";
 import { textDirection } from "~/textDirection";
 
 export interface SidebarThreadHeaderProps {
@@ -31,6 +32,10 @@ export interface SidebarThreadHeaderProps {
   searchResultCount: number;
   activeSearchResultIndex: number;
   onClearSearch: () => void;
+  intelligentSearchAvailable?: boolean;
+  intelligentSearchActive?: boolean;
+  intelligentSearchPending?: boolean;
+  onToggleIntelligentSearch?: () => void;
 }
 
 export function SidebarThreadHeader({
@@ -50,6 +55,10 @@ export function SidebarThreadHeader({
   searchResultCount,
   activeSearchResultIndex,
   onClearSearch,
+  intelligentSearchAvailable = false,
+  intelligentSearchActive = false,
+  intelligentSearchPending = false,
+  onToggleIntelligentSearch,
 }: SidebarThreadHeaderProps) {
   const gt = useGT();
   const resultsVisible = searchResultCount > 0;
@@ -86,6 +95,43 @@ export function SidebarThreadHeader({
           }
           className="min-w-0 flex-1"
         />
+        {isSearching &&
+        intelligentSearchAvailable &&
+        onToggleIntelligentSearch &&
+        searchQuery.trim().length >= 2 ? (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-micro"
+                variant={intelligentSearchActive ? "secondary" : "ghost-muted"}
+                className="shrink-0"
+                aria-pressed={intelligentSearchActive}
+                aria-label={
+                  intelligentSearchActive
+                    ? gt`Turn off intelligent search`
+                    : gt`Run intelligent search`
+                }
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  onToggleIntelligentSearch();
+                  searchInputRef.current?.focus();
+                }}
+              />
+            }
+            label={
+              intelligentSearchActive
+                ? gt`Turn off intelligent search`
+                : gt`Intelligent search (Shift+Enter)`
+            }
+          >
+            {intelligentSearchPending ? (
+              <Spinner className="size-3" />
+            ) : (
+              <ScanSearchIcon className="size-3" />
+            )}
+          </SharedTooltipTrigger>
+        ) : null}
         {isSearching ? (
           <Button
             type="button"

@@ -33,6 +33,7 @@ import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
   buildPrContentPrompt,
+  buildThreadSearchPrompt,
   buildThreadTitlePrompt,
 } from "@t3tools/provider-core/server/textGenerationPrompts";
 import {
@@ -397,6 +398,22 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
+  const searchThreads: ProviderTextGeneration["searchThreads"] = Effect.fn(
+    "MuseTextGeneration.searchThreads",
+  )(function* (input) {
+    if (input.candidates.length === 0) return { matches: [] };
+    return yield* runMuseJson({
+      operation: "searchThreads",
+      ...buildThreadSearchPrompt({
+        query: input.query,
+        candidates: input.candidates,
+        limit: input.limit,
+      }),
+      modelSelection: input.modelSelection,
+    }).pipe(
+      timeoutResponse({ operation: "searchThreads", responseTimeout: input.responseTimeout }),
+    );
+  });
   return {
     generateCommitMessage,
     generatePrContent,
@@ -404,5 +421,6 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
+    searchThreads,
   } satisfies ProviderTextGeneration;
 });

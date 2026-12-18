@@ -6720,6 +6720,7 @@
   "c3d067503b300cdb": "Suggestions",
   "ecba5df38e97ffdd": "Projets",
   "5c9546c1890c92e4": "Paramètres",
+  "456349aca10c9665": "Résultats intelligents",
   "12f9d264060c664a": "Dans les messages",
   "f201ccf0028e4ba8": "Dossiers",
   "21909c9df33e218b": "Actions",
@@ -6827,11 +6828,16 @@
   "a43f59dc4c63b58f": "Basculer",
   "31b2ff2fd55d999b": "Sélectionner",
   "fbe4817d2282af64": ["Ouvrir dans ", ["app"]],
+  "ca4656313c94f84b": "Masquer la recherche intelligente",
+  "354459d5e243d752": "Recherche intelligente (Shift+Enter)",
   "dacf5e91681c0bf1": "Retour",
   "187648445dbb3bbb": "Saisissez une URL de clonage Git et appuyez sur Enter pour continuer.",
   "1ba8526e25ddf11d": "Saisissez le chemin d’un dépôt et appuyez sur Enter pour le rechercher.",
   "00db4a9a7aee6adb": "Choisissez un chemin de destination et appuyez sur Enter pour cloner.",
   "769c0da063acca07": "Appuyez sur Enter pour créer ce dossier et l’ajouter comme projet.",
+  "856a56c5286eda97": "Recherche intelligente en cours…",
+  "3afaa53216fa325e": "La recherche intelligente a échoué.",
+  "f7a220c047ec86c6": "Aucun résultat intelligent trouvé.",
   "265b5694c307f960": "Recherche dans les messages des fils…",
   "e51036642a853dac": "Impossible de rechercher dans les messages des fils.",
   "1fe6afb5ec4534b7": "Configuration requise",
@@ -6847,6 +6853,7 @@
       }
     }
   ],
+  "9eca5bb3ff2e48f2": "Recherche intelligente en cours…",
   "dbc0288da29ce1d4": "Recherche dans les messages…",
   "360702bf29668cf7": "Chargement des dossiers...",
   "4ed38c1a6fa4aa3a": "Hôte du nouveau dépôt",
@@ -8001,8 +8008,10 @@
   "c5411f9b4e5753a8": "Rechercher des projets...",
   "a39800db88f2d5c6": ["Paramètres du projet ", ["project"]],
   "67869bdb794465ef": "Résultats de la recherche de fils",
+  "2c391316aad557ee": "Recherche intelligente",
   "234faf7d865dd9e7": "Impossible de rechercher dans les messages des fils",
   "783b07af89f80cc1": "Aucun fil trouvé",
+  "d3cfa4fdec660d67": "Essayer la recherche intelligente",
   "ca631f58b4dc43da": "Aucun fil actif dans ces projets",
   "90ed733a01d81862": ["Aucun fil actif dans ", ["project"]],
   "88ebc386a522f422": "Pas encore de fil dans ces projets",
@@ -8449,7 +8458,11 @@
           [
             "term",
             "select",
-            { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "demande de modification",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8458,7 +8471,11 @@
           [
             "term",
             "select",
-            { "cr": "demandes de modification", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "demandes de modification",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13706,7 +13723,17 @@
   "ec4bf0bce12d6b9c": "Association...",
   "3e42814d5a07cf27": "Associer",
   "2fa87a620c5db1e0": "Associer une pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " veut fusionner dans ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " veut fusionner dans ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Impossible d’enregistrer l’accès des mainteneurs",
   "0132728080519974": [
     "Impossible de copier le lien de la ",
@@ -15365,7 +15392,14 @@
   "90084d8fffa782d8": "Associée par vous",
   "d7ed527e069220cf": "Créée depuis ce fil",
   "8f6d43742110dd63": "Associée par l’agent",
-  "a3d03da7c8b9912e": ["associée", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "associée",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Trouvée dans la pile",
   "edd5611a96a67013": "Écartée",
   "3d6039f3e56f6448": "En attente de l’état de l’hôte",
@@ -15398,10 +15432,24 @@
   "5f029a6440de2840": "Éléments associés indisponibles",
   "f4c3f09d10b451b3": "L’environnement du fil n’est pas disponible.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " associée"], "other": [["count"], " associées"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " associée"],
+        "other": [["count"], " associées"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " ouverte"], "other": [["count"], " ouvertes"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ouverte"],
+        "other": [["count"], " ouvertes"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Surveillance : l’agent se réveille quand les checks se terminent, que quelqu’un commente ou que la branche entre en conflit",
   "15a560968264b0ed": "Ouvrir",
@@ -16097,7 +16145,16 @@
   "e05df18a60c4310e": "Politique partagée",
   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
   "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "seconde", "other": "secondes" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "seconde",
+        "other": "secondes"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
   "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
   "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
@@ -19387,11 +19444,15 @@
   "35529621835469c0": "Toute nouvelle activité rouvre automatiquement un fil clos.",
   "a615ef88ebb1a9d0": "L’inactivité ne clôt pas les fils qui ont une pull request. La fusion et la fermeture le font toujours.",
   "2817cd8f9d90912d": "Génération de texte",
-  "2853fd05d87932f7": "Pour les titres des fils et les autres textes générés. La gestion de versions a son propre paramètre. Les générateurs de texte des Fournisseurs apparaissent aussi ici.",
+  "f2e4fa974e27b1ef": "Pour les titres de fils et autres textes générés. Le contrôle de code source et la recherche de fils peuvent utiliser leurs propres modèles. Les générateurs de texte de Fournisseurs apparaissent aussi ici.",
   "539e8eba01e1978b": "Réinitialiser le modèle de génération de texte à la valeur par défaut",
   "05747a6c1e5a21d8": "Modèle de génération de texte non enregistré",
   "cd3bbca43f9ed096": "Les cibles sélectionnées utilisent des modes d’affichage progressif différents.",
   "8875da1dd20012e8": "Réinitialiser le streaming des réponses à la valeur par défaut",
+  "8bd2cea5b646e063": "Modèle de recherche de fils non enregistré",
+  "e8fa78cf9e6f92d3": "Modèle pour la recherche intelligente de fils, par exemple plus rapide ou moins coûteux. Lorsqu'il est désactivé, utilise le modèle de génération de texte configuré pour cet environnement.",
+  "6d6c104205e52114": "Modèle de recherche de fils",
+  "1ac22b0f5c812242": "Utiliser un modèle distinct pour la recherche de fils",
   "474db3fce8eb73f9": "Mises à jour",
   "c509b1f3f867965e": "Vérifie si des versions plus récentes des CLI de fournisseurs installées sont disponibles et récupère les mises à jour du catalogue de modèles. Désactivé, les nouveaux modèles peuvent ne pas apparaître.",
   "0f07e21a024523ec": "Réinitialiser la vérification des mises à jour des fournisseurs à la valeur par défaut",
@@ -19440,6 +19501,7 @@
   "6dcf585837a9d861": "Réduits",
   "126a28a1ad4b2d57": "Connectez un environnement pour choisir son modèle de génération de texte.",
   "5fe5a45199fa9c07": "Aucun fournisseur de génération de texte disponible.",
+  "e31e4ff14271fd2a": "Connectez un environnement pour choisir son modèle de recherche de fils.",
   "99ceba64591c9257": "Voir les diagnostics",
   "66647e8c8123a51f": "Voir la politique",
   "6d59e1e516e53d17": "Voir les licences",
@@ -20467,6 +20529,7 @@
   "9d751177d2dfe094": "Connexion",
   "1be0173cb31a7f78": "L’utiliser",
   "55691ca2a2110600": "Titres des fils et autres textes générés",
+  "5b1a84aefc0a2647": "Recherche intelligente de fils",
   "2445d23d94ec5409": "Messages de commit, pull requests et noms de branche",
   "59380ed34b3c571f": "Nettoyage des transcriptions vocales",
   "6cb5f2443c1202cc": "Aucun générateur de texte pour l’instant",
@@ -21440,6 +21503,7 @@
   "897996e9c77ad677": "demander avant fil historique de discussion",
   "d5a157cc8a5c372f": "confirmation app de bureau quitter direct maintenir double clic appuyer deux fois",
   "2446344cc0192553": "titres de fils générés gestion de versions contenu fournisseur par défaut",
+  "4ec9066ab0358934": "recherche intelligente sémantique ia fils trouver modèle fournisseur",
   "d503b7b5c884e329": "titres de fils générés prompt style personnalisé nommage renommer régénérer",
   "4a586e2689f2d497": "à propos rechercher des mises à jour télécharger installer mettre à niveau version",
   "44d8a71d6a8af6ff": "canal de publication stable latest nightly préversion",
@@ -21671,8 +21735,12 @@
   "fff4e0dabbb7668d": "Nouveau fil dans le groupe",
   "3054a3b9fe618eeb": ["Dans le groupe ", ["name"]],
   "689aaab6a2ebc383": ["Nouveau fil (", ["shortcut"], ")"],
+  "b9d1c987dab189dd": "Désactiver la recherche intelligente",
+  "e2050667e7c5c2a2": "Lancer la recherche intelligente",
   "ec7b0cdfbad3781b": "Recherches récentes",
   "864ca44018ff0359": "Effacer l'historique de recherche",
+  "7030f34057ddca4e": "Échec de la recherche intelligente",
+  "26bdc7cbb1196572": "Aucun résultat intelligent trouvé",
   "fb3e47fd490abb12": "Effacer la recherche de fils",
   "dc86c8aff6df73a3": ["Nouveau fil dans le projet actuel : Shift+clic (", ["shortcut"], ")"],
   "632c589328065f7f": "Nouveau fil dans le projet actuel : Shift+clic",
@@ -23836,8 +23904,21 @@
   "a0a40e4f3b7652dd": ["Entrées du ", ["label"]],
   "6bfbb7478e35f0f6": "dictionnaire",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "c626556267b04869": "La dictée n’a pas été envoyée. Sécurisez ou retirez les clés du brouillon d’origine, puis renvoyez-le.",
@@ -23861,11 +23942,21 @@
     " dans les réglages de Gestion de versions."
   ],
   "a21254b9f28477f8": ["Compte ", ["label"], " pour ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Par défaut (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Par défaut (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Par défaut",
   "9074ac3bf0bf490a": [
     "Cet identifiant n’est plus connecté, ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " utilise donc le compte par défaut."
   ],
   "4e1b110c75783939": "Supprimer le remplacement",

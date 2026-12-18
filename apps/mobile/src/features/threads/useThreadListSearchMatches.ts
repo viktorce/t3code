@@ -16,7 +16,8 @@ import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSear
 import { useMemo, useState } from "react";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
-import { useThreadSearch } from "../../state/queries";
+import { useServerConfigs } from "../../state/entities";
+import { useIntelligentThreadSearch, useThreadSearch } from "../../state/queries";
 
 const NO_MATCHES: ReadonlyMap<string, EnvironmentThreadSearchMatch> = new Map();
 
@@ -35,6 +36,7 @@ export function useThreadListSearchMatches(input: {
     readonly projectId: ProjectId;
   }> | null;
   readonly query: string;
+  readonly intelligentQuery?: string | null;
 }) {
   const [now] = useState(() => Date.now());
   const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
@@ -61,12 +63,23 @@ export function useThreadListSearchMatches(input: {
             return label === undefined ? [] : [[environmentId, label]];
           }),
         );
-  const search = useThreadSearch(input.environmentIds, input.query, {
+  const searchScope = {
     ...(input.projectRefs === null
       ? {}
       : { projectIdsByEnvironment: groupProjectIdsByEnvironment(input.projectRefs) }),
     ...(environmentLabels === undefined ? {} : { environmentLabels }),
-  });
+  };
+  const serverConfigs = useServerConfigs();
+  const intelligentEnvironmentIds = input.environmentIds.filter(
+    (environmentId) =>
+      serverConfigs.get(environmentId)?.environment.capabilities.intelligentThreadSearch === true,
+  );
+  const search = useThreadSearch(input.environmentIds, input.query, searchScope);
+  const intelligentSearch = useIntelligentThreadSearch(
+    intelligentEnvironmentIds,
+    input.intelligentQuery ?? null,
+    searchScope,
+  );
   const rankedKeys = useMemo(() => {
     if (search.matches.length === 0) return [];
     const subjectByKey = new Map(
@@ -93,17 +106,31 @@ export function useThreadListSearchMatches(input: {
   });
   if (order !== shownOrder) setShownOrder(order);
   const searchMatches = useMemo(() => {
-    if (order.keys.length === 0) return NO_MATCHES;
+    if (order.keys.length === 0 && intelligentSearch.matches.length === 0) return NO_MATCHES;
     const matchByKey = new Map(search.matches.map((match) => [threadSearchMatchKey(match), match]));
-    return new Map(
-      order.keys.flatMap((key) => {
-        const match = matchByKey.get(key);
-        return match ? [[key, match] as const] : [];
-      }),
-    );
-  }, [order, search.matches]);
+    const combined = new Map<string, EnvironmentThreadSearchMatch>();
+    for (const match of intelligentSearch.matches) {
+      const key = threadSearchMatchKey(match);
+      if (combined.has(key)) continue;
+      combined.set(key, {
+        environmentId: match.environmentId,
+        threadId: match.threadId,
+        projectId: match.projectId,
+        source: "assistant",
+        snippet: match.reason,
+        messageCreatedAt: null,
+      });
+    }
+    for (const key of order.keys) {
+      if (combined.has(key)) continue;
+      const match = matchByKey.get(key);
+      if (match) combined.set(key, match);
+    }
+    return combined;
+  }, [intelligentSearch.matches, order, search.matches]);
   return {
     search,
+    intelligentSearch,
     searchMatches,
     projectTitleByKey,
     environmentLabelById,

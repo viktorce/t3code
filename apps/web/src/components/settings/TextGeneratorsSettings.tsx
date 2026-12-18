@@ -265,6 +265,7 @@ const STEPS = [msg({ context: "wizard step" })`Connect`, msg("Use it")] as const
 /** Text tasks a generator can write, in the order the settings pages show them. */
 const TASKS = [
   { key: "textGenerationModelSelection", label: msg("Thread titles and other generated text") },
+  { key: "threadSearchModelSelection", label: msg("Intelligent thread search") },
   {
     key: "sourceControlWriterModelSelection",
     label: msg("Commit messages, pull requests, and branch names"),

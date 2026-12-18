@@ -10,11 +10,14 @@ import {
 import { nextSnoozeWakeAfter } from "@t3tools/client-runtime/state/thread-list";
 import { createThreadListEnvironmentsAtom } from "@t3tools/client-runtime/state/thread-list-environments";
 import {
+  createIntelligentThreadSearchResultsAtomFamily,
   createThreadSearchResultsAtomFamily,
   makeThreadSearchKey,
   THREAD_SEARCH_SETTLE_MS,
   visibleThreadSearch,
+  type EnvironmentIntelligentThreadSearchMatch,
   type EnvironmentThreadSearchMatch,
+  type IntelligentThreadSearchResultsState,
   type SettledThreadSearch,
   type ThreadSearchResultsState,
   type ThreadSearchScope,
@@ -145,12 +148,28 @@ const threadSearch = createThreadSearchResultsAtomFamily({
   olderSettledBefore: olderSettledBeforeAtom,
   labelPrefix: "nitro:thread-search",
 });
+const intelligentThreadSearch = createIntelligentThreadSearchResultsAtomFamily({
+  getSearchAtom: (environmentId, input) =>
+    input.olderSettledBefore === undefined
+      ? orchestrationEnvironment.threadSearchIntelligent({ environmentId, input })
+      : olderSettledThreads.searchIntelligentAtom(environmentId, input),
+  olderSettledBefore: olderSettledBeforeAtom,
+  labelPrefix: "nitro:intelligent-thread-search",
+});
 
 const THREAD_SEARCH_DEBOUNCE_MS = 120;
 const THREAD_SEARCH_MULTI_ENV_DEBOUNCE_MS = 180;
 const NO_MATCHES: ReadonlyArray<EnvironmentThreadSearchMatch> = Object.freeze([]);
 const EMPTY_SEARCH_ATOM = Atom.make<ThreadSearchResultsState>({
   matches: NO_MATCHES,
+  isLoading: false,
+  failed: false,
+  rows: [],
+});
+const NO_INTELLIGENT_MATCHES: ReadonlyArray<EnvironmentIntelligentThreadSearchMatch> =
+  Object.freeze([]);
+const EMPTY_INTELLIGENT_SEARCH_ATOM = Atom.make<IntelligentThreadSearchResultsState>({
+  matches: NO_INTELLIGENT_MATCHES,
   isLoading: false,
   failed: false,
   rows: [],
@@ -260,6 +279,61 @@ export function useThreadSearch(
     isPending,
     isSettled: shownKey !== null && settledKey === shownKey,
     failed,
+  };
+}
+
+export function useIntelligentThreadSearch(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  query: string | null,
+  scope: ThreadSearchScope = {},
+): {
+  readonly matches: ReadonlyArray<EnvironmentIntelligentThreadSearchMatch>;
+  readonly query: string;
+  readonly isPending: boolean;
+  readonly failed: boolean;
+  readonly isAvailable: boolean;
+} {
+  const serverConfigs = useAtomValue(environmentServerConfigsAtom);
+  const capableEnvironmentIds = environmentIds.filter(
+    (environmentId) =>
+      serverConfigs.get(environmentId)?.environment.capabilities.intelligentThreadSearch === true,
+  );
+  const projectIdsByEnvironment = scope.projectIdsByEnvironment;
+  const scopedEnvironmentIds =
+    projectIdsByEnvironment === undefined
+      ? capableEnvironmentIds
+      : capableEnvironmentIds.filter(
+          (environmentId) => (projectIdsByEnvironment[environmentId]?.length ?? 0) > 0,
+        );
+  const normalizedQuery = query === null ? "" : normalizeThreadSearchQuery(query);
+  const canSearch = scopedEnvironmentIds.length > 0 && normalizedQuery.length >= 2;
+  const searchKey = canSearch
+    ? makeThreadSearchKey(scopedEnvironmentIds, normalizedQuery, scope)
+    : null;
+  const result = useAtomValue(
+    searchKey === null ? EMPTY_INTELLIGENT_SEARCH_ATOM : intelligentThreadSearch.results(searchKey),
+  );
+  useEffect(() => {
+    if (searchKey === null) return;
+    const environments = (JSON.parse(searchKey) as [ReadonlyArray<EnvironmentId>])[0];
+    const releases = environments.map((environmentId) =>
+      threadFamilies.mountRows(
+        appAtomRegistry,
+        environmentId,
+        `intelligent-search:${searchKey}`,
+        intelligentThreadSearch.rows(searchKey, environmentId),
+      ),
+    );
+    return () => {
+      for (const release of releases) release();
+    };
+  }, [searchKey]);
+  return {
+    matches: searchKey === null ? NO_INTELLIGENT_MATCHES : result.matches,
+    query: searchKey === null ? "" : normalizedQuery,
+    isPending: searchKey !== null && result.isLoading,
+    failed: searchKey !== null && !result.isLoading && result.failed,
+    isAvailable: capableEnvironmentIds.length > 0,
   };
 }
 

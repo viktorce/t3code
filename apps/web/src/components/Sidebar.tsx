@@ -78,7 +78,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
-import { ArrowUpLeftIcon, ChevronDownIcon, PlusIcon } from "lucide-react";
+import { ArrowUpLeftIcon, ChevronDownIcon, PlusIcon, ScanSearchIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -169,7 +169,7 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects, projectIconFallbacksByKeyAtom } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
-import { useThreadSearch } from "../state/queries";
+import { useIntelligentThreadSearch, useThreadSearch } from "../state/queries";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import {
   readEnvironmentScope,
@@ -1140,6 +1140,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const clearSearchHistoryRef = useRef<HTMLButtonElement>(null);
   const [searchFocused, setSearchFocused] = useState(false);
   const [threadSearchQuery, setThreadSearchQuery] = useState("");
+  const [intelligentSearchQuery, setIntelligentSearchQuery] = useState<string | null>(null);
   const recentSearches = useSearchQueryHistoryStore((state) => state.queries);
   const [searchHighlightKey, setSearchHighlightKey] = useState<string | null>(null);
   const [scrollActiveSearchResult, setScrollActiveSearchResult] = useState(true);
@@ -1346,14 +1347,28 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           }),
         )
       : undefined;
-  const threadSearch = useThreadSearch(connectedEnvironmentIds, threadSearchQuery, {
+  const threadSearchScope = {
     ...(scopedProjectGroups.length === 0
       ? {}
       : { projectIdsByEnvironment: groupProjectIdsByEnvironment(scopedProjectRefs) }),
     ...(searchEnvironmentLabels === undefined
       ? {}
       : { environmentLabels: searchEnvironmentLabels }),
-  });
+  };
+  const threadSearch = useThreadSearch(
+    connectedEnvironmentIds,
+    threadSearchQuery,
+    threadSearchScope,
+  );
+  const intelligentSearchEnvironmentIds = connectedEnvironmentIds.filter(
+    (environmentId) =>
+      serverConfigs.get(environmentId)?.environment.capabilities.intelligentThreadSearch === true,
+  );
+  const intelligentSearch = useIntelligentThreadSearch(
+    intelligentSearchEnvironmentIds,
+    intelligentSearchQuery,
+    threadSearchScope,
+  );
   const routeDraftIdForRows = routeTarget?.kind === "draft" ? routeTarget.draftId : null;
   const draftTerminalLabels = useDraftTerminalLabels();
 
@@ -1597,7 +1612,34 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       // Keep the unvirtualized sidebar search list bounded when a query matches a large project name.
       titleLimit: 50,
     });
-  const threadSearchResults = [...threadTitleResults, ...threadContentResults];
+  const candidateByMatchKey =
+    intelligentSearchQuery !== null && intelligentSearch.matches.length > 0
+      ? new Map(
+          searchCandidates.map((thread) => [
+            threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
+            thread,
+          ]),
+        )
+      : null;
+  const intelligentReasonByKey = new Map<string, string>();
+  const intelligentThreadResults: EnvironmentThreadShell[] = [];
+  if (candidateByMatchKey !== null) {
+    for (const match of intelligentSearch.matches) {
+      const key = threadSearchMatchKey(match);
+      if (intelligentReasonByKey.has(key)) continue;
+      const thread = candidateByMatchKey.get(key);
+      if (!thread) continue;
+      intelligentReasonByKey.set(key, match.reason);
+      intelligentThreadResults.push(thread);
+    }
+  }
+  const lexicalSearchResults = [...threadTitleResults, ...threadContentResults].filter(
+    (thread) =>
+      !intelligentReasonByKey.has(
+        threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
+      ),
+  );
+  const threadSearchResults = [...intelligentThreadResults, ...lexicalSearchResults];
   // Only rows listed for their messages show one, and open find on it.
   const threadSearchMatchByKey = new Map(
     threadContentResults.flatMap((thread) => {
@@ -1727,9 +1769,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const changeThreadSearch = (query: string) => {
     setThreadSearchQuery(query);
+    setIntelligentSearchQuery(null);
     setScrollActiveSearchResult(true);
     setIsKeyboardSearchHighlight(false);
     setSearchHighlightKey(null);
+  };
+  const triggerIntelligentSearch = () => {
+    const trimmed = threadSearchQuery.trim();
+    if (trimmed.length < 2 || !intelligentSearch.isAvailable) return;
+    useSearchQueryHistoryStore.getState().remember(trimmed);
+    setIntelligentSearchQuery(trimmed);
+  };
+  const toggleIntelligentSearch = () => {
+    if (intelligentSearchQuery !== null) {
+      setIntelligentSearchQuery(null);
+      return;
+    }
+    triggerIntelligentSearch();
   };
   const clearThreadSearch = () => {
     useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
@@ -1755,10 +1811,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       else event.currentTarget.blur();
       return;
     }
+    if (
+      event.key === "Enter" &&
+      event.shiftKey &&
+      isSearchingThreads &&
+      intelligentSearch.isAvailable &&
+      threadSearchQuery.trim().length >= 2
+    ) {
+      event.preventDefault();
+      triggerIntelligentSearch();
+      return;
+    }
     const count = searchResultKeys.length;
     if (count === 0) {
-      if (event.key === "Enter" && isSearchingThreads)
+      if (event.key === "Enter" && isSearchingThreads) {
         useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
+        if (
+          intelligentSearchQuery === null &&
+          intelligentSearch.isAvailable &&
+          threadSearchQuery.trim().length >= 2
+        ) {
+          event.preventDefault();
+          triggerIntelligentSearch();
+        }
+      }
       return;
     }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -3793,6 +3869,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchResultCount={searchResultKeys.length}
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
+              intelligentSearchAvailable={intelligentSearch.isAvailable}
+              intelligentSearchActive={intelligentSearchQuery !== null}
+              intelligentSearchPending={intelligentSearch.isPending}
+              onToggleIntelligentSearch={toggleIntelligentSearch}
             />
           </SidebarGroup>
         }
@@ -3874,89 +3954,158 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             </>
           ) : null}
           {isSearchingThreads ? (
-            threadSearchResults.length > 0 ? (
-              <DndContext
-                sensors={dndSensors}
-                autoScroll={false}
-                onDragStart={(event) => {
-                  contextDragKeyRef.current = String(event.active.id);
-                }}
-              >
-                <ul
-                  ref={searchResultsListRef}
-                  id="sidebar-thread-search-results"
-                  role="listbox"
-                  aria-label={gt`Thread search results`}
-                  className="flex flex-col gap-px"
+            <>
+              {intelligentSearchQuery !== null && intelligentSearch.isPending ? (
+                <div
+                  role="status"
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-sidebar-muted-foreground"
                 >
-                  {threadSearchResults.map((thread, index) => {
-                    const threadKey = scopedThreadKey(
-                      scopeThreadRef(thread.environmentId, thread.id),
-                    );
-                    const isHighlighted = activeSearchResultIndex === index;
-                    return (
-                      <SidebarSearchResultRow
-                        isSettled={settledThreadKeys.has(threadKey)}
-                        key={threadKey}
-                        thread={thread}
-                        project={
-                          projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
-                        }
-                        projectIconFallbacks={projectIconFallbacksByKey.get(
-                          `${thread.environmentId}:${thread.projectId}`,
-                        )}
-                        projectDisplayName={
-                          projectDisplayNameByKey.get(
+                  <ScanSearchIcon className="size-3 shrink-0" aria-hidden />
+                  <span>{gt`Running intelligent search…`}</span>
+                </div>
+              ) : intelligentSearchQuery !== null && intelligentSearch.failed ? (
+                <div
+                  role="alert"
+                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs text-sidebar-muted-foreground"
+                >
+                  <span>{gt`Intelligent search failed`}</span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost-muted"
+                    onPointerDown={(event) => event.preventDefault()}
+                    onClick={() => setIntelligentSearchQuery(null)}
+                  >
+                    {gt`Dismiss`}
+                  </Button>
+                </div>
+              ) : intelligentSearchQuery !== null && intelligentThreadResults.length === 0 ? (
+                <div
+                  role="status"
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-sidebar-muted-foreground"
+                >
+                  <ScanSearchIcon className="size-3 shrink-0" aria-hidden />
+                  <span>{gt`No intelligent matches found`}</span>
+                </div>
+              ) : null}
+              {threadSearchResults.length > 0 ? (
+                <DndContext
+                  sensors={dndSensors}
+                  autoScroll={false}
+                  onDragStart={(event) => {
+                    contextDragKeyRef.current = String(event.active.id);
+                  }}
+                >
+                  {intelligentThreadResults.length > 0 ? (
+                    <div className="flex items-center gap-1 px-2.5 pb-1 pt-0.5 text-2xs font-medium text-sidebar-muted-foreground">
+                      <ScanSearchIcon className="size-3 shrink-0" aria-hidden />
+                      <span>{gt`Intelligent matches`}</span>
+                    </div>
+                  ) : null}
+                  <ul
+                    ref={searchResultsListRef}
+                    id="sidebar-thread-search-results"
+                    role="listbox"
+                    aria-label={gt`Thread search results`}
+                    className="flex flex-col gap-px"
+                  >
+                    {threadSearchResults.map((thread, index) => {
+                      const threadKey = scopedThreadKey(
+                        scopeThreadRef(thread.environmentId, thread.id),
+                      );
+                      const matchKey = threadSearchMatchKey({
+                        environmentId: thread.environmentId,
+                        threadId: thread.id,
+                      });
+                      const isHighlighted = activeSearchResultIndex === index;
+                      return (
+                        <SidebarSearchResultRow
+                          isSettled={settledThreadKeys.has(threadKey)}
+                          key={threadKey}
+                          thread={thread}
+                          project={
+                            projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
+                          }
+                          projectIconFallbacks={projectIconFallbacksByKey.get(
                             `${thread.environmentId}:${thread.projectId}`,
-                          ) ?? null
-                        }
-                        environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
-                        environmentMachine={
-                          environmentMachineById.get(thread.environmentId) ?? "server"
-                        }
-                        providerEntryByInstanceId={
-                          providerEntriesByEnvironment.get(thread.environmentId) ??
-                          EMPTY_PROVIDER_ENTRIES
-                        }
-                        isHighlighted={isHighlighted}
-                        isKeyboardHighlighted={isHighlighted && isKeyboardSearchHighlight}
-                        scrollIntoView={isHighlighted && scrollActiveSearchResult}
-                        isRouteActive={routeRowThreadKey === threadKey}
-                        resultId={threadSearchResultId(index)}
-                        searchMatch={
-                          threadSearchMatchByKey.get(
-                            threadSearchMatchKey({
-                              environmentId: thread.environmentId,
-                              threadId: thread.id,
-                            }),
-                          ) ?? null
-                        }
-                        searchQuery={threadSearchQuery}
-                        searchMatchQuery={threadSearch.query}
-                        onHighlight={() => {
-                          if (activeSearchResultIndex === index) return;
-                          highlightSearchResult(index, false);
-                        }}
-                        onSelect={() => selectThreadSearchResult(thread)}
-                        onContextMenu={handleSearchResultContextMenu}
-                        onFileDropThreads={handleFileDrop}
-                      />
-                    );
-                  })}
-                </ul>
-              </DndContext>
-            ) : (
-              <p
-                role="status"
-                className="px-2 py-6 text-center text-xs text-sidebar-muted-foreground"
-              >
-                {threadSearch.isPending
-                  ? gt`Searching thread messages…`
-                  : threadSearch.failed
-                    ? gt`Couldn't search thread messages`
-                    : gt`No threads found`}
-              </p>
-            )
+                          )}
+                          projectDisplayName={
+                            projectDisplayNameByKey.get(
+                              `${thread.environmentId}:${thread.projectId}`,
+                            ) ?? null
+                          }
+                          environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
+                          environmentMachine={
+                            environmentMachineById.get(thread.environmentId) ?? "server"
+                          }
+                          providerEntryByInstanceId={
+                            providerEntriesByEnvironment.get(thread.environmentId) ??
+                            EMPTY_PROVIDER_ENTRIES
+                          }
+                          isHighlighted={isHighlighted}
+                          isKeyboardHighlighted={isHighlighted && isKeyboardSearchHighlight}
+                          scrollIntoView={isHighlighted && scrollActiveSearchResult}
+                          isRouteActive={routeRowThreadKey === threadKey}
+                          resultId={threadSearchResultId(index)}
+                          searchMatch={threadSearchMatchByKey.get(matchKey) ?? null}
+                          intelligentMatchReason={intelligentReasonByKey.get(matchKey) ?? null}
+                          searchQuery={threadSearchQuery}
+                          searchMatchQuery={threadSearch.query}
+                          onHighlight={() => {
+                            if (activeSearchResultIndex === index) return;
+                            highlightSearchResult(index, false);
+                          }}
+                          onSelect={() => selectThreadSearchResult(thread)}
+                          onContextMenu={handleSearchResultContextMenu}
+                          onFileDropThreads={handleFileDrop}
+                        />
+                      );
+                    })}
+                  </ul>
+                  {intelligentSearchQuery === null &&
+                  intelligentSearch.isAvailable &&
+                  threadSearchQuery.trim().length >= 2 ? (
+                    <div className="mt-1.5 px-1">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost-muted"
+                        className="w-full justify-start"
+                        onPointerDown={(event) => event.preventDefault()}
+                        onClick={triggerIntelligentSearch}
+                      >
+                        <ScanSearchIcon className="size-3" aria-hidden />
+                        <span>{gt`Intelligent search`}</span>
+                      </Button>
+                    </div>
+                  ) : null}
+                </DndContext>
+              ) : (
+                <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-sidebar-muted-foreground">
+                  <p role="status">
+                    {threadSearch.isPending
+                      ? gt`Searching thread messages…`
+                      : threadSearch.failed
+                        ? gt`Couldn't search thread messages`
+                        : gt`No threads found`}
+                  </p>
+                  {intelligentSearchQuery === null &&
+                  intelligentSearch.isAvailable &&
+                  threadSearchQuery.trim().length >= 2 ? (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onPointerDown={(event) => event.preventDefault()}
+                      onClick={triggerIntelligentSearch}
+                    >
+                      <ScanSearchIcon className="size-3" aria-hidden />
+                      <span>{gt`Try intelligent search`}</span>
+                    </Button>
+                  ) : null}
+                </div>
+              )}
+            </>
           ) : null}
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
           {showEmptyState ? (

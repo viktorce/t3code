@@ -302,6 +302,7 @@ export const make = Effect.gen(function* () {
       scheduledTaskGateScripts: true,
       npmReleaseLookup: true,
       voiceTranscription: isSpeechPlatformSupported(hostPlatform, hostArchitecture, hostLibc),
+      intelligentThreadSearch: true,
       cloudVoiceTranscription: true,
       voicePcm16: true,
       ...(serverSelfUpdate === null ? {} : { serverSelfUpdate }),

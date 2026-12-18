@@ -3,7 +3,10 @@ import {
   isListedThreadLineage,
   OrchestrationSearchThreadsInput,
   ProjectId,
+  type OrchestrationIntelligentSearchMatch,
   type OrchestrationThreadSearchMatch,
+  type OrchestrationV2IntelligentSearchThreadsInput,
+  type OrchestrationV2IntelligentSearchThreadsResult,
   type OrchestrationV2SearchThreadsInput,
   type OrchestrationV2SearchThreadsResult,
   type OrchestrationV2ThreadFamily,
@@ -136,6 +139,20 @@ export class ThreadOpens extends Context.Service<ThreadOpens, ThreadOpenLedger>(
 
 export interface EnvironmentThreadSearchMatch extends OrchestrationThreadSearchMatch {
   readonly environmentId: EnvironmentId;
+}
+
+export interface EnvironmentIntelligentThreadSearchMatch extends OrchestrationIntelligentSearchMatch {
+  readonly environmentId: EnvironmentId;
+}
+
+export interface IntelligentThreadSearchResultsState {
+  readonly matches: ReadonlyArray<EnvironmentIntelligentThreadSearchMatch>;
+  readonly isLoading: boolean;
+  readonly failed: boolean;
+  readonly rows: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly read: OrchestrationV2ThreadFamily;
+  }>;
 }
 
 export interface ThreadSearchResultsState {
@@ -359,6 +376,90 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
   return {
     results,
     /** One environment's older settled rows for a search key, for `mountRows`. */
+    rows: (key: string, environmentId: EnvironmentId) =>
+      rowsAtom(JSON.stringify([key, environmentId])),
+  };
+}
+
+/**
+ * Model-powered semantic matches across connected environments that advertise
+ * `intelligentThreadSearch`, plus older settled rows when `olderSettledBefore` is active.
+ */
+export function createIntelligentThreadSearchResultsAtomFamily<E>(options: {
+  readonly getSearchAtom: (
+    environmentId: EnvironmentId,
+    input: OrchestrationV2IntelligentSearchThreadsInput,
+  ) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2IntelligentSearchThreadsResult, E>>;
+  readonly olderSettledBefore?: (environmentId: EnvironmentId) => Atom.Atom<string | null>;
+  readonly labelPrefix: string;
+}) {
+  const results = Atom.family((key: string) =>
+    Atom.make((get): IntelligentThreadSearchResultsState => {
+      const parsedKey = parseThreadSearchKey(key);
+      if (Option.isNone(parsedKey)) {
+        return { matches: [], isLoading: false, failed: false, rows: EMPTY_SEARCH_ROWS };
+      }
+
+      const [environmentIds, query, scope = {}] = parsedKey.value;
+      const matches: EnvironmentIntelligentThreadSearchMatch[] = [];
+      const rows: Array<IntelligentThreadSearchResultsState["rows"][number]> = [];
+      let isLoading = false;
+      let asked = 0;
+      let failures = 0;
+
+      for (const environmentId of environmentIds) {
+        const before = options.olderSettledBefore
+          ? get(options.olderSettledBefore(environmentId))
+          : null;
+        const envProjectIds = scope.projectIdsByEnvironment?.[environmentId];
+        if (scope.projectIdsByEnvironment !== undefined && (envProjectIds?.length ?? 0) === 0) {
+          continue;
+        }
+        const result = get(
+          options.getSearchAtom(environmentId, {
+            query,
+            ...(envProjectIds === undefined ? {} : { projectIds: envProjectIds }),
+            ...(before === null ? {} : { olderSettledBefore: before }),
+          }),
+        );
+        isLoading ||= result.waiting;
+        asked += 1;
+        if (AsyncResult.isFailure(result)) failures += 1;
+        const value = AsyncResult.getOrElse(result, () => null);
+        if (value !== null) {
+          matches.push(...value.matches.map((match) => ({ ...match, environmentId })));
+          if (value.threads !== undefined && value.threads.length > 0) {
+            rows.push({
+              environmentId,
+              read: { snapshotSequence: value.snapshotSequence ?? 0, threads: value.threads },
+            });
+          }
+        }
+      }
+
+      return {
+        matches,
+        isLoading,
+        failed: asked > 0 && failures === asked,
+        rows: rows.length === 0 ? EMPTY_SEARCH_ROWS : rows,
+      };
+    }).pipe(Atom.withLabel(`${options.labelPrefix}:${key}`)),
+  );
+  const rowsAtom = Atom.family((rowsKey: string) => {
+    const [key, environmentId] = JSON.parse(rowsKey) as [string, EnvironmentId];
+    let previous = EMPTY_READS;
+    return Atom.make((get) => {
+      const next = get(results(key)).rows.flatMap((row) =>
+        row.environmentId === environmentId ? [row.read] : [],
+      );
+      if (next.length === previous.length && next.every((read, index) => read === previous[index]))
+        return previous;
+      previous = next.length === 0 ? EMPTY_READS : next;
+      return previous;
+    }).pipe(Atom.withLabel(`${options.labelPrefix}-rows:${rowsKey}`));
+  });
+  return {
+    results,
     rows: (key: string, environmentId: EnvironmentId) =>
       rowsAtom(JSON.stringify([key, environmentId])),
   };
