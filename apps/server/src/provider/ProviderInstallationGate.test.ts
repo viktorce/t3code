@@ -7,8 +7,11 @@ import {
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
@@ -152,4 +155,86 @@ it.effect("waits while another server on the machine replaces the installation i
     assert.strictEqual(log[2], "install finished");
     assert.sameMembers(log.slice(3), [INSTANCE_ID, MISSING_CLI_ID, NO_UPDATER_ID]);
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("reports changing session wait reasons during drain and drops timed-out tryUpdate", () =>
+  Effect.gen(function* () {
+    const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+    const sessionScope = yield* Scope.make();
+    const requestIdleRelease = yield* Deferred.make<void>();
+    const closed = yield* Deferred.make<void>();
+    let reason: ProviderInstallationGate.ProviderSessionWaitReason | null = "active_turns";
+    const observedReasons: Array<ProviderInstallationGate.ProviderSessionWaitReason> = [];
+
+    yield* gate.execute(INSTANCE_ID, Effect.void, {
+      scope: sessionScope,
+      requestIdleRelease: Deferred.succeed(requestIdleRelease, undefined),
+      closed,
+      getWaitReason: () => Effect.sync(() => reason),
+    });
+
+    // tryUpdate immediately drops when a session already reports busy/pinned work.
+    const droppedBusy = yield* gate.tryUpdate([INSTANCE_ID], Effect.succeed("ran"), null, {
+      drainTimeout: "5 seconds",
+    });
+    assert.isTrue(Option.isNone(droppedBusy));
+
+    // A blocking update reports initial active_turns, transitions to listening_server, and
+    // falls back to in_flight_work if the specific reason clears while the session is still open.
+    const update = yield* gate
+      .update([INSTANCE_ID], Effect.succeed("updated"), null, {
+        onWaiting: (next) => Effect.sync(() => observedReasons.push(next)),
+      })
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Deferred.await(requestIdleRelease);
+    assert.deepStrictEqual(observedReasons, ["active_turns"]);
+
+    reason = "listening_server";
+    yield* TestClock.adjust("2 seconds");
+    assert.deepStrictEqual(observedReasons, ["active_turns", "listening_server"]);
+
+    reason = null;
+    yield* TestClock.adjust("2 seconds");
+    assert.deepStrictEqual(observedReasons, ["active_turns", "listening_server", "in_flight_work"]);
+
+    yield* Scope.close(sessionScope, Exit.void);
+    yield* Deferred.succeed(closed, undefined);
+    assert.strictEqual(yield* Fiber.join(update), "updated");
+
+    // When a session without a wait reason refuses to close, tryUpdate times out, revokes its
+    // idle-release request, and releases permits synchronously.
+    const stuckScope = yield* Scope.make();
+    const stuckIdle = yield* Deferred.make<void>();
+    const stuckClosed = yield* Deferred.make<void>();
+    let drainActive = false;
+    yield* gate.execute(INSTANCE_ID, Effect.void, {
+      scope: stuckScope,
+      requestIdleRelease: Effect.acquireRelease(
+        Effect.sync(() => {
+          drainActive = true;
+        }).pipe(Effect.andThen(Deferred.succeed(stuckIdle, undefined))),
+        () =>
+          Effect.sync(() => {
+            drainActive = false;
+          }),
+      ),
+      closed: stuckClosed,
+    });
+    const timedOutAttempt = yield* gate
+      .tryUpdate([INSTANCE_ID], Effect.succeed("should-not-run"), null, {
+        drainTimeout: "5 seconds",
+      })
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Deferred.await(stuckIdle);
+    assert.isTrue(drainActive);
+    const queuedWork = yield* gate
+      .execute(INSTANCE_ID, Effect.succeed("unblocked"))
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* TestClock.adjust("5 seconds");
+    assert.isTrue(Option.isNone(yield* Fiber.join(timedOutAttempt)));
+    assert.isFalse(drainActive);
+    assert.strictEqual(yield* Fiber.join(queuedWork), "unblocked");
+    yield* Scope.close(stuckScope, Exit.void);
+    yield* Deferred.succeed(stuckClosed, undefined);
+  }).pipe(Effect.provide(ProviderInstallationGate.layer)),
 );

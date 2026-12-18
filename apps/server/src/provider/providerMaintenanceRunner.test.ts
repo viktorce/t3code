@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -237,6 +238,7 @@ function makeRegistry(
         );
       },
       refreshWorkspaceSnapshot: () => Ref.get(providersRef),
+      rescanWorkspace: () => Effect.void,
       preloadAdapter: () => Effect.void,
       runtimeModeLimits: () => Effect.succeed([]),
       invalidateModelCaches: () => Effect.void,
@@ -322,7 +324,7 @@ describe("providerMaintenanceRunner", () => {
         [
           ["queued", "Waiting for another provider update to finish."],
           ["running", "Checking for the latest version"],
-          ["running", "Waiting for running provider work to finish."],
+          ["running", "Preparing update"],
           ["running", "Running native-agent update"],
           ["running", "Verifying the installed version"],
           ["succeeded", "Provider updated."],
@@ -1599,3 +1601,490 @@ it.effect(
     );
   },
 );
+
+it.effect(
+  "reports session wait reasons and cancels cleanly while draining without blocking queued work",
+  () => {
+    const calls: Array<string> = [];
+    return Effect.gen(function* () {
+      const waitingState = yield* Deferred.make<ServerProviderUpdateState>();
+      const { registry } = yield* makeRegistry();
+      const updater = yield* makeTestRunner({
+        ...registry,
+        setProviderMaintenanceActionState: Effect.fn("providerMaintenanceRunner.test.observeWait")(
+          function* (input) {
+            const providers = yield* registry.setProviderMaintenanceActionState(input);
+            if (input.state?.canCancel === true) {
+              yield* Deferred.succeed(waitingState, input.state);
+            }
+            return providers;
+          },
+        ),
+      });
+      const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+      const sessionScope = yield* Scope.make();
+      const requestIdleRelease = yield* Deferred.make<void>();
+      const closed = yield* Deferred.make<void>();
+
+      yield* gate.execute(CODEX_INSTANCE_ID, Effect.void, {
+        scope: sessionScope,
+        requestIdleRelease: Deferred.succeed(requestIdleRelease, undefined),
+        closed,
+        getWaitReason: () => Effect.succeed("listening_server"),
+      });
+
+      const updateFiber = yield* updater
+        .updateProvider({ provider: CODEX_DRIVER, instanceId: CODEX_INSTANCE_ID })
+        .pipe(Effect.forkScoped);
+
+      const observed = yield* Deferred.await(waitingState);
+      yield* Deferred.await(requestIdleRelease);
+      assert.strictEqual(observed.status, "running");
+      assert.strictEqual(observed.canCancel, true);
+      assert.strictEqual(observed.waitReason, "listening_server");
+      assert.strictEqual(observed.message, "Waiting for a background server to stop.");
+
+      // A queued execution (e.g. branch naming / new session) blocks behind the waiting update.
+      const queued = yield* gate
+        .execute(CODEX_INSTANCE_ID, Effect.succeed("unblocked"))
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+
+      const cancelled = yield* updater.cancelProviderUpdate({
+        provider: CODEX_DRIVER,
+        instanceId: CODEX_INSTANCE_ID,
+      });
+      assert.strictEqual(cancelled.cancelled, true);
+      assert.strictEqual(cancelled.providers[0]?.updateState, undefined);
+
+      // Queued work unblocks immediately and the updateProvider caller resolves cleanly.
+      assert.strictEqual(yield* Fiber.join(queued), "unblocked");
+      const updatePayload = yield* Fiber.join(updateFiber);
+      assert.strictEqual(updatePayload.cancelled, true);
+      assert.strictEqual(updatePayload.providers[0]?.updateState, undefined);
+      assert.deepStrictEqual(calls, []);
+
+      yield* Scope.close(sessionScope, Exit.void);
+      yield* Deferred.succeed(closed, undefined);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ProviderInstallationGate.layer,
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner((command, args) => {
+            calls.push([command, ...args].join(" "));
+            return { stdout: "updated" };
+          }),
+        ),
+      ),
+    );
+  },
+);
+
+it.effect("skips running the installer when the CLI became current during a long drain", () => {
+  const calls: Array<string> = [];
+  let prepared = 0;
+  let refreshCount = 0;
+  return Effect.gen(function* () {
+    const waitingForDrain = yield* Deferred.make<void>();
+    const { registry, providersRef } = yield* makeRegistry({
+      ...baseProvider,
+      version: "2.1.309",
+      versionAdvisory: {
+        status: "behind_latest",
+        currentVersion: "2.1.309",
+        latestVersion: "2.1.310",
+        updateCommand: "npm install -g @openai/codex@latest",
+        canUpdate: true,
+        checkedAt: "2026-04-10T00:00:00.000Z",
+        message: "Update available.",
+      },
+    });
+    const updater = yield* makeTestRunner({
+      ...registry,
+      prepareUpdate: () =>
+        Effect.sync(() => {
+          prepared += 1;
+        }),
+      refreshInstance: (instanceId) => {
+        refreshCount += 1;
+        // First (pre-drain) probe is still behind; second (post-drain) probe sees external upgrade.
+        const nextVersion = refreshCount === 1 ? "2.1.309" : "2.1.310";
+        return Ref.updateAndGet(providersRef, (providers) =>
+          providers.map((provider) =>
+            provider.instanceId === instanceId
+              ? {
+                  ...provider,
+                  version: nextVersion,
+                  checkedAt: `2026-04-10T00:00:0${refreshCount}.000Z`,
+                }
+              : provider,
+          ),
+        );
+      },
+      setProviderMaintenanceActionState: (input) =>
+        registry
+          .setProviderMaintenanceActionState(input)
+          .pipe(
+            Effect.tap(() =>
+              input.state?.canCancel === true
+                ? Deferred.succeed(waitingForDrain, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+            ),
+          ),
+    });
+    const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+    const workStarted = yield* Deferred.make<void>();
+    const releaseWork = yield* Deferred.make<void>();
+    const activeWork = yield* gate
+      .execute(
+        CODEX_INSTANCE_ID,
+        Deferred.succeed(workStarted, undefined).pipe(Effect.andThen(Deferred.await(releaseWork))),
+      )
+      .pipe(Effect.forkScoped);
+    yield* Deferred.await(workStarted);
+
+    const updateFiber = yield* updater.updateProvider(CODEX_DRIVER).pipe(Effect.forkScoped);
+    yield* Deferred.await(waitingForDrain);
+    yield* Deferred.succeed(releaseWork, undefined);
+    yield* Fiber.join(activeWork);
+
+    const result = yield* Fiber.join(updateFiber);
+    assert.strictEqual(result.providers[0]?.updateState?.status, "succeeded");
+    assert.strictEqual(result.providers[0]?.updateState?.message, "Already up to date.");
+    assert.strictEqual(prepared, 0);
+    assert.deepStrictEqual(calls, []);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        ProviderInstallationGate.layer,
+        layerNonWindowsPlatform,
+        layerLatestVersionHttpClient("2.1.310"),
+        layerMockSpawner((command, args) => {
+          calls.push([command, ...args].join(" "));
+          return { stdout: "updated" };
+        }),
+      ),
+    ),
+  );
+});
+
+it.effect(
+  "ProviderAutoUpdate drops cleanly without holding the gate on busy or pinned sessions",
+  () => {
+    const installed: Array<string> = [];
+    return Effect.gen(function* () {
+      const settings = yield* Settings.ServerSettingsService;
+      yield* settings.updateSettings({ autoUpdateProviders: true });
+      const versionAdvisory = createProviderVersionAdvisory({
+        driver: NATIVE_CLI_DRIVER,
+        currentVersion: baseNativeCliProvider.version,
+        latestVersion: "1.0.0",
+        maintenanceCapabilities: lifecycleFor(NATIVE_CLI_DRIVER),
+      });
+      const candidate = { ...baseNativeCliProvider, versionAdvisory };
+      const { registry, updateStatesRef } = yield* makeRegistry([candidate], {
+        installedVersionAfterUpdate: "1.0.0",
+      });
+      const runner = yield* makeTestRunner(registry);
+      const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+      const seen: ProviderAutoUpdate.SeenReleases = new Map();
+      const sweep = ProviderAutoUpdate.sweep(Effect.succeed(false), seen).pipe(
+        Effect.provideService(ProviderRegistry.ProviderRegistry, registry),
+        Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
+      );
+
+      // Register the release and advance past its 1-day hold.
+      yield* sweep;
+      yield* TestClock.adjust("1 day");
+
+      // Case 1: session pinned by a listening server drops silently with zero UI state writes.
+      const pinnedScope = yield* Scope.make();
+      const pinnedIdle = yield* Deferred.make<void>();
+      const pinnedClosed = yield* Deferred.make<void>();
+      yield* gate.execute(candidate.instanceId, Effect.void, {
+        scope: pinnedScope,
+        requestIdleRelease: Deferred.succeed(pinnedIdle, undefined),
+        closed: pinnedClosed,
+        getWaitReason: () => Effect.succeed("listening_server"),
+      });
+      yield* sweep;
+      assert.deepStrictEqual(installed, []);
+      assert.deepStrictEqual(yield* Ref.get(updateStatesRef), []);
+      assert.strictEqual((yield* registry.getProviders)[0]?.updateState, undefined);
+      assert.strictEqual(yield* gate.execute(candidate.instanceId, Effect.succeed("ok")), "ok");
+      yield* Scope.close(pinnedScope, Exit.void);
+      yield* Deferred.succeed(pinnedClosed, undefined);
+
+      // Case 2: session without a wait reason that refuses to close times out and unblocks queued work.
+      const stuckScope = yield* Scope.make();
+      const stuckIdle = yield* Deferred.make<void>();
+      const stuckClosed = yield* Deferred.make<void>();
+      yield* gate.execute(candidate.instanceId, Effect.void, {
+        scope: stuckScope,
+        requestIdleRelease: Deferred.succeed(stuckIdle, undefined),
+        closed: stuckClosed,
+      });
+      const sweepFiber = yield* sweep.pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Deferred.await(stuckIdle);
+      const queued = yield* gate
+        .execute(candidate.instanceId, Effect.succeed("unblocked"))
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust("5 seconds");
+      yield* Fiber.join(sweepFiber);
+      assert.strictEqual(yield* Fiber.join(queued), "unblocked");
+      assert.deepStrictEqual(installed, []);
+      assert.strictEqual((yield* registry.getProviders)[0]?.updateState, undefined);
+
+      // Once the session closes, the next sweep retries and installs cleanly (attempt wasn't burned).
+      yield* Scope.close(stuckScope, Exit.void);
+      yield* Deferred.succeed(stuckClosed, undefined);
+      yield* sweep;
+      assert.deepStrictEqual(installed, ["native-agent"]);
+      assert.strictEqual((yield* registry.getProviders)[0]?.updateState?.status, "succeeded");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          SqlitePersistence.layerMemory,
+          Settings.ServerSettingsService.layerTest(),
+          ProviderInstallationGate.layer,
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner((command) => {
+            installed.push(command);
+            return { stdout: "updated" };
+          }),
+        ),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "cancelling via a sibling instance clears state on all siblings without resurrecting old failures",
+  () => {
+    const CODEX_WORK_INSTANCE_ID = ProviderInstanceId.make("codex_work");
+    const priorFailedState: ServerProviderUpdateState = {
+      status: "failed",
+      startedAt: "2026-04-09T00:00:00.000Z",
+      finishedAt: "2026-04-09T00:01:00.000Z",
+      message: "Previous failure that should not return.",
+      output: null,
+    };
+    return Effect.gen(function* () {
+      const waiting = yield* Deferred.make<void>();
+      const { registry } = yield* makeRegistry([
+        { ...baseProvider, instanceId: CODEX_INSTANCE_ID, updateState: priorFailedState },
+        { ...baseProvider, instanceId: CODEX_WORK_INSTANCE_ID },
+      ]);
+      const updater = yield* makeTestRunner({
+        ...registry,
+        setProviderMaintenanceActionState: (input) =>
+          registry
+            .setProviderMaintenanceActionState(input)
+            .pipe(
+              Effect.tap(() =>
+                input.state?.canCancel === true
+                  ? Deferred.succeed(waiting, undefined).pipe(Effect.asVoid)
+                  : Effect.void,
+              ),
+            ),
+      });
+      const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+      const workStarted = yield* Deferred.make<void>();
+      const releaseWork = yield* Deferred.make<void>();
+      const activeWork = yield* gate
+        .execute(
+          CODEX_INSTANCE_ID,
+          Deferred.succeed(workStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseWork)),
+          ),
+        )
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(workStarted);
+
+      const updateFiber = yield* updater
+        .updateProvider({ provider: CODEX_DRIVER, instanceId: CODEX_INSTANCE_ID })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(waiting);
+
+      const cancelled = yield* updater.cancelProviderUpdate({
+        provider: CODEX_DRIVER,
+        instanceId: CODEX_WORK_INSTANCE_ID,
+      });
+      assert.strictEqual(cancelled.cancelled, true);
+      assert.deepStrictEqual(
+        cancelled.providers.map((provider) => provider.updateState),
+        [undefined, undefined],
+      );
+
+      const updateResult = yield* Fiber.join(updateFiber);
+      assert.strictEqual(updateResult.cancelled, true);
+      assert.deepStrictEqual(
+        updateResult.providers.map((provider) => provider.updateState),
+        [undefined, undefined],
+      );
+      yield* Deferred.succeed(releaseWork, undefined);
+      yield* Fiber.join(activeWork);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ProviderInstallationGate.layer,
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner(() => ({ stdout: "updated" })),
+        ),
+      ),
+    );
+  },
+);
+
+it.effect("clears canCancel before prepareUpdate and refuses late cancel while preparing", () =>
+  Effect.gen(function* () {
+    const prepareEntered = yield* Deferred.make<void>();
+    const releasePrepare = yield* Deferred.make<void>();
+    let stateDuringPrepare: ServerProviderUpdateState | undefined;
+    const { registry } = yield* makeRegistry(baseProvider, {
+      installedVersionAfterUpdate: "1.0.0",
+    });
+    const updater = yield* makeTestRunner({
+      ...registry,
+      prepareUpdate: Effect.fn("providerMaintenanceRunner.test.prepareUpdate")(function* () {
+        stateDuringPrepare = (yield* registry.getProviders)[0]?.updateState;
+        yield* Deferred.succeed(prepareEntered, undefined);
+        yield* Deferred.await(releasePrepare);
+      }),
+    });
+    const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+    const workStarted = yield* Deferred.make<void>();
+    const releaseWork = yield* Deferred.make<void>();
+    const activeWork = yield* gate
+      .execute(
+        CODEX_INSTANCE_ID,
+        Deferred.succeed(workStarted, undefined).pipe(Effect.andThen(Deferred.await(releaseWork))),
+      )
+      .pipe(Effect.forkScoped);
+    yield* Deferred.await(workStarted);
+
+    const updateFiber = yield* updater.updateProvider(CODEX_DRIVER).pipe(Effect.forkScoped);
+    yield* Deferred.succeed(releaseWork, undefined);
+    yield* Fiber.join(activeWork);
+    yield* Deferred.await(prepareEntered);
+
+    assert.strictEqual(stateDuringPrepare?.status, "running");
+    assert.strictEqual(stateDuringPrepare?.canCancel, undefined);
+    assert.strictEqual(stateDuringPrepare?.waitReason, undefined);
+    assert.strictEqual(stateDuringPrepare?.message, "Preparing update");
+
+    const attempt = yield* updater.cancelProviderUpdate({ provider: CODEX_DRIVER });
+    assert.strictEqual(attempt.cancelled, false);
+    assert.strictEqual(attempt.providers[0]?.updateState?.canCancel, undefined);
+
+    yield* Deferred.succeed(releasePrepare, undefined);
+    const finished = yield* Fiber.join(updateFiber);
+    assert.strictEqual(finished.providers[0]?.updateState?.status, "succeeded");
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        ProviderInstallationGate.layer,
+        layerNonWindowsPlatform,
+        layerLatestVersionHttpClient("1.0.0"),
+        layerMockSpawner(() => ({ stdout: "updated" })),
+      ),
+    ),
+  ),
+);
+
+it.effect("runs the installer when a newer release lands during the drain", () => {
+  const calls: Array<string> = [];
+  let registryLatest = "2.1.310";
+  return Effect.gen(function* () {
+    const waitingForDrain = yield* Deferred.make<void>();
+    const { registry, providersRef } = yield* makeRegistry({
+      ...baseProvider,
+      version: "2.1.309",
+      versionAdvisory: {
+        status: "behind_latest",
+        currentVersion: "2.1.309",
+        latestVersion: "2.1.310",
+        updateCommand: "npm install -g @openai/codex@latest",
+        canUpdate: true,
+        checkedAt: "2026-04-10T00:00:00.000Z",
+        message: "Update available.",
+      },
+    });
+    let refreshCount = 0;
+    const updater = yield* makeTestRunner({
+      ...registry,
+      // The CLI reaches 2.1.310 during the drain, but 2.1.311 is out by then.
+      refreshInstance: (instanceId) => {
+        refreshCount += 1;
+        const nextVersion = refreshCount === 1 ? "2.1.309" : "2.1.310";
+        return Ref.updateAndGet(providersRef, (providers) =>
+          providers.map((provider) =>
+            provider.instanceId === instanceId
+              ? {
+                  ...provider,
+                  version: nextVersion,
+                  checkedAt: `2026-04-10T00:00:0${refreshCount}.000Z`,
+                }
+              : provider,
+          ),
+        );
+      },
+      setProviderMaintenanceActionState: (input) =>
+        registry
+          .setProviderMaintenanceActionState(input)
+          .pipe(
+            Effect.tap(() =>
+              input.state?.canCancel === true
+                ? Deferred.succeed(waitingForDrain, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+            ),
+          ),
+    });
+    const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+    const workStarted = yield* Deferred.make<void>();
+    const releaseWork = yield* Deferred.make<void>();
+    const work = yield* gate
+      .execute(
+        CODEX_INSTANCE_ID,
+        Deferred.succeed(workStarted, undefined).pipe(Effect.andThen(Deferred.await(releaseWork))),
+      )
+      .pipe(Effect.forkScoped);
+    yield* Deferred.await(workStarted);
+
+    const update = yield* updater.updateProvider(CODEX_DRIVER).pipe(Effect.forkScoped);
+    yield* Deferred.await(waitingForDrain);
+    registryLatest = "2.1.311";
+    yield* Deferred.succeed(releaseWork, undefined);
+    yield* Fiber.join(work);
+    yield* Fiber.join(update);
+    assert.strictEqual(calls.length, 1);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        ProviderInstallationGate.layer,
+        layerNonWindowsPlatform,
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response(JSON.stringify({ version: registryLatest }), {
+                  status: 200,
+                  headers: { "content-type": "application/json" },
+                }),
+              ),
+            ),
+          ),
+        ),
+        layerMockSpawner((command, args) => {
+          calls.push([command, ...args].join(" "));
+          return { stdout: "updated" };
+        }),
+      ),
+    ),
+  );
+});

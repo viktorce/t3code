@@ -1,8 +1,18 @@
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import type { MessageResolver } from "../i18n/messages";
+import { AsyncResult } from "effect/reactivity";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+} from "@t3tools/contracts";
 
 import {
   canOneClickUpdateProviderCandidate,
+  getProviderUpdateRunOutcome,
+  getProviderUpdateRunToastView,
   getProviderUpdateSidebarPillView,
   isProviderUpdateCandidate,
   isProviderSettingsUpdateCandidate,
@@ -173,4 +183,76 @@ it("does not offer incompatible latest versions and restores suggestions after p
     expect(isProviderUpdateCandidate(snapshot)).toBe(expected);
     expect(isProviderSettingsUpdateCandidate(snapshot)).toBe(expected);
   }
+});
+
+it("surfaces waiting drain reason and cancel targets in sidebar pill only while cancellable", () => {
+  const waiting = provider({
+    driver: driver("codex"),
+    updateState: {
+      status: "running",
+      startedAt: checkedAt,
+      finishedAt: null,
+      message: "Waiting for a background server to stop.",
+      output: null,
+      canCancel: true,
+      waitReason: "listening_server",
+    },
+  });
+  const waitingView = getProviderUpdateSidebarPillView([waiting]);
+  expect(waitingView).toMatchObject({
+    tone: "loading",
+    title: "Updating Codex",
+    detail: "Waiting for a background server to stop.",
+    description: "Codex: Waiting for a background server to stop.",
+    cancelTargets: [{ driver: "codex", instanceId: "codex", providerName: "Codex" }],
+  });
+
+  // Translates waitReason through the caller's message resolver instead of raw English message.
+  const customResolve = ((message: Parameters<MessageResolver>[0]) =>
+    message == null
+      ? message
+      : message === "Waiting for a background server to stop."
+        ? "[localized] background server"
+        : mSource(message)) as MessageResolver;
+  const translatedView = getProviderUpdateSidebarPillView([waiting], undefined, customResolve);
+  expect(translatedView?.detail).toBe("[localized] background server");
+  expect(translatedView?.description).toBe("Codex: [localized] background server");
+
+  const installing = provider({
+    driver: driver("codex"),
+    updateState: {
+      status: "running",
+      startedAt: checkedAt,
+      finishedAt: null,
+      message: "Running npm install -g @openai/codex@latest",
+      output: null,
+    },
+  });
+  const installingView = getProviderUpdateSidebarPillView([installing]);
+  expect(installingView?.detail).toBeUndefined();
+  expect(installingView?.cancelTargets).toBeUndefined();
+
+  // A non-waiting active instance of the same driver must not hide a waiting sibling installation.
+  const waitingOtherInstall = provider({
+    driver: driver("codex"),
+    instanceId: instanceId("codex-path"),
+    updateState: waiting.updateState,
+  });
+  const mixedDriverView = getProviderUpdateSidebarPillView([installing, waitingOtherInstall]);
+  expect(mixedDriverView).toMatchObject({
+    detail: "Waiting for a background server to stop.",
+    cancelTargets: [{ driver: "codex", instanceId: "codex-path", providerName: "Codex" }],
+  });
+});
+
+it("treats cancelled provider update runs as non-failures", () => {
+  const cancelledRun = {
+    environmentId: EnvironmentId.make("env-local"),
+    machineLabel: "Local",
+    driver: driver("codex"),
+    instanceId: instanceId("codex"),
+    result: AsyncResult.success({ providers: [], cancelled: true }),
+  };
+  expect(getProviderUpdateRunOutcome(cancelledRun)).toEqual({ status: "cancelled" });
+  expect(getProviderUpdateRunToastView([cancelledRun])).toBeNull();
 });

@@ -1,6 +1,8 @@
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as KeepAwake from "../background/KeepAwake.ts";
@@ -11,6 +13,8 @@ import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 
 const DAY_MS = 86_400_000;
+// Auto-updates must not hold the installation gate indefinitely when a session is busy or pinned.
+const AUTO_UPDATE_DRAIN_TIMEOUT = Duration.seconds(5);
 
 /** Per installation: its latest release, when it may next be installed, and attempts so far. */
 export type SeenReleases = Map<string, { version: string; installAt: number; attempts: number }>;
@@ -38,6 +42,7 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const runner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
   const now = yield* Clock.currentTimeMillis;
+  const skippedInstallations = new Set<string>();
   for (const { instanceId } of yield* registry.refresh()) {
     // Re-read: an update's result lands on every instance sharing its installation.
     const next = (yield* registry.getProviders).find((p) => p.instanceId === instanceId);
@@ -60,6 +65,7 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
       seen.delete(installation);
       continue;
     }
+    if (skippedInstallations.has(installation)) continue;
     // Compatibility ranges are open-ended, so a release must stay the latest for a day before it
     // is installed: one pulled or marked broken in that time never is. Whenever the latest release
     // changes, or comes back, its day starts again. A failed install is retried once, a day later.
@@ -71,10 +77,11 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
     if (now < release.installAt || release.attempts >= 2) continue;
     if (!(yield* isEligible)) return;
     const finishedAt = next.updateState?.finishedAt;
-    yield* runner
+    const outcome = yield* runner
       .updateProvider({
         provider: next.driver,
         instanceId,
+        drainTimeout: AUTO_UPDATE_DRAIN_TIMEOUT,
         // Only the release that waited out its day. An installer that names no version before
         // installing is trusted with the one checked here.
         canStart: (version) =>
@@ -82,7 +89,11 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
             ? isEligible
             : Effect.succeed(false),
       })
-      .pipe(Effect.ignore);
+      .pipe(Effect.option);
+    if (Option.isSome(outcome) && outcome.value.cancelled === true) {
+      skippedInstallations.add(installation);
+      continue;
+    }
     // A dropped update puts back the state it replaced, so only a finished attempt counts.
     const after = (yield* registry.getProviders).find((p) => p.instanceId === instanceId);
     if (after?.updateState?.finishedAt !== finishedAt) {

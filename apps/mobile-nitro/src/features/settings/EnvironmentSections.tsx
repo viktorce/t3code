@@ -18,12 +18,16 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
+import {
+  managedUpdatesDenial,
+  providerUpdateWaitMessage,
+} from "@t3tools/client-runtime/contract-labels";
 import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
 import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
+  isProviderUpdateCancellable,
   type EnvironmentId,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -393,6 +397,10 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
     ReadonlySet<ServerProvider["instanceId"]>
   >(() => new Set());
   const updatingProvidersRef = useRef(new Set<ServerProvider["instanceId"]>());
+  const [cancellingProviders, setCancellingProviders] = useState<
+    ReadonlySet<ServerProvider["instanceId"]>
+  >(() => new Set());
+  const cancellingProvidersRef = useRef(new Set<ServerProvider["instanceId"]>());
   const [error, setError] = useState<string | null>(null);
   if (config === null) return null;
   const providerBusy = config.providers.some(
@@ -432,6 +440,30 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
       setError(failureText(result, mNow));
     });
   };
+  const runCancelProviderUpdate = (provider: ServerProvider) => {
+    const instanceId = provider.instanceId;
+    if (
+      cancellingProvidersRef.current.has(instanceId) ||
+      !canManage ||
+      !isProviderUpdateCancellable(provider.updateState)
+    )
+      return;
+    cancellingProvidersRef.current.add(instanceId);
+    setCancellingProviders((previous) => new Set(previous).add(instanceId));
+    setError(null);
+    void runAtomCommand(appAtomRegistry, serverEnvironment.cancelProviderUpdate, {
+      environmentId: props.environmentId,
+      input: { provider: provider.driver, instanceId },
+    }).then((result) => {
+      cancellingProvidersRef.current.delete(instanceId);
+      setCancellingProviders((previous) => {
+        const next = new Set(previous);
+        next.delete(instanceId);
+        return next;
+      });
+      setError(failureText(result, mNow));
+    });
+  };
 
   return (
     <GroupedSection title={m(msg("Providers"))}>
@@ -463,7 +495,8 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
                     : m(msg`${{ version: installed }} · Latest ${{ latest }}`),
                   update === undefined || update.status === "idle"
                     ? undefined
-                    : (update.message ?? m(PROVIDER_UPDATE_LABELS[update.status])),
+                    : (providerUpdateWaitMessage(update, m) ??
+                      m(PROVIDER_UPDATE_LABELS[update.status])),
                   provider.compatibilityAdvisory?.message,
                   provider.unavailableReason ?? provider.message,
                   provider.versionAdvisory?.status === "behind_latest" &&
@@ -479,6 +512,15 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
                   busy={providerUpdating}
                   disabled={!canManage || refreshing || providerUpdating}
                   onPress={() => runProviderUpdate(provider)}
+                />
+              ) : null}
+              {isProviderUpdateCancellable(provider.updateState) ? (
+                <ActionRow
+                  icon="xmark.circle"
+                  title={m(msg`Cancel ${{ provider: name }} update`)}
+                  busy={cancellingProviders.has(provider.instanceId)}
+                  disabled={!canManage || cancellingProviders.has(provider.instanceId)}
+                  onPress={() => runCancelProviderUpdate(provider)}
                 />
               ) : null}
             </View>

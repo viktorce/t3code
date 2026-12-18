@@ -144,6 +144,10 @@
     ["variable"],
     " en el servidor."
   ],
+  "1efcd1efd8cfe636": "Esperando a que terminen los turnos activos.",
+  "2512a3137aa53992": "Esperando a que se detenga un servidor en segundo plano.",
+  "3e1ddf6ebe297fe8": "Esperando a que termine el trabajo en segundo plano del proveedor.",
+  "c3e801444a42bd15": "Esperando a que termine el trabajo en curso del proveedor.",
   "a279312cbf1d834e": "En espera en el hilo original",
   "ba8d5d38bac36bdf": "Enviado",
   "d9fb5f81e4193e31": "No enviado",
@@ -7953,6 +7957,16 @@
   "985e9f1dac7c604e": "Buscar proyectos",
   "c5411f9b4e5753a8": "Buscar proyectos...",
   "a39800db88f2d5c6": ["Ajustes del proyecto ", ["project"]],
+  "46289a87001ddc52": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Cancelar la actualización de proveedor en espera",
+        "other": "Cancelar las actualizaciones de proveedores en espera"
+      }
+    ]
+  ],
   "67869bdb794465ef": "Resultados de búsqueda de hilos",
   "234faf7d865dd9e7": "No se pudo buscar en los mensajes de los hilos",
   "783b07af89f80cc1": "No se encontraron hilos",
@@ -18373,6 +18387,8 @@
   "0fcc8a418b02afa2": "La solicitud de autenticación caducó.",
   "e466d65f3252de93": ["No se pudo actualizar ", ["provider"]],
   "f3d22b20bb1626fd": "No se pudo iniciar el comando de actualización del proveedor.",
+  "6a6ac0ce1e363ed5": ["No se pudo cancelar la actualización de ", ["provider"]],
+  "a4d7c2ce2b684752": "No se pudo cancelar la actualización del proveedor.",
   "bf8dc75bfb03ff52": "No se pudo actualizar la instancia del proveedor",
   "16cd2351d95d9dbc": "Este ajuste ya no existe en la versión de T3 Code que ejecuta este entorno.",
   "1e152e52e1854268": "Este entorno no admite este ajuste. Actualiza T3 Code en él.",
@@ -21690,6 +21706,7 @@
   "2aed9f73e41e16ca": ["descargando ", ["percent"], "%"],
   "fe1fbe68bd6d5208": "se reinicia después de los servidores",
   "e821adbeb7085e2f": "Más tarde",
+  "825f47bfebf80aae": ["Cancelar la actualización de ", ["provider"]],
   "d6a3ce01f1a7330f": "Esta app",
   "013b586a2034d312": "Reiniciar para actualizar",
   "bf51e139bf7b5f36": "No se pudo descargar la actualización",

@@ -7,11 +7,15 @@ import { useNavigation, type StaticScreenProps } from "@react-navigation/native"
 import {
   AuthProvidersManageScope,
   AuthOrchestrationReadScope,
+  isProviderUpdateCancellable,
   type EnvironmentId,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
+import {
+  managedUpdatesDenial,
+  providerUpdateWaitMessage,
+} from "@t3tools/client-runtime/contract-labels";
 import { sessionPermissionsUnavailableMessage } from "@t3tools/shared/authScopeOptions";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
@@ -75,6 +79,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
       .serverUpdateRequired === true;
   const updateServer = useAtomCommand(serverEnvironment.updateServer);
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider);
+  const cancelProviderUpdate = useAtomCommand(serverEnvironment.cancelProviderUpdate);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders);
   const [connectionExpanded, setConnectionExpanded] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
@@ -83,6 +88,10 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
     ReadonlySet<ServerProvider["instanceId"]>
   >(() => new Set());
   const updatingProvidersRef = useRef(new Set<ServerProvider["instanceId"]>());
+  const [cancellingProviders, setCancellingProviders] = useState<
+    ReadonlySet<ServerProvider["instanceId"]>
+  >(() => new Set());
+  const cancellingProvidersRef = useRef(new Set<ServerProvider["instanceId"]>());
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [releaseCheck, checkRelease] = useAtom(environmentReleaseCheckAtom(environmentId), {
@@ -198,6 +207,35 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
     }).then((result) => {
       updatingProvidersRef.current.delete(instanceId);
       setUpdatingProviders((previous) => {
+        const next = new Set(previous);
+        next.delete(instanceId);
+        return next;
+      });
+      reportFailure(result);
+    });
+  }
+
+  function requestCancelProviderUpdate(provider: ServerProvider) {
+    const instanceId = provider.instanceId;
+    if (
+      !connected ||
+      cancellingProvidersRef.current.has(instanceId) ||
+      !readEnvironmentScope(environmentId, AuthProvidersManageScope) ||
+      !isProviderUpdateCancellable(provider.updateState)
+    )
+      return;
+    cancellingProvidersRef.current.add(instanceId);
+    setCancellingProviders((previous) => new Set(previous).add(instanceId));
+    setError(null);
+    void settlePromise(async () => {
+      const result = await cancelProviderUpdate({
+        environmentId,
+        input: { provider: provider.driver, instanceId },
+      });
+      if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
+    }).then((result) => {
+      cancellingProvidersRef.current.delete(instanceId);
+      setCancellingProviders((previous) => {
         const next = new Set(previous);
         next.delete(instanceId);
         return next;
@@ -416,7 +454,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                                   : "text-sm text-foreground-muted"
                               }
                             >
-                              {provider.updateState.message ??
+                              {providerUpdateWaitMessage(provider.updateState, messages) ??
                                 {
                                   queued: gt`Update queued`,
                                   running: gt`Update running`,
@@ -454,6 +492,19 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                             }
                             loading={updatingProviders.has(provider.instanceId)}
                             onPress={() => requestProviderUpdate(provider)}
+                          />
+                        ) : null}
+                        {isProviderUpdateCancellable(provider.updateState) ? (
+                          <SettingsActionRow
+                            icon="xmark.circle"
+                            label={gt`Cancel ${{ provider: provider.displayName ?? provider.driver }} update`}
+                            disabled={
+                              !connected ||
+                              cancellingProviders.has(provider.instanceId) ||
+                              !canManageProviders
+                            }
+                            loading={cancellingProviders.has(provider.instanceId)}
+                            onPress={() => requestCancelProviderUpdate(provider)}
                           />
                         ) : null}
                       </View>
