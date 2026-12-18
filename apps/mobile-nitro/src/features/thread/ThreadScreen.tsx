@@ -143,7 +143,12 @@ import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { ThreadTerminalScreen } from "../terminal/ThreadTerminalScreen.tsx";
 import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
 import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
-import { Composer, insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
+import {
+  Composer,
+  insertComposerCitation,
+  startComposerReply,
+  useComposerQuoteLocked,
+} from "./Composer.tsx";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
@@ -1968,6 +1973,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       workspaceRoot: cwd,
       canQuote,
       onQuote: (citation) => insertComposerCitation(threadRef, citation),
+      onReply: (response) => startComposerReply(threadRef, response),
       copyWorkRow: (request, onCopied) => {
         let coordinator = workRowCopyRef.current;
         if (coordinator === null) {

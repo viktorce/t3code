@@ -10,6 +10,7 @@ import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
+  deriveResponseSubagents,
   type SubagentThreadTarget,
   subagentThreadTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
@@ -53,6 +54,7 @@ import {
   MessageId,
   type OrchestrationMessageContext,
   type OrchestrationV2ProjectedTurnItem,
+  type ResponseContextRecord,
   type ReviewCommentContextRecord,
   type RunId,
   type ScopedThreadRef,
@@ -61,11 +63,14 @@ import {
 import {
   assistantCitationLabel,
   assistantCitationsToPlainText,
+  captureAssistantTextOpening,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
 import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
+  responseContextRecord,
+  splitLeadingReply,
 } from "@t3tools/shared/composerContextReferences";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
@@ -138,6 +143,7 @@ export interface TimelineActions {
   readonly workspaceRoot: string | null;
   readonly canQuote: boolean;
   readonly onQuote: (citation: AssistantCitation) => void;
+  readonly onReply: (response: ResponseContextRecord) => void;
   readonly copyWorkRow: (
     request: Omit<WorkRowCopyRequest, "fetchTurnItem">,
     onCopied?: (rowId: string) => void,
@@ -729,10 +735,11 @@ const UserMessage = memo(function UserMessage(props: {
       ? message.projectedItem.item.modelSwitch
       : undefined;
   const presentation = resolveUserMessagePresentation(message);
-  const body = splitUserMessageFileQuotes(
+  const sent = splitLeadingReply(
     withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
     message.context?.records,
   );
+  const body = splitUserMessageFileQuotes(sent.text, message.context?.records);
   const citations = collectAssistantCitations(body.text);
   // Context chips, such as review comments, read as their labels.
   const withoutRefs = replaceComposerContextReferences(
@@ -763,8 +770,10 @@ const UserMessage = memo(function UserMessage(props: {
         attachments.filter((attachment) => !(standaloneMedia && isMediaAttachment(attachment)));
   const recordings = props.entry.pendingRecordings ?? [];
   const hasAttachments = recordings.length > 0 || bubbleAttachments.length > 0;
+  // A reply header needs the bubble chrome it sits in.
   const voiceOnly =
     standaloneMedia &&
+    sent.replyTo === undefined &&
     !props.entry.pendingFileLabel &&
     !body.text.trim() &&
     body.quotes.length === 0 &&
@@ -809,12 +818,29 @@ const UserMessage = memo(function UserMessage(props: {
           />
         ))}
         {fileCards === null &&
-        (text.length > 0 || hasAttachments || citations.length > 0 || body.quotes.length > 0) ? (
+        (text.length > 0 ||
+          hasAttachments ||
+          citations.length > 0 ||
+          sent.replyTo !== undefined ||
+          body.quotes.length > 0) ? (
           <View
             layout={voiceOnly ? { gap: 8 } : USER_BUBBLE_LAYOUT}
             style={voiceOnly ? undefined : styles.userBubble}
           >
             {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
+            {sent.replyTo ? (
+              <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Icon name="arrowshape.turn.up.left" size={11} color={theme.userBubbleForeground} />
+                <Text
+                  fontSize={12}
+                  color={theme.userBubbleForeground}
+                  numberOfLines={2}
+                  layout={FLEX_SHRINK}
+                >
+                  {assistantCitationLabel(sent.replyTo.citation)}
+                </Text>
+              </View>
+            ) : null}
             {props.entry.pendingFileLabel ? (
               <Text
                 layout={{ width: Math.min(FILE_CARD_WIDTH, mediaWidth - 28) }}
@@ -877,7 +903,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   readonly showMeta: boolean;
 }) {
   const theme = useTheme();
-  const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
+  const { threadRef, workspaceRoot, canQuote, onQuote, onReply } = useActions();
   const { message } = props.entry;
   const embedWidth = useTimelineEmbedWidth();
   const views = useState(() => new Map<string, NativeView>())[0];
@@ -945,6 +971,33 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           ) : null}
           {message.projectedItem ? (
             <ForkButton threadRef={threadRef} projectedItem={message.projectedItem} />
+          ) : null}
+          {canQuote && hasText && message.projectedItem ? (
+            <Pressable
+              onPress={() => {
+                const opening = captureAssistantTextOpening(message.text);
+                const replyItemId = message.projectedItem?.sourceItemId;
+                if (!opening || replyItemId === undefined) return;
+                onReply(
+                  responseContextRecord({
+                    citation: { version: 1, ...threadRef, messageId: message.id, ...opening },
+                    itemId: replyItemId,
+                    subagents: deriveResponseSubagents(
+                      appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))
+                        ?.projection,
+                      threadRef.environmentId,
+                      replyItemId,
+                      (ref) =>
+                        appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(ref))
+                          ?.title,
+                    ),
+                  }),
+                );
+              }}
+              layout={COPY_LAYOUT_30}
+            >
+              <Icon name="arrowshape.turn.up.left" size={13} color={theme.iconSubtle} />
+            </Pressable>
           ) : null}
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
             {formatMessageTime(message.updatedAt)}

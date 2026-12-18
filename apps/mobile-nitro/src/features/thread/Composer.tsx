@@ -33,9 +33,11 @@ import {
   type OrchestrationMessageContext,
   type OrchestrationV2PromptSuggestion,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  type ResponseContextRecord,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
+  assistantCitationLabel,
   collectAssistantCitations,
   serializeAssistantCitation,
   withAssistantCitationComment,
@@ -44,6 +46,7 @@ import {
   collectComposerContextReferences,
   isInsideMarkdownCode,
   restoreAttachmentOnlyBootstrapPrompt,
+  withLeadingReply,
 } from "@t3tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
@@ -115,15 +118,19 @@ import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
   clearComposerDraft,
   composerDraftContext,
+  finishComposerDraftReply,
   freshSessionAtom,
   queuedEditDraftKey,
   readComposerDraft,
   restoreComposerDraft,
+  restoreComposerDraftReply,
   sentOverSuggestionAtom,
+  setComposerDraftReplyTo,
   setComposerDraftText,
   setFreshSessionPending,
   setKeepFullHistory,
   setSentOverSuggestion,
+  useComposerDraftReplyTo,
   useComposerDraftsReady,
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
@@ -138,6 +145,7 @@ import {
   composerDraftKey,
   endQueuedRunEdit,
   isCurrentQueuedRunEdit,
+  isEditingQueuedRun,
   removeQueuedRunEditAttachment,
   saveQueuedRunEdit,
   type ThreadRunControls,
@@ -522,6 +530,7 @@ const draftLoaders = new Map<
   }
 >();
 const citationInserters = new Map<string, (citation: AssistantCitation) => void>();
+const composerFocusers = new Map<string, () => void>();
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
@@ -565,6 +574,14 @@ export function insertComposerCitation(ref: ScopedThreadRef, citation: Assistant
   const prefix = current.length > 0 && !/\s$/.test(current) ? " " : "";
   const next = `${current}${prefix}${serializeAssistantCitation(citation)} `;
   if (assistantCitationDraftWithinLimit(next)) setComposerDraftText(key, next);
+}
+
+/** Sets the response the thread's next message replies to and focuses its composer. */
+export function startComposerReply(ref: ScopedThreadRef, replyTo: ResponseContextRecord): void {
+  // A queued edit hides the reply bar and saves without it, so the pending reply waits.
+  if (isEditingQueuedRun(ref)) return;
+  setComposerDraftReplyTo(draftKeyOf(ref), replyTo);
+  composerFocusers.get(draftKeyOf(ref))?.();
 }
 
 /** The thread's glass composer: a growing multi-line draft, dictation and send. */
@@ -799,6 +816,7 @@ export const Composer = memo(function Composer(props: {
   }, [draftKey]);
   const environmentId = props.threadRef.environmentId;
   const freshSession = useAtomValue(freshSessionAtom(composerKey));
+  const replyTo = useComposerDraftReplyTo(composerKey);
   const sentOverSuggestionRunId = useAtomValue(sentOverSuggestionAtom(composerKey));
   const connected = useAtomValue(
     environmentPresentations.presentationAtom(environmentId),
@@ -1019,7 +1037,8 @@ export const Composer = memo(function Composer(props: {
   // Local commands never queue or steer.
   const draftRunsLocally = composerRunsDraftLocally({
     text: draft,
-    holdsOnlyText: attachments.length === 0,
+    holdsNoAttachedContext: attachments.length === 0,
+    replyPending: replyTo !== undefined,
     sideChat: props.run !== undefined && props.onSend === undefined && !redirectsApproval,
     usageLimits: local.offersUsageLimits,
     codexFeedback: local.codexFeedback && !redirectsApproval,
@@ -1040,7 +1059,12 @@ export const Composer = memo(function Composer(props: {
   const onStop = props.run?.controls.interruptibleRunId != null ? props.run.onStop : null;
   const showStop = empty && onStop !== null && queuedEdit === null && !dictating;
   const showResume =
-    empty && !showStop && !workspaceBlocked && queuedEdit === null && controls?.canResume === true;
+    empty &&
+    !showStop &&
+    !workspaceBlocked &&
+    queuedEdit === null &&
+    replyTo === undefined &&
+    controls?.canResume === true;
   const compaction = useCompactBeforeSend(props.threadRef, composerKey, {
     enabled:
       props.run !== undefined &&
@@ -1063,6 +1087,8 @@ export const Composer = memo(function Composer(props: {
     const typed = draftRef.current;
     const text = trimMessageText(typed);
     const records = composerDraftContext(draftKey, text);
+    const reply = queuedEdit === null ? readComposerDraft(composerKey).replyTo : undefined;
+    const outgoing = withLeadingReply(text, records, reply);
     const sendingReviewCommentIds = new Set(
       appAtomRegistry
         .get(pendingReviewCommentsAtom(props.threadRef))
@@ -1082,7 +1108,12 @@ export const Composer = memo(function Composer(props: {
       );
       return;
     }
-    if (local.offersUsageLimits && sending.length === 0 && isUsageLimitsCommand(text)) {
+    if (
+      local.offersUsageLimits &&
+      sending.length === 0 &&
+      reply === undefined &&
+      isUsageLimitsCommand(text)
+    ) {
       clearDraft();
       setUsageOpenedAt(Date.now());
       return;
@@ -1090,7 +1121,7 @@ export const Composer = memo(function Composer(props: {
     if (
       local.handlesFork &&
       sending.length === 0 &&
-      records.length === 0 &&
+      outgoing.records.length === 0 &&
       isForkComposerCommand(text)
     ) {
       if (!local.forkLatest) {
@@ -1102,7 +1133,8 @@ export const Composer = memo(function Composer(props: {
           !navigation.isFocused() ||
           shownDraftKey.current !== draftKey ||
           trimMessageText(draftRef.current) !== text ||
-          !attachmentsCurrent()
+          !attachmentsCurrent() ||
+          readComposerDraft(composerKey).replyTo !== undefined
         )
           return false;
         clearDraft();
@@ -1119,7 +1151,7 @@ export const Composer = memo(function Composer(props: {
       if (
         sideChat.prompt === "" &&
         sending.length === 0 &&
-        records.length === 0 &&
+        outgoing.records.length === 0 &&
         sendingReviewCommentIds.size === 0
       ) {
         void showAlert("Ask a side question", "Type the question after /side, then send it.");
@@ -1130,7 +1162,7 @@ export const Composer = memo(function Composer(props: {
       threadCommand &&
       local.offersFreshSession &&
       sending.length === 0 &&
-      records.length === 0 &&
+      outgoing.records.length === 0 &&
       isClearComposerCommand(text)
     ) {
       setFreshSessionPending(composerKey, true);
@@ -1184,22 +1216,26 @@ export const Composer = memo(function Composer(props: {
       }
       setError(failure);
       restoreDraft(text, records);
+      if (reply) restoreComposerDraftReply(composerKey, reply);
       restoreDraftAttachments(draftKey, environmentId, sending);
     };
     const context: OrchestrationMessageContext | undefined =
-      records.length > 0 ? { version: 1, records } : undefined;
+      outgoing.records.length > 0 ? { version: 1, records: outgoing.records } : undefined;
     if (props.onSend) {
       // The text stays until the receiver leaves this screen; the thread's composer reads the
       // stored draft, so only that clears. Held until it answers, so a running upload finishes.
       clearComposerDraft(draftKey);
+      if (reply) finishComposerDraftReply(composerKey, reply);
       setHandingOff(true);
-      const failure = await props.onSend(text, sending, context).catch((error: unknown) => {
-        // A failed save may follow the chat's queueing, so the text is not restored as a draft.
-        setHandingOff(false);
-        release();
-        setError(error instanceof Error ? error.message : String(error));
-        return undefined;
-      });
+      const failure = await props
+        .onSend(outgoing.text, sending, context)
+        .catch((error: unknown) => {
+          // A failed save may follow the chat's queueing, so the text is not restored as a draft.
+          setHandingOff(false);
+          release();
+          setError(error instanceof Error ? error.message : String(error));
+          return undefined;
+        });
       if (failure === undefined) return;
       if (failure === null) {
         release();
@@ -1211,14 +1247,17 @@ export const Composer = memo(function Composer(props: {
     }
     // A composer reopened during the upload, or text shared to this thread, may have saved a newer draft.
     if (readComposerDraft(draftKey).text === typed) clearDraft();
+    // Off the draft while in flight, so another send can't carry it twice.
+    if (reply) finishComposerDraftReply(composerKey, reply);
     editor.current?.blur();
     if (sideChat) {
+      const sideOutgoing = withLeadingReply(sideChat.prompt, records, reply);
       const reviewComments = takeReviewComments(
         props.threadRef,
-        sideChat.prompt,
+        sideOutgoing.text,
         sendingReviewCommentIds,
       );
-      const sideRecords = [...records, ...(reviewComments.context?.records ?? [])];
+      const sideRecords = [...sideOutgoing.records, ...(reviewComments.context?.records ?? [])];
       const started = await startSideChat({
         source: props.threadRef,
         prompt: restoreAttachmentOnlyBootstrapPrompt(reviewComments.text, references.length > 0),
@@ -1246,19 +1285,25 @@ export const Composer = memo(function Composer(props: {
       // Feedback answered the request with the text alone, so the attachments stay for later.
       if (declined === "responded") {
         release();
+        if (reply) restoreComposerDraftReply(composerKey, reply);
         restoreDraftAttachments(draftKey, environmentId, sending);
         return;
       }
       if (!declined) {
         release();
         restoreDraft(text, records);
+        if (reply) restoreComposerDraftReply(composerKey, reply);
         restoreDraftAttachments(draftKey, environmentId, sending);
         return;
       }
     }
     // Review comments ride on a send to the thread, after its text, like apps/mobile's draft chips.
-    const reviewComments = takeReviewComments(props.threadRef, text, sendingReviewCommentIds);
-    const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
+    const reviewComments = takeReviewComments(
+      props.threadRef,
+      outgoing.text,
+      sendingReviewCommentIds,
+    );
+    const mergedRecords = [...outgoing.records, ...(reviewComments.context?.records ?? [])];
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = freshSession && local.offersFreshSession && approvals.length === 0;
     // A fresh session drops what a compaction would summarize; a picked follow-up mode sends as is.
@@ -1609,9 +1654,11 @@ export const Composer = memo(function Composer(props: {
         if (view === null) return;
         draftLoaders.set(composerKey, { replace: replaceDraft, selection, editor });
         citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
+        composerFocusers.set(composerKey, () => editor.current?.focus());
         return () => {
           draftLoaders.delete(composerKey);
           citationInserters.delete(composerKey);
+          composerFocusers.delete(composerKey);
         };
       }}
       layout={outerLayout}
@@ -1708,6 +1755,24 @@ export const Composer = memo(function Composer(props: {
             ),
           )}
           onDismiss={() => setFreshSessionPending(composerKey, false)}
+        />
+      ) : null}
+      {replyTo !== undefined && queuedEdit === null ? (
+        <ComposerNotice
+          icon="arrowshape.turn.up.left"
+          text={
+            replyTo.subagents?.length
+              ? m(
+                  msg`Replying to ${{ titles: replyTo.subagents.map((subagent) => subagent.title).join(", ") }}`,
+                )
+              : m(
+                  msg({
+                    context: "banner title; the message being replied to follows",
+                  })`Replying to`,
+                )
+          }
+          detail={assistantCitationLabel(replyTo.citation)}
+          onDismiss={uploading ? undefined : () => setComposerDraftReplyTo(composerKey, undefined)}
         />
       ) : null}
       {usageOpenedAt === null ? null : (

@@ -6,6 +6,7 @@ import {
   ModelSelection,
   OrchestrationMessageContext,
   ProjectId,
+  ResponseContextRecord,
   type RunId,
   RuntimeMode,
   ThreadId,
@@ -56,6 +57,7 @@ export interface ComposerDraft {
   readonly newChatPicks?: typeof NewChatPicks.Type;
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
+  readonly replyTo?: ResponseContextRecord;
 }
 
 const EMPTY_DRAFT: ComposerDraft = { text: "", records: [] };
@@ -68,7 +70,8 @@ export function queuedEditDraftKey(threadKey: string, runId: string): string {
 }
 
 const isEmptyDraft = (draft: ComposerDraft | undefined) =>
-  draft === undefined || (draft.text.trim() === "" && draft.records.length === 0);
+  draft === undefined ||
+  (draft.text.trim() === "" && draft.records.length === 0 && draft.replyTo === undefined);
 
 const DraftsDocument = Schema.Struct({
   version: Schema.Literal(1),
@@ -79,6 +82,7 @@ const DraftsDocument = Schema.Struct({
       context: Schema.optional(OrchestrationMessageContext),
       newChat: Schema.optionalKey(NewChat),
       newChatPicks: Schema.optionalKey(NewChatPicks),
+      replyTo: Schema.optional(ResponseContextRecord),
     }),
   ),
 });
@@ -93,6 +97,8 @@ const state = Atom.make<{
 export const composerDraftsAtom = Atom.map(state, (value) => value.drafts);
 
 let loading: Promise<void> | undefined;
+// Edits made before the file was read, applied over what it holds once it is.
+let early: Array<readonly [string, (draft: ComposerDraft) => ComposerDraft]> | undefined = [];
 let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -110,18 +116,19 @@ function load() {
             records: draft.context?.records ?? [],
             ...(draft.newChat ? { newChat: draft.newChat, newChatFromCache: true } : {}),
             ...(draft.newChatPicks ? { newChatPicks: draft.newChatPicks } : {}),
+            ...(draft.replyTo ? { replyTo: draft.replyTo } : {}),
           };
         }
       }
-      // Edits made before the file was read win over what it holds.
-      const current = appAtomRegistry.get(state).drafts;
-      const drafts = { ...saved, ...current };
+      const edited = new Set(early?.map(([key]) => key));
+      for (const [key, transform] of early ?? []) saved[key] = transform(saved[key] ?? EMPTY_DRAFT);
+      early = undefined;
       // An edit of a queued message ends with the app, so the draft it left goes back to its
       // thread's composer when that is empty and is dropped otherwise.
       for (const [key, draft] of Object.entries(saved)) {
         const marker = key.indexOf(QUEUED_EDIT_MARKER);
-        if (marker === -1 || key in current) continue;
-        delete drafts[key];
+        if (marker === -1 || edited.has(key)) continue;
+        delete saved[key];
         const threadKey = key.slice(0, marker);
         // Attachment chips with no record are the queued message's own, which stay with it.
         const recordIds = new Set(draft.records.map((record) => record.contextId));
@@ -131,9 +138,9 @@ function load() {
             ? ""
             : reference.source,
         );
-        if (isEmptyDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
+        if (isEmptyDraft(saved[threadKey])) saved[threadKey] = { ...draft, text };
       }
-      appAtomRegistry.set(state, { drafts, ready: true });
+      appAtomRegistry.set(state, { drafts: saved, ready: true });
     });
   return loading;
 }
@@ -157,6 +164,7 @@ function save() {
                     ...(draft.records.length > 0
                       ? { context: { version: 1 as const, records: draft.records } }
                       : {}),
+                    ...(draft.replyTo ? { replyTo: draft.replyTo } : {}),
                   },
                 ] as const,
               ],
@@ -188,6 +196,7 @@ export function flushComposerDrafts(): Promise<void> {
 
 function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft) {
   void load();
+  early?.push([key, transform]);
   const current = appAtomRegistry.get(state);
   appAtomRegistry.set(state, {
     ...current,
@@ -222,7 +231,10 @@ export function setNewChatTarget(
 export function forgetNewChatTarget(key: string): void {
   const { newChat, newChatPicks } = readComposerDraft(key);
   if (newChat === undefined && newChatPicks === undefined) return;
-  update(key, ({ text, records }) => ({ text, records }));
+  update(
+    key,
+    ({ newChat: _newChat, newChatFromCache: _fromCache, newChatPicks: _picks, ...draft }) => draft,
+  );
 }
 
 export function setComposerDraftText(key: string, text: string): void {
@@ -258,6 +270,7 @@ export function composerDraftContext(
   return readComposerDraft(key).records.filter((record) => named.has(record.contextId));
 }
 
+/** Empties the text and records; a pending reply stays for the next message. */
 export function clearComposerDraft(key: string): void {
   const draft = readComposerDraft(key);
   if (draft.text === "" && draft.records.length === 0) return;
@@ -307,6 +320,27 @@ export function restoreComposerDraft(
       ),
     ],
   }));
+}
+
+export function setComposerDraftReplyTo(
+  key: string,
+  replyTo: ResponseContextRecord | undefined,
+): void {
+  update(key, ({ replyTo: _replyTo, ...draft }) => (replyTo ? { ...draft, replyTo } : draft));
+}
+
+export function useComposerDraftReplyTo(key: string) {
+  return useAtomValue(state, (value) => value.drafts[key]?.replyTo);
+}
+
+/** Takes the reply a send carries off the draft; one chosen while the send was set up stays. */
+export function finishComposerDraftReply(key: string, sent: ResponseContextRecord): void {
+  if (readComposerDraft(key).replyTo === sent) setComposerDraftReplyTo(key, undefined);
+}
+
+/** Puts back the reply a failed send carried, unless another was chosen since. */
+export function restoreComposerDraftReply(key: string, sent: ResponseContextRecord): void {
+  if (!readComposerDraft(key).replyTo) setComposerDraftReplyTo(key, sent);
 }
 
 const freshSessionFamily = Atom.family((_key: string) => Atom.make(false).pipe(Atom.keepAlive));

@@ -15,14 +15,17 @@ import {
   projectComposerContextForProvider,
 } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
+import { makeReplyFixture } from "../test-fixtures";
 import {
   composerContextEditorTokens,
   composerSkillLabels,
   composerContextSendBlockReason,
   composerMentionPath,
+  extractReplyFromMessage,
   referencedComposerContext,
   uploadedComposerContext,
   serializeComposerMessageForServer,
+  withReplyMessage,
 } from "./composerContext";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 
@@ -261,5 +264,41 @@ describe("host context compatibility", () => {
       `src/${"[long file]".repeat(500)}.ts`,
     );
     expect(composerContextSendBlockReason({ version: 1, records: [large] })).toBeNull();
+  });
+
+  it("builds a reply message once and extracts its leading reply with the records still referenced", () => {
+    const first = makeReplyFixture();
+    const second = makeReplyFixture("assistant-2", "Second answer");
+
+    const single = withReplyMessage(
+      "Follow up",
+      { version: 1, records: [terminal, annotation] },
+      first,
+    );
+    expect(single).toEqual({
+      text: `[First answer](t3-context://v1/response/${first.contextId}) Follow up`,
+      context: { version: 1, records: [first, terminal, annotation] },
+    });
+    expect(withReplyMessage(single.text, single.context, first)).toEqual(single);
+
+    const inlineSecond = withReplyMessage("More", undefined, second);
+    const sent = withReplyMessage(inlineSecond.text, inlineSecond.context, first);
+    expect(extractReplyFromMessage(sent.text, sent.context)).toEqual({
+      text: inlineSecond.text,
+      context: { version: 1, records: [second] },
+      replyTo: first,
+    });
+  });
+
+  it("keeps body indentation and a later chip of the same response when extracting a reply", () => {
+    const reply = makeReplyFixture();
+    const chip = withReplyMessage("", undefined, reply).text;
+    expect(
+      extractReplyFromMessage(`${chip}   indented ${chip} again`, { version: 1, records: [reply] }),
+    ).toEqual({
+      text: `  indented ${chip} again`,
+      context: { version: 1, records: [reply] },
+      replyTo: reply,
+    });
   });
 });

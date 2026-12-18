@@ -248,6 +248,11 @@ export function useQueuedRunEdit(ref: ThreadRef | null): QueuedRunEdit | null {
   return useAtomValue(ref === null ? NO_EDIT : editAtomFamily(threadKey(ref)));
 }
 
+/** Whether a queued message is open in the thread's composer, read once. */
+export function isEditingQueuedRun(ref: ThreadRef): boolean {
+  return queuedRunEdits.get(threadKey(ref)) !== null;
+}
+
 export function isCurrentQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit | null): boolean {
   return queuedRunEdits.get(threadKey(ref)) === edit;
 }
@@ -305,7 +310,9 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
     threadDraftEmpty:
       (recoveredText.trim() !== "" || attachments.length > 0) &&
       threadDraft.text.trim() === "" &&
-      readDraftAttachments(key).length === 0,
+      readDraftAttachments(key).length === 0 &&
+      // A pending reply is unsent work too, and the move would replace it.
+      threadDraft.replyTo === undefined,
   });
   if (exit !== "kept") {
     discardEditDraft(ref, edit.runId);

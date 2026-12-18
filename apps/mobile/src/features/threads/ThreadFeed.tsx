@@ -17,11 +17,19 @@ import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { Sheet } from "../../components/ui/Sheet";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListSection } from "../../components/ui/ListSection";
-import { collectMobileAssistantTextSelectors } from "../../lib/assistantCitationSelection";
+import {
+  captureMobileAssistantMessageOpening,
+  collectMobileAssistantTextSelectors,
+} from "../../lib/assistantCitationSelection";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
-import { ASSISTANT_CITATION_MAX_TEXT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
+import {
+  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
+  type AssistantCitation,
+  type ResponseContextRecord,
+} from "@t3tools/contracts";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
+import { CodeBlockReplyContext } from "../../native/HighlightedCodeBlock";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import {
@@ -114,6 +122,7 @@ import {
   parseComposerContextHref,
   collectComposerContextReferences,
   replaceComposerContextReferences,
+  responseContextRecord,
   formatComposerContextReference,
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
@@ -359,6 +368,7 @@ import {
   WORKSPACE_BASENAME_LOOKUP_LIMIT,
   workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
+import { deriveResponseSubagents } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   resolveThreadLink,
   useEnvironmentPreviewTunnelOff,
@@ -513,6 +523,7 @@ export interface ThreadFeedProps {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
+  readonly onReplyToResponse?: (response: ResponseContextRecord) => void;
   readonly onAttachPreviewFile?: AttachPreviewFile | undefined;
 }
 
@@ -1422,6 +1433,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly citationSource?: Pick<AssistantCitation, "threadId" | "messageId">;
   readonly onCopyThought?: () => void;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
+  readonly onReplyToResponse?: (response: ResponseContextRecord) => void;
   readonly markdownStyles: MarkdownStyleSet;
   readonly linkHandlers: MarkdownLinkHandlers;
   readonly reply?: MarkdownLinkReply | undefined;
@@ -1459,6 +1471,42 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
       ...selector,
     });
   };
+  // Built from primitives so it stays the same across row renders; code blocks read it through
+  // context, and a new handler would re-render every block the markdown view kept.
+  const onReplyToResponse = props.onReplyToResponse;
+  const replyThreadId = props.citationSource?.threadId;
+  const replyMessageId = props.citationSource?.messageId;
+  const replyItemId = props.reply?.sourceItemId;
+  const onReply =
+    onReplyToResponse && replyThreadId && replyMessageId && replyItemId
+      ? () => {
+          const opening = captureMobileAssistantMessageOpening(liveMarkdown, m);
+          if (!opening) return;
+          onReplyToResponse(
+            responseContextRecord({
+              citation: {
+                version: 1,
+                environmentId: props.environmentId,
+                threadId: replyThreadId,
+                messageId: replyMessageId,
+                ...opening,
+              },
+              itemId: replyItemId,
+              subagents: deriveResponseSubagents(
+                appAtomRegistry.get(
+                  environmentThreadDetails.quietThreadAtom(
+                    scopeThreadRef(props.environmentId, replyThreadId),
+                  ),
+                )?.projection,
+                props.environmentId,
+                replyItemId,
+                (ref) =>
+                  appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(ref))?.title,
+              ),
+            }),
+          );
+        }
+      : undefined;
   const models = useModelMentions(props.environmentId, props.markdown);
   const threadIcons = useThreadChipIcons(props.environmentId, liveMarkdown);
   const withGallery = useFilePreviewGallery();
@@ -1474,7 +1522,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   };
 
   return (
-    <>
+    <CodeBlockReplyContext value={onReply}>
       <AssistantMarkdownBlocks
         markdown={liveMarkdown}
         onCopyThought={props.onCopyThought}
@@ -1539,7 +1587,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
           </ScrollView>
         </Sheet>
       ) : null}
-    </>
+    </CodeBlockReplyContext>
   );
 });
 
@@ -2131,6 +2179,7 @@ type AssistantMessageRowProps = {
   readonly renderMarkdownImage: MarkdownImageRenderer;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
+  readonly onReplyToResponse?: (response: ResponseContextRecord) => void;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly onPressPreview: (source: FilePreviewSource) => void;
   readonly onPlaybackStart: () => void;
@@ -2178,6 +2227,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             environmentId={props.environmentId}
             citationSource={{ threadId: props.threadId, messageId: message.id }}
             onCiteAssistantText={props.onCiteAssistantText}
+            onReplyToResponse={message.streaming ? undefined : props.onReplyToResponse}
             markdownStyles={props.markdownStyles}
             linkHandlers={props.markdownLinkHandlers}
             reply={message.projectedItem}
@@ -2259,6 +2309,7 @@ function renderFeedEntry(
     | "onOpenAgents"
     | "onUseArtifactTemplate"
     | "onCiteAssistantText"
+    | "onReplyToResponse"
     | "skills"
     | "dispatchingMessageId"
     | "onEditPendingMessage"
@@ -3063,6 +3114,7 @@ function renderFeedEntry(
         renderMarkdownImage={props.renderMarkdownImage}
         skills={props.skills}
         onCiteAssistantText={props.onCiteAssistantText}
+        onReplyToResponse={props.onReplyToResponse}
         onUseArtifactTemplate={props.onUseArtifactTemplate}
         onPressPreview={props.onPressPreview}
         onPlaybackStart={props.onPlaybackStart}
@@ -4360,6 +4412,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     disclosureLayout,
     reduceMotion,
     onCiteAssistantText: props.onCiteAssistantText,
+    onReplyToResponse: props.onReplyToResponse,
     formatMessageTime,
     worktreeSetup: props.worktreeSetup,
     preparingWorktree: props.preparingWorktree,
@@ -5245,6 +5298,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onOpenAgents: props.onOpenAgents,
             onUseArtifactTemplate: props.onUseArtifactTemplate,
             onCiteAssistantText: props.onCiteAssistantText,
+            onReplyToResponse: props.onReplyToResponse,
             threadId: props.threadId,
             copiedRowId,
             expandedWorkRows,

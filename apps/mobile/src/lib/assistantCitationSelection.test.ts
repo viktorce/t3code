@@ -1,5 +1,8 @@
 import { expect, it } from "vite-plus/test";
-import { collectMobileAssistantTextSelectors } from "./assistantCitationSelection";
+import {
+  captureMobileAssistantMessageOpening,
+  collectMobileAssistantTextSelectors,
+} from "./assistantCitationSelection";
 import {
   findAssistantCitationText,
   serializeAssistantCitation,
@@ -81,4 +84,38 @@ it("offers distinct source choices within a block and maps recursive folds witho
       });
     }
   }
+});
+
+it("captures clean rendered openings for replies and falls back when rendered text is empty", () => {
+  expect(captureMobileAssistantMessageOpening("## **Summary**\n\nFirst line")).toEqual({
+    text: "Summary\nFirst line",
+    start: 0,
+    end: 18,
+    prefix: "",
+    suffix: "",
+  });
+  const titledFence = '```text title="output.txt"\nhello\n```\n\nDone.';
+  // Fence titles are labels, not response text, so openings and Cite both skip them as web does.
+  expect(captureMobileAssistantMessageOpening(titledFence)).toEqual({
+    text: "hello\nDone.",
+    start: 0,
+    end: 11,
+    prefix: "",
+    suffix: "",
+  });
+  expect(collectMobileAssistantTextSelectors(titledFence, "0:0", "Done.")[0]?.selector).toEqual({
+    text: "Done.",
+    start: 6,
+    end: 11,
+    prefix: "hello ",
+    suffix: "",
+  });
+  expect(captureMobileAssistantMessageOpening("![diagram](chart.png)")).toEqual({
+    text: "![diagram](chart.png)",
+    start: 0,
+    end: 21,
+    prefix: "",
+    suffix: "",
+  });
+  expect(captureMobileAssistantMessageOpening("   ")).toBeNull();
 });

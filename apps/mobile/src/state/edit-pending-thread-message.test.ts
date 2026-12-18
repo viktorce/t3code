@@ -1,6 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ThreadId,
+  type ResponseContextRecord,
+} from "@t3tools/contracts";
+import { withReplyMessage } from "../lib/composerContext";
+import { makeReplyFixture } from "../test-fixtures";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
+import type { ComposerDraftContent } from "./use-composer-drafts";
 
 const state = vi.hoisted(() => ({
   dispatching: {} as Record<string, true>,
@@ -8,6 +17,7 @@ const state = vi.hoisted(() => ({
   draft: {
     text: "Existing draft",
     attachments: [] as { id: string }[],
+    replyTo: undefined as ResponseContextRecord | undefined,
     freshContext: undefined as boolean | undefined,
   },
   confirm: vi.fn(async () => true),
@@ -37,11 +47,12 @@ vi.mock("./thread-outbox-removal", () => ({ removeThreadOutboxMessage: state.rem
 vi.mock("./use-composer-drafts", () => ({
   waitForComposerDraftsLoaded: async () => {},
   getComposerDraftSnapshot: () => state.draft,
-  mergeComposerDraftContent: async (_key: string, message: QueuedThreadMessage) => {
+  mergeComposerDraftContent: async (_key: string, message: ComposerDraftContent) => {
     state.draft = {
       ...state.draft,
       text: `${state.draft.text}\n\n${message.text}`,
       attachments: [...state.draft.attachments, ...message.attachments],
+      replyTo: state.draft.replyTo ?? message.replyTo,
     };
   },
   updateComposerDraftSettings: (_key: string, patch: { readonly freshContext?: boolean }) => {
@@ -77,7 +88,12 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.dispatching = {};
   state.held = {};
-  state.draft = { text: "Existing draft", attachments: [], freshContext: undefined };
+  state.draft = {
+    text: "Existing draft",
+    attachments: [],
+    replyTo: undefined,
+    freshContext: undefined,
+  };
   state.confirm.mockResolvedValue(true);
   state.remove.mockResolvedValue(true);
   state.flush.mockResolvedValue(undefined);
@@ -108,5 +124,15 @@ describe("editing a pending message", () => {
     state.remove.mockResolvedValueOnce(false);
     expect(await editPendingThreadMessage(message)).toBe(false);
     expect(state.draft.text).toBe("Existing draft");
+  });
+  it("extracts a serialized reply into the draft's replyTo instead of leaving an inline chip", async () => {
+    const reply = makeReplyFixture();
+    const queuedReply: QueuedThreadMessage = {
+      ...message,
+      ...withReplyMessage("Queued follow up", undefined, reply),
+    };
+    expect(await editPendingThreadMessage(queuedReply)).toBe(true);
+    expect(state.draft.text).toBe("Existing draft\n\nQueued follow up");
+    expect(state.draft.replyTo).toEqual(reply);
   });
 });
