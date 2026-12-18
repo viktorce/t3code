@@ -229,6 +229,7 @@ import {
 import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
+import * as IntelligentThreadSearch from "./orchestration-v2/IntelligentThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
@@ -3362,6 +3363,7 @@ const layerWsRpc = (
         const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
         const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
         const threadSearch = yield* ThreadSearch.ThreadSearch;
+        const intelligentThreadSearch = yield* IntelligentThreadSearch.IntelligentThreadSearch;
 
         const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
@@ -3695,6 +3697,24 @@ const layerWsRpc = (
                 (cause) =>
                   new OrchestrationSearchThreadsError({
                     message: "Failed to search threads",
+                    cause,
+                  }),
+              ),
+            ),
+          [ORCHESTRATION_V2_WS_METHODS.searchThreadsIntelligent]: (input) =>
+            IntelligentThreadSearch.searchThreadsIntelligentWithOlderSettledRows({
+              request: input,
+              search: intelligentThreadSearch.search,
+              olderSettledMatchIds: intelligentThreadSearch.olderSettledMatchIds,
+              sql,
+              readThreads: (threadIds) =>
+                threadManagement.readShellSnapshot({ location: "active", threadIds }),
+              latestSequence: applicationEvents.latestApplicationSequence,
+            }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationSearchThreadsError({
+                    message: "Failed to run intelligent thread search",
                     cause,
                   }),
               ),
@@ -5183,6 +5203,7 @@ export const layer = Layer.unwrap(
     const threadIssues = yield* ThreadIssueService.ThreadIssueService;
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
+    const intelligentThreadSearch = yield* IntelligentThreadSearch.IntelligentThreadSearch;
     const peerLinks = yield* PeerLinks.PeerLinks;
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
@@ -5231,6 +5252,12 @@ export const layer = Layer.unwrap(
                 Layer.succeed(
                   PullRequestReviewGuideService.PullRequestReviewGuideService,
                   reviewGuides,
+                ),
+              ),
+              Layer.provide(
+                Layer.succeed(
+                  IntelligentThreadSearch.IntelligentThreadSearch,
+                  intelligentThreadSearch,
                 ),
               ),
               Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),

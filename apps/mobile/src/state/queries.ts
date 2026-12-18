@@ -22,11 +22,14 @@ import type {
   VcsRef,
 } from "@t3tools/contracts";
 import {
+  createIntelligentThreadSearchResultsAtomFamily,
   createThreadSearchResultsAtomFamily,
   makeThreadSearchKey,
   THREAD_SEARCH_SETTLE_MS,
   visibleThreadSearch,
+  type EnvironmentIntelligentThreadSearchMatch,
   type EnvironmentThreadSearchMatch,
+  type IntelligentThreadSearchResultsState,
   type SettledThreadSearch,
   type ThreadSearchResultsState,
   type ThreadSearchScope,
@@ -63,6 +66,14 @@ const VCS_REF_LIST_LIMIT = 100;
 const EMPTY_REFS: ReadonlyArray<VcsRef> = [];
 const INITIAL_BRANCH_CURSORS = [undefined] as const;
 const EMPTY_THREAD_SEARCH_MATCHES: ReadonlyArray<EnvironmentThreadSearchMatch> = Object.freeze([]);
+const EMPTY_INTELLIGENT_THREAD_SEARCH_MATCHES: ReadonlyArray<EnvironmentIntelligentThreadSearchMatch> =
+  Object.freeze([]);
+const EMPTY_INTELLIGENT_THREAD_SEARCH_ATOM = Atom.make<IntelligentThreadSearchResultsState>({
+  matches: EMPTY_INTELLIGENT_THREAD_SEARCH_MATCHES,
+  isLoading: false,
+  failed: false,
+  rows: [],
+}).pipe(Atom.withLabel("mobile:intelligent-thread-search:empty"));
 const EMPTY_THREAD_SEARCH_ATOM = Atom.make<ThreadSearchResultsState>({
   matches: EMPTY_THREAD_SEARCH_MATCHES,
   isLoading: false,
@@ -90,6 +101,14 @@ const threadSearch = createThreadSearchResultsAtomFamily({
       : olderSettledThreads.searchAtom(environmentId, input),
   olderSettledBefore: olderSettledBeforeAtom,
   labelPrefix: "mobile:thread-search",
+});
+const intelligentThreadSearch = createIntelligentThreadSearchResultsAtomFamily({
+  getSearchAtom: (environmentId, input) =>
+    input.olderSettledBefore === undefined
+      ? orchestrationEnvironment.threadSearchIntelligent({ environmentId, input })
+      : olderSettledThreads.searchIntelligentAtom(environmentId, input),
+  olderSettledBefore: olderSettledBeforeAtom,
+  labelPrefix: "mobile:intelligent-thread-search",
 });
 
 export interface ComposerPathSearchTarget {
@@ -329,6 +348,59 @@ export function useThreadSearch(
     isPending,
     isSettled,
     failed,
+  };
+}
+
+export function useIntelligentThreadSearch(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  query: string | null,
+  scope: ThreadSearchScope = {},
+): {
+  readonly matches: ReadonlyArray<EnvironmentIntelligentThreadSearchMatch>;
+  readonly query: string;
+  readonly isPending: boolean;
+  readonly failed: boolean;
+  readonly isAvailable: boolean;
+} {
+  const scopedEnvironmentIds =
+    scope.projectIdsByEnvironment === undefined
+      ? environmentIds
+      : environmentIds.filter(
+          (environmentId) => (scope.projectIdsByEnvironment?.[environmentId]?.length ?? 0) > 0,
+        );
+  const normalizedQuery = query === null ? "" : normalizeThreadSearchQuery(query);
+  const canSearch = scopedEnvironmentIds.length > 0 && normalizedQuery.length >= 2;
+  const searchKey = canSearch
+    ? makeThreadSearchKey(scopedEnvironmentIds, normalizedQuery, scope)
+    : null;
+  const result = useAtomValue(
+    searchKey === null
+      ? EMPTY_INTELLIGENT_THREAD_SEARCH_ATOM
+      : intelligentThreadSearch.results(searchKey),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts older settled rows returned by intelligent search into the shared thread registry until cleared or replaced
+  useEffect(() => {
+    if (searchKey === null) return;
+    const environments = (JSON.parse(searchKey) as [ReadonlyArray<EnvironmentId>])[0];
+    const releases = environments.map((environmentId) =>
+      threadFamilies.mountRows(
+        appAtomRegistry,
+        environmentId,
+        `intelligent-search:${searchKey}`,
+        intelligentThreadSearch.rows(searchKey, environmentId),
+      ),
+    );
+    return () => {
+      for (const release of releases) release();
+    };
+  }, [searchKey]);
+
+  return {
+    matches: searchKey === null ? EMPTY_INTELLIGENT_THREAD_SEARCH_MATCHES : result.matches,
+    query: searchKey === null ? "" : normalizedQuery,
+    isPending: searchKey !== null && result.isLoading,
+    failed: searchKey !== null && !result.isLoading && result.failed,
+    isAvailable: scopedEnvironmentIds.length > 0,
   };
 }
 

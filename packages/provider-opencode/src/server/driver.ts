@@ -249,6 +249,11 @@ function selectOpenCodeRuntimeTextGeneration(
         v1: v1.generateTranscriptionPostProcessing(input),
         v2: v2.generateTranscriptionPostProcessing(input),
       }),
+    searchThreads: (input) =>
+      byOpenCodeRuntime(resolve, {
+        v1: v1.searchThreads(input),
+        v2: v2.searchThreads(input),
+      }),
   };
 }
 

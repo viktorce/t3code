@@ -12,6 +12,7 @@ import {
   buildCommitMessagePrompt,
   buildPrContentPrompt,
   buildReviewGuidePrompt,
+  buildThreadSearchPrompt,
   buildThreadTitlePrompt,
 } from "./textGenerationPrompts.ts";
 import {
@@ -244,6 +245,23 @@ export function fromRunner(
     });
   });
 
+  const searchThreads: ProviderTextGeneration["searchThreads"] = Effect.fn(`${name}.searchThreads`)(
+    function* (input) {
+      if (input.candidates.length === 0) return { matches: [] };
+      return yield* run({
+        operation: "searchThreads",
+        cwd: input.cwd,
+        modelSelection: input.modelSelection,
+        responseTimeout: input.responseTimeout,
+        ...buildThreadSearchPrompt({
+          query: input.query,
+          candidates: input.candidates,
+          limit: input.limit,
+        }),
+      });
+    },
+  );
+
   return {
     generateCommitMessage,
     generatePrContent,
@@ -251,5 +269,6 @@ export function fromRunner(
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
+    searchThreads,
   } satisfies ProviderTextGeneration;
 }

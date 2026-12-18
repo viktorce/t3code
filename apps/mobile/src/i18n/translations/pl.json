@@ -637,6 +637,7 @@
     ["query"],
     "”. Zmień wyszukiwanie i spróbuj ponownie."
   ],
+  "d3cfa4fdec660d67": "Wypróbuj inteligentne wyszukiwanie",
   "5b7a10450b9b39b8": "Brak wyników",
   "18472ab165b6dce3": ["Brak wątków pasujących do „", ["query"], "”."],
   "f398cfc4acb7b80c": ["Brak wątków w ", ["name"]],
@@ -15040,6 +15041,17 @@
   "a49ef781dc54ea85": "Kopiuj cel",
   "8a4854e7c82b6069": "Pokazuje cel i zużycie",
   "48be2e3b88eaa9d1": "Zaznacz",
+  "856a56c5286eda97": "Uruchamianie inteligentnego wyszukiwania…",
+  "5496177458565701": ["Szukanie wątków powiązanych z „", ["query"], "”."],
+  "7030f34057ddca4e": "Inteligentne wyszukiwanie nie powiodło się",
+  "5e990d1c3634f923": [
+    "Nie udało się uruchomić inteligentnego wyszukiwania dla „",
+    ["query"],
+    "”."
+  ],
+  "5ac02d1336cad0e7": "Brak inteligentnych dopasowań",
+  "2de10438fd42167a": ["Brak wątków powiązanych z „", ["query"], "”."],
+  "ca4656313c94f84b": "Ukryj inteligentne wyszukiwanie",
   "eef86042b35e9374": "Zaznacz wątki",
   "e881e0167d419c25": [["title"], " (zaznaczony)"],
   "d94129ffe0e9924e": [["title"], " (niezaznaczony)"],

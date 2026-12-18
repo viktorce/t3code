@@ -2376,6 +2376,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   isRouteActive: boolean;
   resultId: string;
   searchMatch: EnvironmentThreadSearchMatch | null;
+  intelligentMatchReason?: string | null;
   searchQuery: string;
   /** The query `searchMatch` was found for, which lags `searchQuery` while a search runs. */
   searchMatchQuery?: string;
@@ -2584,6 +2585,10 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 query: props.searchMatchQuery ?? props.searchQuery,
               }}
             />
+          ) : props.intelligentMatchReason ? (
+            <span className="truncate text-xs text-muted-foreground/75">
+              {props.intelligentMatchReason}
+            </span>
           ) : null}
         </span>
       </ThreadHoverCardTrigger>

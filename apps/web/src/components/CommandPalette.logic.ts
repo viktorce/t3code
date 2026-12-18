@@ -619,6 +619,8 @@ export function filterCommandPaletteGroups(
     threadSearchItems: ReadonlyArray<CommandPaletteActionItem>;
     /** Threads whose messages match, best first; threads already listed are skipped. */
     threadMessageItems?: ReadonlyArray<CommandPaletteActionItem>;
+    /** Semantic matches from on-demand intelligent search, shown first when present. */
+    intelligentThreadItems?: ReadonlyArray<CommandPaletteActionItem>;
     now?: number;
   },
   resolve: MessageResolver = mSource,
@@ -744,19 +746,57 @@ export function filterCommandPaletteGroups(
     if (items.length > 0) groups.push({ ...group, items });
   }
 
-  if (messageItems.length === 0) return groups;
-  const listed = new Set(
-    [...wholeNames, ...groups].flatMap((group) => group.items.map((item) => item.value)),
-  );
+  const intelligentItems = searchesEverything ? (input.intelligentThreadItems ?? []) : [];
+  const intelligentValues = new Set(intelligentItems.map((item) => item.value));
+  const intelligentGroup: ReadonlyArray<CommandPaletteGroup> =
+    intelligentItems.length > 0
+      ? [
+          {
+            value: "threads-intelligent",
+            label: resolve(msg("Intelligent matches")),
+            items: intelligentItems,
+          },
+        ]
+      : [];
+
+  if (messageItems.length === 0) {
+    if (intelligentGroup.length === 0) return groups;
+    return [
+      ...intelligentGroup,
+      ...groups.flatMap((group) => {
+        const remaining = group.items.filter((item) => !intelligentValues.has(item.value));
+        return remaining.length > 0 ? [{ ...group, items: remaining }] : [];
+      }),
+    ];
+  }
+  const listed = new Set([
+    ...intelligentValues,
+    ...[...wholeNames, ...groups].flatMap((group) => group.items.map((item) => item.value)),
+  ]);
   const phrases = phraseItems.filter((item) => !listed.has(item.value));
   const otherMessages = messageItems.filter(
     (item) => !listed.has(item.value) && !phraseValues.has(item.value),
   );
+  const dedupedWholeNames =
+    intelligentValues.size === 0
+      ? wholeNames
+      : wholeNames.flatMap((group) => {
+          const remaining = group.items.filter((item) => !intelligentValues.has(item.value));
+          return remaining.length > 0 ? [{ ...group, items: remaining }] : [];
+        });
+  const dedupedGroups =
+    intelligentValues.size === 0
+      ? groups
+      : groups.flatMap((group) => {
+          const remaining = group.items.filter((item) => !intelligentValues.has(item.value));
+          return remaining.length > 0 ? [{ ...group, items: remaining }] : [];
+        });
   const label = resolve(msg("In messages"));
   return [
-    ...wholeNames,
+    ...intelligentGroup,
+    ...dedupedWholeNames,
     ...(phrases.length > 0 ? [{ value: "threads-message-phrases", label, items: phrases }] : []),
-    ...groups,
+    ...dedupedGroups,
     ...(otherMessages.length > 0
       ? [{ value: "threads-messages", label, items: otherMessages }]
       : []),

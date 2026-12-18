@@ -400,7 +400,11 @@ export function ShowMoreRow(props: {
 }
 
 /** apps/mobile's EmptyState card, under the filters when the list has nothing to show. */
-export function ListEmptyCard(props: { readonly title: string; readonly detail: string }) {
+export function ListEmptyCard(props: {
+  readonly title: string;
+  readonly detail: string;
+  readonly action?: { readonly label: string; readonly onPress: () => void };
+}) {
   const theme = useTheme();
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8 }}>
@@ -420,6 +424,24 @@ export function ListEmptyCard(props: { readonly title: string; readonly detail: 
         >
           {props.detail}
         </Text>
+        {props.action ? (
+          <Pressable
+            onPress={props.action.onPress}
+            layout={{
+              marginTop: 14,
+              alignSelf: "flex-start",
+              paddingLeft: 14,
+              paddingRight: 14,
+              paddingTop: 8,
+              paddingBottom: 8,
+            }}
+            style={{ background: theme.primary, cornerRadius: 10 }}
+          >
+            <Text fontSize={14} fontWeight="semibold" color={theme.primaryForeground}>
+              {props.action.label}
+            </Text>
+          </Pressable>
+        ) : null}
       </View>
     </View>
   );

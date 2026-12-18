@@ -6543,6 +6543,7 @@
   "c3d067503b300cdb": "Suggestions",
   "ecba5df38e97ffdd": "Projects",
   "5c9546c1890c92e4": "Settings",
+  "456349aca10c9665": "Intelligent matches",
   "12f9d264060c664a": "In messages",
   "f201ccf0028e4ba8": "Directories",
   "21909c9df33e218b": "Actions",
@@ -6650,11 +6651,16 @@
   "a43f59dc4c63b58f": "Toggle",
   "31b2ff2fd55d999b": "Select",
   "fbe4817d2282af64": ["Open in ", ["app"]],
+  "ca4656313c94f84b": "Hide intelligent search",
+  "354459d5e243d752": "Intelligent search (Shift+Enter)",
   "dacf5e91681c0bf1": "Back",
   "187648445dbb3bbb": "Enter a Git clone URL and press Enter to continue.",
   "1ba8526e25ddf11d": "Enter a repository path and press Enter to look it up.",
   "00db4a9a7aee6adb": "Choose a destination path and press Enter to clone.",
   "769c0da063acca07": "Press Enter to create this folder and add it as a project.",
+  "856a56c5286eda97": "Running intelligent search…",
+  "3afaa53216fa325e": "Intelligent search failed.",
+  "f7a220c047ec86c6": "No intelligent matches found.",
   "265b5694c307f960": "Searching thread messages…",
   "e51036642a853dac": "Couldn't search thread messages.",
   "1fe6afb5ec4534b7": "Setup Required",
@@ -6670,6 +6676,7 @@
       }
     }
   ],
+  "9eca5bb3ff2e48f2": "Running intelligent search…",
   "dbc0288da29ce1d4": "Searching messages…",
   "360702bf29668cf7": "Loading folders...",
   "4ed38c1a6fa4aa3a": "Host for the new repository",
@@ -7815,8 +7822,10 @@
   "c5411f9b4e5753a8": "Search projects...",
   "a39800db88f2d5c6": ["Project settings for ", ["project"]],
   "67869bdb794465ef": "Thread search results",
+  "2c391316aad557ee": "Intelligent search",
   "234faf7d865dd9e7": "Couldn't search thread messages",
   "783b07af89f80cc1": "No threads found",
+  "d3cfa4fdec660d67": "Try intelligent search",
   "ca631f58b4dc43da": "No active threads in these projects",
   "90ed733a01d81862": ["No active threads in ", ["project"]],
   "88ebc386a522f422": "No threads in these projects yet",
@@ -8263,7 +8272,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8272,7 +8285,11 @@
           [
             "term",
             "select",
-            { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13419,7 +13436,17 @@
   "ec4bf0bce12d6b9c": "Linking...",
   "3e42814d5a07cf27": "Link",
   "2fa87a620c5db1e0": "Link pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " wants to merge into ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wants to merge into ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Could not save maintainer access",
   "0132728080519974": [
     "Failed to copy ",
@@ -15099,7 +15126,14 @@
   "90084d8fffa782d8": "Linked by you",
   "d7ed527e069220cf": "Created from this thread",
   "8f6d43742110dd63": "Linked by the agent",
-  "a3d03da7c8b9912e": ["linked", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "linked",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Found in the stack",
   "edd5611a96a67013": "Dismissed",
   "3d6039f3e56f6448": "Waiting for host state",
@@ -15131,10 +15165,24 @@
   "5f029a6440de2840": "Linked items unavailable",
   "f4c3f09d10b451b3": "The thread's environment is not available.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " linked"], "other": [["count"], " linked"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " linked"],
+        "other": [["count"], " linked"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " open"], "other": [["count"], " open"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open"],
+        "other": [["count"], " open"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts",
   "15a560968264b0ed": "Open",
@@ -15825,7 +15873,16 @@
   "e05df18a60c4310e": "Shared policy",
   "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
   "77fdf9a4e5c0285d": "Refresh remote branch status in the background.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "second", "other": "seconds" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "second",
+        "other": "seconds"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Provider health interval",
   "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
   "4105164e21ea3baf": "Host power monitor",
@@ -19063,11 +19120,15 @@
   "35529621835469c0": "Any new activity un-settles a thread automatically.",
   "a615ef88ebb1a9d0": "Inactivity does not settle threads with a pull request. Merge and close still do.",
   "2817cd8f9d90912d": "Text generation",
-  "2853fd05d87932f7": "For thread titles and other generated text. Source control has its own setting. Text generators from Providers also appear here.",
+  "f2e4fa974e27b1ef": "For thread titles and other generated text. Source control and thread search can use their own models. Text generators from Providers also appear here.",
   "539e8eba01e1978b": "Reset text generation model to default",
   "05747a6c1e5a21d8": "Text generation model not saved",
   "cd3bbca43f9ed096": "The selected targets use different streaming modes.",
   "8875da1dd20012e8": "Reset response streaming to default",
+  "8bd2cea5b646e063": "Thread search model not saved",
+  "e8fa78cf9e6f92d3": "Model for intelligent thread search, such as a cheaper or faster one. When disabled, use the text generation model configured for this environment.",
+  "6d6c104205e52114": "Thread search model",
+  "1ac22b0f5c812242": "Use a separate thread search model",
   "474db3fce8eb73f9": "Updates",
   "c509b1f3f867965e": "Check installed provider CLIs for newer available versions and fetch model catalog updates. When off, new models may not appear.",
   "0f07e21a024523ec": "Reset provider update checks to default",
@@ -19116,6 +19177,7 @@
   "6dcf585837a9d861": "Collapsed",
   "126a28a1ad4b2d57": "Connect an environment to choose its text generation model.",
   "5fe5a45199fa9c07": "No text generation providers available.",
+  "e31e4ff14271fd2a": "Connect an environment to choose its thread search model.",
   "99ceba64591c9257": "View diagnostics",
   "66647e8c8123a51f": "View policy",
   "6d59e1e516e53d17": "View licenses",
@@ -20136,6 +20198,7 @@
   "9d751177d2dfe094": "Connect",
   "1be0173cb31a7f78": "Use it",
   "55691ca2a2110600": "Thread titles and other generated text",
+  "5b1a84aefc0a2647": "Intelligent thread search",
   "2445d23d94ec5409": "Commit messages, pull requests, and branch names",
   "59380ed34b3c571f": "Voice transcript cleanup",
   "6cb5f2443c1202cc": "No text generators yet",
@@ -21060,6 +21123,7 @@
   "897996e9c77ad677": "ask before thread chat history",
   "d5a157cc8a5c372f": "confirmation desktop app exit direct hold double click press twice",
   "2446344cc0192553": "generated thread titles source control content default provider",
+  "4ec9066ab0358934": "intelligent search semantic ai threads find model provider",
   "d503b7b5c884e329": "generated thread titles prompt custom style naming rename regenerate",
   "4a586e2689f2d497": "about check for updates download install upgrade release",
   "44d8a71d6a8af6ff": "release channel stable latest nightly prerelease",
@@ -21286,8 +21350,12 @@
   "fff4e0dabbb7668d": "New thread in group",
   "3054a3b9fe618eeb": ["In group ", ["name"]],
   "689aaab6a2ebc383": ["New thread (", ["shortcut"], ")"],
+  "b9d1c987dab189dd": "Turn off intelligent search",
+  "e2050667e7c5c2a2": "Run intelligent search",
   "ec7b0cdfbad3781b": "Recent searches",
   "864ca44018ff0359": "Clear search history",
+  "7030f34057ddca4e": "Intelligent search failed",
+  "26bdc7cbb1196572": "No intelligent matches found",
   "fb3e47fd490abb12": "Clear thread search",
   "dc86c8aff6df73a3": ["New thread in current project: Shift+click (", ["shortcut"], ")"],
   "632c589328065f7f": "New thread in current project: Shift+click",
@@ -23420,8 +23488,23 @@
   "a0a40e4f3b7652dd": [["label"], " entries"],
   "6bfbb7478e35f0f6": "dictionary",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" ", "via", " ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " ",
+        "via",
+        " ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
   "c626556267b04869": "Dictation wasn’t sent. Secure or remove the keys in the original draft, then send again.",
@@ -23445,11 +23528,21 @@
     " owner in Source control settings."
   ],
   "a21254b9f28477f8": [["label"], " account for ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Default (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Default (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Default",
   "9074ac3bf0bf490a": [
     "This login is no longer signed in, so ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " uses the default account."
   ],
   "4e1b110c75783939": "Clear override",

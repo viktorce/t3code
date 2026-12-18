@@ -6,11 +6,14 @@ import {
   type ComposerPathSearchTarget,
 } from "@t3tools/client-runtime/state/threads";
 import {
+  createIntelligentThreadSearchResultsAtomFamily,
   createThreadSearchResultsAtomFamily,
   makeThreadSearchKey,
   THREAD_SEARCH_SETTLE_MS,
   visibleThreadSearch,
+  type EnvironmentIntelligentThreadSearchMatch,
   type EnvironmentThreadSearchMatch,
+  type IntelligentThreadSearchResultsState,
   type SettledThreadSearch,
   type ThreadSearchResultsState,
   type ThreadSearchScope,
@@ -69,6 +72,14 @@ const EMPTY_THREAD_SEARCH_ATOM = Atom.make<ThreadSearchResultsState>({
   failed: false,
   rows: [],
 }).pipe(Atom.withLabel("web:thread-search:empty"));
+const EMPTY_INTELLIGENT_THREAD_SEARCH_MATCHES: ReadonlyArray<EnvironmentIntelligentThreadSearchMatch> =
+  Object.freeze([]);
+const EMPTY_INTELLIGENT_THREAD_SEARCH_ATOM = Atom.make<IntelligentThreadSearchResultsState>({
+  matches: EMPTY_INTELLIGENT_THREAD_SEARCH_MATCHES,
+  isLoading: false,
+  failed: false,
+  rows: [],
+}).pipe(Atom.withLabel("web:intelligent-thread-search:empty"));
 
 const olderSettledBeforeAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => get(olderSettledThreads.olderSettledAtom(environmentId))?.before ?? null).pipe(
@@ -90,6 +101,14 @@ const threadSearch = createThreadSearchResultsAtomFamily({
       : olderSettledThreads.searchAtom(environmentId, input),
   olderSettledBefore: olderSettledBeforeAtom,
   labelPrefix: "web:thread-search",
+});
+const intelligentThreadSearch = createIntelligentThreadSearchResultsAtomFamily({
+  getSearchAtom: (environmentId, input) =>
+    input.olderSettledBefore === undefined
+      ? orchestrationEnvironment.threadSearchIntelligent({ environmentId, input })
+      : olderSettledThreads.searchIntelligentAtom(environmentId, input),
+  olderSettledBefore: olderSettledBeforeAtom,
+  labelPrefix: "web:intelligent-thread-search",
 });
 
 export function useDebouncedValue<A>(value: A, delayMs: number): A {
@@ -224,6 +243,69 @@ export function useThreadSearch(
     isPending,
     isSettled,
     failed,
+  };
+}
+
+/**
+ * On-demand model-powered semantic thread search across connected environments that advertise
+ * `intelligentThreadSearch`. Only queries when `query` is non-null (explicitly requested by user).
+ */
+export function useIntelligentThreadSearch(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  query: string | null,
+  scope: ThreadSearchScope = {},
+): {
+  readonly matches: ReadonlyArray<EnvironmentIntelligentThreadSearchMatch>;
+  readonly query: string;
+  readonly isPending: boolean;
+  readonly failed: boolean;
+  readonly isAvailable: boolean;
+} {
+  const scopedEnvironmentIds =
+    scope.projectIdsByEnvironment === undefined
+      ? environmentIds
+      : environmentIds.filter(
+          (environmentId) => (scope.projectIdsByEnvironment?.[environmentId]?.length ?? 0) > 0,
+        );
+  const normalizedQuery = query === null ? "" : normalizeThreadSearchQuery(query);
+  const canSearch = scopedEnvironmentIds.length > 0 && normalizedQuery.length >= 2;
+  const searchKey = canSearch
+    ? makeThreadSearchKey(scopedEnvironmentIds, normalizedQuery, scope)
+    : null;
+  const result = useAtomValue(
+    searchKey === null
+      ? EMPTY_INTELLIGENT_THREAD_SEARCH_ATOM
+      : intelligentThreadSearch.results(searchKey),
+  );
+  const [mountedKey, setMountedKey] = useState<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts older settled rows returned by intelligent search into the thread family registry until cleared or replaced
+  useEffect(() => {
+    if (searchKey === null) return;
+    const environments = (JSON.parse(searchKey) as [ReadonlyArray<EnvironmentId>])[0];
+    const releases = environments.map((environmentId) =>
+      threadFamilies.mountRows(
+        appAtomRegistry,
+        environmentId,
+        `intelligent-search:${searchKey}`,
+        intelligentThreadSearch.rows(searchKey, environmentId),
+      ),
+    );
+    // oxlint-disable-next-line react/set-state-in-effect -- Records that the rows reached the registry, which the effect just did.
+    setMountedKey(searchKey);
+    return () => {
+      for (const release of releases) release();
+    };
+  }, [searchKey]);
+
+  const isPending =
+    searchKey !== null &&
+    (result.isLoading || (result.rows.length > 0 && mountedKey !== searchKey));
+  return {
+    matches: searchKey === null ? EMPTY_INTELLIGENT_THREAD_SEARCH_MATCHES : result.matches,
+    query: searchKey === null ? "" : normalizedQuery,
+    isPending,
+    failed: searchKey !== null && !result.isLoading && result.failed,
+    isAvailable: scopedEnvironmentIds.length > 0,
   };
 }
 

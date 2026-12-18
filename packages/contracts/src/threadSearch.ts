@@ -51,6 +51,29 @@ export const OrchestrationSearchThreadsResult = Schema.Struct({
 });
 export type OrchestrationSearchThreadsResult = typeof OrchestrationSearchThreadsResult.Type;
 
+export const OrchestrationIntelligentSearchThreadsInput = Schema.Struct({
+  query: TrimmedString.check(
+    Schema.isMinLength(2),
+    Schema.isMaxLength(THREAD_SEARCH_QUERY_MAX_LENGTH),
+  ),
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 }))),
+});
+export type OrchestrationIntelligentSearchThreadsInput =
+  typeof OrchestrationIntelligentSearchThreadsInput.Type;
+
+export const OrchestrationIntelligentSearchMatch = Schema.Struct({
+  threadId: ThreadId,
+  projectId: ProjectId,
+  reason: Schema.String.check(Schema.isMaxLength(240)),
+});
+export type OrchestrationIntelligentSearchMatch = typeof OrchestrationIntelligentSearchMatch.Type;
+
+export const OrchestrationIntelligentSearchThreadsResult = Schema.Struct({
+  matches: Schema.Array(OrchestrationIntelligentSearchMatch),
+});
+export type OrchestrationIntelligentSearchThreadsResult =
+  typeof OrchestrationIntelligentSearchThreadsResult.Type;
+
 export class OrchestrationSearchThreadsError extends Schema.TaggedError<OrchestrationSearchThreadsError>()(
   "OrchestrationSearchThreadsError",
   {

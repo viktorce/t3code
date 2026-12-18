@@ -57,6 +57,8 @@ import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
 import {
+  OrchestrationIntelligentSearchThreadsInput,
+  OrchestrationIntelligentSearchThreadsResult,
   OrchestrationSearchThreadsInput,
   OrchestrationSearchThreadsResult,
 } from "./threadSearch.ts";
@@ -4432,6 +4434,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getTurnDiff: "orchestration.getTurnDiff",
   getFullThreadDiff: "orchestration.getFullThreadDiff",
   searchThreads: "orchestration.searchThreads",
+  searchThreadsIntelligent: "orchestration.searchThreadsIntelligent",
   searchThread: "orchestration.searchThread",
   searchThreadStream: "orchestration.searchThreadStream",
   getArchivedShellSnapshot: "orchestration.getArchivedShellSnapshot",
@@ -4692,6 +4695,22 @@ export const OrchestrationV2SearchThreadsResult = Schema.Struct({
   threads: Schema.optionalKey(Schema.Array(OrchestrationV2ThreadShell)),
 });
 export type OrchestrationV2SearchThreadsResult = typeof OrchestrationV2SearchThreadsResult.Type;
+
+export const OrchestrationV2IntelligentSearchThreadsInput = Schema.Struct({
+  ...OrchestrationIntelligentSearchThreadsInput.fields,
+  olderSettledBefore: Schema.optionalKey(IsoDateTime),
+  projectIds: Schema.optionalKey(Schema.Array(ProjectId)),
+});
+export type OrchestrationV2IntelligentSearchThreadsInput =
+  typeof OrchestrationV2IntelligentSearchThreadsInput.Type;
+
+export const OrchestrationV2IntelligentSearchThreadsResult = Schema.Struct({
+  ...OrchestrationIntelligentSearchThreadsResult.fields,
+  snapshotSequence: Schema.optionalKey(NonNegativeInt),
+  threads: Schema.optionalKey(Schema.Array(OrchestrationV2ThreadShell)),
+});
+export type OrchestrationV2IntelligentSearchThreadsResult =
+  typeof OrchestrationV2IntelligentSearchThreadsResult.Type;
 
 /** Where a page of older settled threads starts: below this settle time, then after this id. */
 export const OrchestrationV2OlderSettledCursor = Schema.Struct({

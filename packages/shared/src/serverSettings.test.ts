@@ -26,6 +26,7 @@ import {
   resolveReviewGuideModelSelection,
   resolveSourceControlWriterModelSelection,
   resolveSpeechPostProcessingModelSelection,
+  resolveThreadSearchModelSelection,
 } from "./serverSettings.ts";
 
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
@@ -739,6 +740,45 @@ describe("resolveSpeechPostProcessingModelSelection", () => {
     expect(
       applyServerSettingsPatch(pinned, { speechPostProcessingModelSelection: null })
         .speechPostProcessingModelSelection,
+    ).toBeNull();
+  });
+});
+
+describe("resolveThreadSearchModelSelection", () => {
+  it("follows the text generation model until a usable thread search model is set", () => {
+    const textGeneration = createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna");
+    const search = createModelSelection(ProviderInstanceId.make("claudeAgent"), "claude-haiku", [
+      { id: "effort", value: "low" },
+    ]);
+    const base = { ...DEFAULT_SERVER_SETTINGS, textGenerationModelSelection: textGeneration };
+    expect(resolveThreadSearchModelSelection(base)).toBe(textGeneration);
+    const pinned = applyServerSettingsPatch(base, { threadSearchModelSelection: search });
+    expect(resolveThreadSearchModelSelection(pinned)).toEqual(search);
+    expect(
+      resolveThreadSearchModelSelection({
+        ...pinned,
+        providerInstances: {
+          [ProviderInstanceId.make("claudeAgent")]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: false,
+            config: {},
+          },
+        },
+      }),
+    ).toBe(textGeneration);
+    expect(
+      resolveThreadSearchModelSelection(pinned, [
+        {
+          instanceId: "claudeAgent",
+          enabled: true,
+          installed: true,
+          supportsTextGeneration: false,
+        },
+      ] as never),
+    ).toBe(textGeneration);
+    expect(
+      applyServerSettingsPatch(pinned, { threadSearchModelSelection: null })
+        .threadSearchModelSelection,
     ).toBeNull();
   });
 });

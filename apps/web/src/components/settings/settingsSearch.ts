@@ -1109,6 +1109,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("generated thread titles source control content default provider")],
   },
   {
+    id: "thread-search-model",
+    title: msg("Thread search model"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [msg("intelligent search semantic ai threads find model provider")],
+  },
+  {
     id: "prompt-suggestions",
     title: msg("Suggest next prompt"),
     to: "/settings/threads",

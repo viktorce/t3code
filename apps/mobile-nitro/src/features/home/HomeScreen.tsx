@@ -124,6 +124,7 @@ import {
   threadShellSyncAtom,
   threadListEnvironmentsAtom,
   useDeadlinePassed,
+  useIntelligentThreadSearch,
   useThreadListNow,
   useThreadSearch,
   workspaceConnections,
@@ -252,7 +253,12 @@ type Rows = {
     readonly onPress: () => void;
     readonly sidebarPane: boolean;
   };
-  empty: { readonly title: string; readonly detail: string };
+  empty: {
+    readonly title: string;
+    readonly detail: string;
+    readonly actionLabel?: string;
+    readonly onAction?: () => void;
+  };
 };
 
 const SHELF_PREFERENCE = {
@@ -300,7 +306,15 @@ const chatRenderers: ListRenderers<Rows> = {
       sidebarPane={item.data.sidebarPane}
     />
   ),
-  empty: ({ item }) => <ListEmptyCard title={item.data.title} detail={item.data.detail} />,
+  empty: ({ item }) => (
+    <ListEmptyCard
+      title={item.data.title}
+      detail={item.data.detail}
+      {...(item.data.actionLabel && item.data.onAction
+        ? { action: { label: item.data.actionLabel, onPress: item.data.onAction } }
+        : {})}
+    />
+  ),
 };
 
 // Keep every thread in its own native cell so inserts above the viewport preserve the
@@ -421,7 +435,9 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.state === right.data.state &&
     left.data.sidebarPane === right.data.sidebarPane,
   empty: (left, right) =>
-    left.data.title === right.data.title && left.data.detail === right.data.detail,
+    left.data.title === right.data.title &&
+    left.data.detail === right.data.detail &&
+    left.data.actionLabel === right.data.actionLabel,
 };
 
 function sameListItem<Key extends keyof Rows & string>(
@@ -454,6 +470,7 @@ function useThreadListSearchMatches(input: {
     readonly projectId: ProjectId;
   }> | null;
   readonly query: string;
+  readonly intelligentQuery: string | null;
   readonly projectTitleByKey: ReadonlyMap<string, string>;
   readonly environmentLabelById: ReadonlyMap<EnvironmentId, string> | undefined;
 }) {
@@ -468,6 +485,11 @@ function useThreadListSearchMatches(input: {
     [projectRefs],
   );
   const search = useThreadSearch(input.environmentIds, input.query, scope);
+  const intelligentSearch = useIntelligentThreadSearch(
+    input.environmentIds,
+    input.intelligentQuery,
+    scope,
+  );
   const rankedKeys = useMemo(() => {
     if (search.matches.length === 0) return [];
     const subjectByKey = new Map(
@@ -493,16 +515,29 @@ function useThreadListSearchMatches(input: {
   });
   if (order !== shownOrder) setShownOrder(order);
   const searchMatches = useMemo(() => {
-    if (order.keys.length === 0) return NO_MATCHES;
+    if (order.keys.length === 0 && intelligentSearch.matches.length === 0) return NO_MATCHES;
     const matchByKey = new Map(search.matches.map((match) => [threadSearchMatchKey(match), match]));
-    return new Map(
-      order.keys.flatMap((key) => {
-        const match = matchByKey.get(key);
-        return match ? [[key, match] as const] : [];
-      }),
-    );
-  }, [order, search.matches]);
-  return { search, searchMatches };
+    const combined = new Map<string, EnvironmentThreadSearchMatch>();
+    for (const match of intelligentSearch.matches) {
+      const key = threadSearchMatchKey(match);
+      if (combined.has(key)) continue;
+      combined.set(key, {
+        environmentId: match.environmentId,
+        threadId: match.threadId,
+        projectId: match.projectId,
+        source: "assistant",
+        snippet: match.reason,
+        messageCreatedAt: null,
+      });
+    }
+    for (const key of order.keys) {
+      if (combined.has(key)) continue;
+      const match = matchByKey.get(key);
+      if (match) combined.set(key, match);
+    }
+    return combined;
+  }, [intelligentSearch.matches, order, search.matches]);
+  return { search, intelligentSearch, searchMatches };
 }
 
 /** Takes the grace-expiry version so a memo keyed on it re-observes when a grace ends. */
@@ -778,11 +813,22 @@ function ChatsContent() {
   );
   const environmentCount = environments.length;
   const searchEnvironmentLabelById = environmentCount > 1 ? labelByEnvironmentId : undefined;
-  const { search: threadSearch, searchMatches } = useThreadListSearchMatches({
+  const [intelligentQuery, setIntelligentQuery] = useState<string | null>(null);
+  const [previousSearchQuery, setPreviousSearchQuery] = useState(query);
+  if (previousSearchQuery !== query) {
+    setPreviousSearchQuery(query);
+    if (intelligentQuery !== null) setIntelligentQuery(null);
+  }
+  const {
+    search: threadSearch,
+    intelligentSearch,
+    searchMatches,
+  } = useThreadListSearchMatches({
     threads,
     environmentIds: searchEnvironmentIds,
     projectRefs,
     query,
+    intelligentQuery,
     projectTitleByKey: searchProjectTitleByKey,
     environmentLabelById: searchEnvironmentLabelById,
   });
@@ -1286,41 +1332,86 @@ function ChatsContent() {
 
   const selectedEnvironmentLabel =
     environmentFilter === "all" ? null : (labelByEnvironmentId.get(environmentFilter) ?? null);
-  const listEmpty =
-    searchQuery !== "" && threadSearch.isPending
+  const canRunIntelligentSearch = searchQuery.trim().length >= 2 && intelligentSearch.isAvailable;
+  const triggerIntelligentSearch = useCallback(() => {
+    const trimmed = searchQuery.trim();
+    if (trimmed.length < 2 || !intelligentSearch.isAvailable) return;
+    setIntelligentQuery(trimmed);
+  }, [intelligentSearch.isAvailable, searchQuery]);
+  const clearIntelligentSearch = useCallback(() => {
+    setIntelligentQuery(null);
+  }, []);
+  const listEmpty: {
+    readonly title: string;
+    readonly detail: string;
+    readonly actionLabel?: string;
+    readonly onAction?: () => void;
+  } =
+    searchQuery !== "" && intelligentQuery !== null && intelligentSearch.isPending
       ? {
-          title: m(msg("Searching thread messages…")),
-          detail: m(msg`Looking for "${{ query: searchQuery }}" in messages.`),
+          title: m(msg("Running intelligent search…")),
+          detail: m(msg`Finding threads related to "${{ query: searchQuery }}".`),
         }
-      : searchQuery !== "" && threadSearch.failed
+      : searchQuery !== "" && intelligentQuery !== null && intelligentSearch.failed
         ? {
-            title: m(msg("Search failed")),
-            detail: m(
-              msg`Couldn't search messages for "${{ query: searchQuery }}". Change the search to try again.`,
-            ),
+            title: m(msg("Intelligent search failed")),
+            detail: m(msg`Couldn't run intelligent search for "${{ query: searchQuery }}".`),
+            actionLabel: m(msg("Try again")),
+            onAction: triggerIntelligentSearch,
           }
-        : searchQuery !== ""
+        : searchQuery !== "" && intelligentQuery !== null
           ? {
-              title: m(msg("No results")),
-              detail: m(msg`No threads matching "${{ query: searchQuery }}".`),
+              title: m(msg("No intelligent matches")),
+              detail: m(msg`No threads related to "${{ query: searchQuery }}".`),
+              actionLabel: m(msg("Hide intelligent search")),
+              onAction: clearIntelligentSearch,
             }
-          : projectScope !== null
+          : searchQuery !== "" && threadSearch.isPending
             ? {
-                title: m(msg`No threads in ${{ name: projectScope.title }}`),
-                detail: m(msg("Choose another project or create a new task.")),
+                title: m(msg("Searching thread messages…")),
+                detail: m(msg`Looking for "${{ query: searchQuery }}" in messages.`),
               }
-            : environmentFilter !== "all"
+            : searchQuery !== "" && threadSearch.failed
               ? {
-                  title:
-                    selectedEnvironmentLabel === null
-                      ? m(msg("No threads in this environment"))
-                      : m(msg`No threads in ${{ name: selectedEnvironmentLabel }}`),
-                  detail: m(msg("Choose another environment or create a new task.")),
+                  title: m(msg("Search failed")),
+                  detail: m(
+                    msg`Couldn't search messages for "${{ query: searchQuery }}". Change the search to try again.`,
+                  ),
+                  ...(canRunIntelligentSearch
+                    ? {
+                        actionLabel: m(msg("Try intelligent search")),
+                        onAction: triggerIntelligentSearch,
+                      }
+                    : {}),
                 }
-              : {
-                  title: m(msg("No threads yet")),
-                  detail: m(msg("Create a task to start a new coding session.")),
-                };
+              : searchQuery !== ""
+                ? {
+                    title: m(msg("No results")),
+                    detail: m(msg`No threads matching "${{ query: searchQuery }}".`),
+                    ...(canRunIntelligentSearch
+                      ? {
+                          actionLabel: m(msg("Try intelligent search")),
+                          onAction: triggerIntelligentSearch,
+                        }
+                      : {}),
+                  }
+                : projectScope !== null
+                  ? {
+                      title: m(msg`No threads in ${{ name: projectScope.title }}`),
+                      detail: m(msg("Choose another project or create a new task.")),
+                    }
+                  : environmentFilter !== "all"
+                    ? {
+                        title:
+                          selectedEnvironmentLabel === null
+                            ? m(msg("No threads in this environment"))
+                            : m(msg`No threads in ${{ name: selectedEnvironmentLabel }}`),
+                        detail: m(msg("Choose another environment or create a new task.")),
+                      }
+                    : {
+                        title: m(msg("No threads yet")),
+                        detail: m(msg("Create a task to start a new coding session.")),
+                      };
 
   const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));
   const [noticeClearance, setNoticeClearance] = useState(0);
@@ -1388,7 +1479,12 @@ function ChatsContent() {
     return thread ? { environmentId: thread.environmentId, projectId: thread.projectId } : null;
   }, [selectedThreadKey, threads]);
 
-  const { title: emptyTitle, detail: emptyDetail } = listEmpty;
+  const {
+    title: emptyTitle,
+    detail: emptyDetail,
+    actionLabel: emptyActionLabel,
+    onAction: emptyOnAction,
+  } = listEmpty;
   const hiddenSettledCount = layout.hiddenSettledCount;
 
   // Chats stays mounted under a thread. Submit rows only when Chats is visible. A layout effect
@@ -1509,7 +1605,12 @@ function ChatsContent() {
       listRows.push({
         type: "empty",
         key: "empty",
-        data: { title: emptyTitle, detail: emptyDetail },
+        data: {
+          title: emptyTitle,
+          detail: emptyDetail,
+          ...(emptyActionLabel ? { actionLabel: emptyActionLabel } : {}),
+          ...(emptyOnAction ? { onAction: emptyOnAction } : {}),
+        },
       });
     if (settledShelfExpanded && hiddenSettledCount > 0) {
       listRows.push({
@@ -1573,6 +1674,8 @@ function ChatsContent() {
     toggleShelf,
     emptyTitle,
     emptyDetail,
+    emptyActionLabel,
+    emptyOnAction,
     settledShelfExpanded,
     hiddenSettledCount,
     olderSettledState,

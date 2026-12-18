@@ -28,7 +28,7 @@ import { readThreadShell, usePaletteThreadShells } from "../state/entities";
 import { useEnvironments } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
-import { useThreadSearch } from "../state/queries";
+import { useIntelligentThreadSearch, useThreadSearch } from "../state/queries";
 import { primaryServerProvidersAtom } from "../state/server";
 import { threadEnvironment } from "../state/threads";
 import { useStableCallback } from "../hooks/useStableCallback";
@@ -113,11 +113,18 @@ function PaletteThreadPullRequestNumber({ thread }: { thread: SidebarThreadSumma
   );
 }
 
-function useConnectedThreadSearch(query: string) {
+function useConnectedEnvironmentIdsForPalette() {
   const { environments } = useEnvironments();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
   const environmentIds: ReadonlyArray<EnvironmentId> = environments
     .filter((environment) => environment.connection.phase === "connected")
+    .map((environment) => environment.environmentId);
+  const intelligentEnvironmentIds: ReadonlyArray<EnvironmentId> = environments
+    .filter(
+      (environment) =>
+        environment.connection.phase === "connected" &&
+        environment.serverConfig?.environment.capabilities.intelligentThreadSearch === true,
+    )
     .map((environment) => environment.environmentId);
   // The palette matches environment names when there are several; older rows must match the same.
   const environmentLabels =
@@ -129,6 +136,11 @@ function useConnectedThreadSearch(query: string) {
           }),
         )
       : undefined;
+  return { environmentIds, intelligentEnvironmentIds, environmentLabels };
+}
+
+function useConnectedThreadSearch(query: string) {
+  const { environmentIds, environmentLabels } = useConnectedEnvironmentIdsForPalette();
   return useThreadSearch(
     environmentIds,
     query,
@@ -222,12 +234,23 @@ function useThreadActionItems(input: {
 export function useCommandPaletteThreadItems(input: {
   readonly activeThread: PaletteActiveThread | null;
   readonly threadSearchQuery: string;
+  readonly intelligentSearchQuery?: string | null;
   readonly hasInteractedWithResults?: boolean;
 }) {
-  const { activeThread, threadSearchQuery, hasInteractedWithResults = false } = input;
+  const {
+    activeThread,
+    threadSearchQuery,
+    intelligentSearchQuery = null,
+    hasInteractedWithResults = false,
+  } = input;
   const messages = useMessages();
   const navigate = useNavigate();
+  const { intelligentEnvironmentIds } = useConnectedEnvironmentIdsForPalette();
   const messageSearch = useConnectedThreadSearch(threadSearchQuery);
+  const intelligentSearch = useIntelligentThreadSearch(
+    intelligentEnvironmentIds,
+    intelligentSearchQuery,
+  );
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   // Ranking is relative to when the palette opened, so rows do not reorder as time passes.
   const [now] = useState(() => Date.now());
@@ -320,11 +343,27 @@ export function useCommandPaletteThreadItems(input: {
     .slice(0, order.shown)
     .flatMap((value) => messageItemByValue.get(value) ?? []);
 
+  const intelligentThreadItems = intelligentSearch.matches.flatMap((match) => {
+    const item = itemByValue.get(`thread:${match.environmentId}:${match.threadId}`);
+    if (!item) return [];
+    return [
+      {
+        ...item,
+        description: match.reason,
+        descriptionBelow: true,
+      },
+    ];
+  });
+
   return {
     threadItems,
     threadMessageItems,
+    intelligentThreadItems,
     now,
     isSearchPending: messageSearch.isPending,
     isSearchFailed: messageSearch.failed,
+    isIntelligentSearchPending: intelligentSearch.isPending,
+    isIntelligentSearchFailed: intelligentSearch.failed,
+    isIntelligentSearchAvailable: intelligentSearch.isAvailable,
   };
 }

@@ -121,6 +121,35 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface ThreadSearchCandidate {
+  readonly index: number;
+  readonly title: string;
+  readonly projectTitle: string;
+  readonly branch: string | null;
+  readonly updatedAt: string;
+  readonly pullRequests?: ReadonlyArray<string> | undefined;
+  readonly firstUserMessage?: string | undefined;
+  readonly latestUserMessage?: string | undefined;
+}
+
+export interface ThreadSearchGenerationInput {
+  readonly cwd: string;
+  readonly query: string;
+  readonly candidates: ReadonlyArray<ThreadSearchCandidate>;
+  readonly limit: number;
+  readonly modelSelection: ModelSelection;
+  readonly responseTimeout?: `${number} ${Duration.Unit}` | undefined;
+}
+
+export interface ThreadSearchGenerationMatch {
+  readonly index: number;
+  readonly reason: string;
+}
+
+export interface ThreadSearchGenerationResult {
+  readonly matches: ReadonlyArray<ThreadSearchGenerationMatch>;
+}
+
 export interface ProviderTextGeneration {
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
@@ -145,4 +174,8 @@ export interface ProviderTextGeneration {
   readonly generateReviewGuide: (
     input: ReviewGuideGenerationInput,
   ) => Effect.Effect<ReviewGuideGenerationResult, TextGenerationError>;
+
+  readonly searchThreads: (
+    input: ThreadSearchGenerationInput,
+  ) => Effect.Effect<ThreadSearchGenerationResult, TextGenerationError>;
 }
