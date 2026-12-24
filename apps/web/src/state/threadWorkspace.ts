@@ -28,9 +28,6 @@ export const canMoveThreadWorkspaceAtom = Atom.family((environmentId: Environmen
 export interface ThreadWorkspaceDialogRequest {
   readonly id: number;
   readonly thread: ScopedThreadRef;
-  readonly mode: "project" | "scratch";
-  /** Preselected destination, set when the thread was dropped on a project folder. */
-  readonly projectId?: ProjectId;
 }
 
 export const threadWorkspaceDialogAtom = Atom.make<ThreadWorkspaceDialogRequest | null>(null).pipe(
@@ -45,7 +42,8 @@ registerThreadOverlay((shown) => {
   const palette = useCommandPaletteStore.getState();
   if (
     palette.open &&
-    palette.openIntent?.kind === "change-workspace-folder" &&
+    (palette.openIntent?.kind === "change-workspace-folder" ||
+      palette.openIntent?.kind === "move-thread-to-project") &&
     !shown(scopedThreadKey(palette.openIntent.target.thread))
   ) {
     dispatchCommandPalette({ _tag: "SetOpen", open: false });
@@ -65,11 +63,20 @@ export function openThreadWorkspaceDialog(
     }
     return;
   }
+  if (mode === "project") {
+    if (isCommandPaletteMounted()) {
+      // The palette draws in the main window, which a thread pop-out can cover.
+      void window.desktopBridge?.revealWindow();
+      dispatchCommandPalette({
+        _tag: "OpenMoveThreadToProject",
+        target: { thread, ...(projectId !== undefined ? { projectId } : {}) },
+      });
+    }
+    return;
+  }
   appAtomRegistry.set(threadWorkspaceDialogAtom, {
     id: ++nextRequestId,
     thread,
-    mode,
-    ...(projectId !== undefined ? { projectId } : {}),
   });
 }
 

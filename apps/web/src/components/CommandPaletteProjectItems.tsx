@@ -130,6 +130,24 @@ export function buildNewThreadInProjectItems(
   });
 }
 
+/** Projects as destinations of "Move thread to project". */
+export function buildMoveThreadProjectItems(input: ProjectItemsInput) {
+  return buildProjectActionItems({
+    projects: input.projects,
+    valuePrefix: "move-thread-to",
+    renderDescription: (project) => (
+      <ProjectLocationDescription
+        location={input.locationByEnvironmentId.get(project.environmentId)}
+        workspaceRoot={project.workspaceRoot}
+      />
+    ),
+    icon: projectFaviconIcon(input),
+    runProject: input.runProject,
+    keepOpen: true,
+    ...(input.pin ? { pin: input.pin } : {}),
+  });
+}
+
 function ProjectLocationDescription(props: {
   readonly location: CommandPaletteProjectLocation | undefined;
   readonly workspaceRoot: string;

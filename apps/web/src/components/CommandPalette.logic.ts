@@ -92,9 +92,16 @@ export interface WorkspaceFolderPickerTarget {
   readonly mode: "directory" | "project-directory";
 }
 
+export interface MoveThreadTarget {
+  readonly thread: ScopedThreadRef;
+  /** Preselected destination, set when the thread was dropped on a project folder. */
+  readonly projectId?: ProjectId;
+}
+
 export type CommandPaletteOpenIntent =
   | { readonly kind: "new-thread-in" | "change-theme" }
   | { readonly kind: "change-workspace-folder"; readonly target: WorkspaceFolderPickerTarget }
+  | { readonly kind: "move-thread-to-project"; readonly target: MoveThreadTarget }
   | {
       readonly kind: "add-project";
       /** The draft a project is being picked for; one with user content moves to it. */
@@ -128,6 +135,7 @@ export type CommandPaletteUiAction =
   | { readonly _tag: "OpenAddProject"; readonly draftId?: DraftId }
   | { readonly _tag: "OpenNewThreadIn" }
   | { readonly _tag: "OpenWorkspaceFolder"; readonly target: WorkspaceFolderPickerTarget }
+  | { readonly _tag: "OpenMoveThreadToProject"; readonly target: MoveThreadTarget }
   | { readonly _tag: "OpenChangeTheme" }
   | {
       readonly _tag: "OpenChildSearch";
@@ -192,6 +200,8 @@ export function reduceCommandPaletteUiState(
       });
     case "OpenWorkspaceFolder":
       return openWithIntent({ kind: "change-workspace-folder", target: action.target });
+    case "OpenMoveThreadToProject":
+      return openWithIntent({ kind: "move-thread-to-project", target: action.target });
     case "OpenNewThreadIn":
       return openWithIntent({ kind: "new-thread-in" });
     case "OpenChangeTheme":
@@ -427,6 +437,7 @@ export function buildProjectActionItems(input: {
   renderDescription?: (project: CommandPaletteProject) => ReactNode;
   shortcutCommand?: KeybindingCommand;
   pin?: (project: CommandPaletteProject) => CommandPaletteItemPin | null;
+  keepOpen?: boolean;
 }): CommandPaletteActionItem[] {
   return input.projects.map((project) => {
     const pin = input.pin?.(project) ?? null;
@@ -446,6 +457,7 @@ export function buildProjectActionItems(input: {
       icon: input.icon(project),
       ...(input.shortcutCommand !== undefined ? { shortcutCommand: input.shortcutCommand } : {}),
       ...(pin ? { pin } : {}),
+      ...(input.keepOpen ? { keepOpen: true } : {}),
       run: async () => {
         await input.runProject(project);
       },

@@ -109,6 +109,7 @@ export function useCommandPaletteThreadActions(input: {
     return {
       ...shared,
       kind: "action",
+      ...(item.id === "move-workspace" ? { keepOpen: true } : {}),
       ...(shortcutCommand ? { shortcutCommand } : {}),
       ...(item.checked !== undefined ? { checked: item.checked } : {}),
       ...(item.checked
