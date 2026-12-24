@@ -888,21 +888,38 @@ export const make = Effect.gen(function* () {
       readonly context?: SourceControlProvider.SourceControlProviderContext | undefined;
     }) {
       const locator = yield* resolveRepository({ ...input, contextRemoteOnly: true });
-      // Search finds nothing under a renamed repository's old name, which a remote can still hold.
-      const { full_name: repository } = yield* readRepository(locator);
       const allowReserve = yield* SourceControlRateLimit.Interactive;
-      const { search } = yield* asAccountOf(
-        locator,
-        graphqlRead(
-          { host: locator.host, operation: "findPullRequestByHead", allowReserve },
-          "GitHub returned an invalid pull request search.",
-          client.PullRequestsWithCommit({ q: `repo:${repository} is:pr ${input.commit}` }),
-        ),
+      const searchIn = (repository: string) =>
+        asAccountOf(
+          locator,
+          graphqlRead(
+            { host: locator.host, operation: "findPullRequestByHead", allowReserve },
+            "GitHub returned an invalid pull request search.",
+            client.PullRequestsWithCommit({
+              owner: locator.owner,
+              name: locator.name,
+              q: `repo:${repository} is:pr ${input.commit}`,
+            }),
+            repositoryUnreadable(locator),
+          ),
+        );
+      const remoteName = `${locator.owner}/${locator.name}`;
+      let result = yield* searchIn(remoteName);
+      const currentName = result.repository?.nameWithOwner;
+      if (currentName === undefined) return yield* failure(repositoryUnreadable(locator));
+      if (currentName.toLowerCase() !== remoteName.toLowerCase())
+        result = yield* searchIn(currentName);
+      const nodes = result.search.nodes ?? [];
+      if (result.search.issueCount > nodes.length)
+        return yield* failure("GitHub returned only some of the pull requests with this commit.");
+      const numbers = nodes.flatMap((node) =>
+        node?.__typename === "PullRequest" && node.headRefOid === input.commit
+          ? [String(node.number)]
+          : [],
       );
-      const numbers = (search.nodes ?? []).flatMap((node) =>
-        node?.__typename === "PullRequest" && node.headRefOid === input.commit ? [node.number] : [],
-      );
-      return numbers.length === 0 ? null : Math.min(...numbers);
+      // Several can share a head; a ref listing, which sorts by name, would give this one first.
+      const [first] = numbers.toSorted();
+      return first === undefined ? null : Number(first);
     },
   );
 

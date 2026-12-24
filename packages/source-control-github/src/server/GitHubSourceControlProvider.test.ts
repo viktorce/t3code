@@ -574,27 +574,20 @@ describe("GitHubSourceControlProvider.findChangeRequestNumberByHead", () => {
     });
     // A rollup holds the commit without being headed by it.
     let rows = [row(5, "b".repeat(40))];
-    const paths: string[] = [];
+    let issueCount = 1;
     const { layer, graphqlCalls } = harness({
       remotes: remotesOutput(
         ["origin", "git@github.com:acme/web.git"],
         ["upstream", "git@github.com:other/web.git"],
       ),
-      api: {
-        rest: (input) =>
-          Effect.sync(() => {
-            paths.push(input.path);
-            return restResponse({
-              full_name: "acme/renamed",
-              html_url: "https://github.com/acme/renamed",
-              ssh_url: "git@github.com:acme/renamed.git",
-            });
-          }),
+      graphql: ({ q }) => {
+        const renamed = String(q).startsWith("repo:acme/renamed ");
+        const search = renamed ? { issueCount, nodes: rows } : { issueCount: 0, nodes: [] };
+        return new Response(
+          encodeJson({ data: { repository: { nameWithOwner: "acme/renamed" }, search } }),
+          { headers: { "content-type": "application/json" } },
+        );
       },
-      graphql: () =>
-        new Response(encodeJson({ data: { search: { nodes: rows } } }), {
-          headers: { "content-type": "application/json" },
-        }),
     });
     return Effect.gen(function* () {
       const gh = yield* GitHubSourceControlProvider.make;
@@ -604,12 +597,20 @@ describe("GitHubSourceControlProvider.findChangeRequestNumberByHead", () => {
         commit,
       });
       assert.isNull(yield* find);
-      rows = [...rows, row(8, commit)];
-      assert.strictEqual(yield* find, 8);
-      assert.strictEqual(paths[0], "repos/acme/web");
-      assert.deepStrictEqual(graphqlCalls[0]?.lookups, [
-        { q: `repo:acme/renamed is:pr ${commit}` },
-      ]);
+      assert.deepStrictEqual(
+        graphqlCalls.flatMap((call) => call.lookups),
+        ["acme/web", "acme/renamed"].map((repository) => ({
+          owner: "acme",
+          name: "web",
+          q: `repo:${repository} is:pr ${commit}`,
+        })),
+      );
+      rows = [...rows, row(99, commit), row(100, commit)];
+      issueCount = 3;
+      assert.strictEqual(yield* find, 100);
+      // An answer missing rows cannot say that no pull request has this head.
+      issueCount = 4;
+      assert.strictEqual((yield* Effect.flip(find))._tag, "SourceControlProviderError");
     }).pipe(Effect.provide(layer));
   });
 });

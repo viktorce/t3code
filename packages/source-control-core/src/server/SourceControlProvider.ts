@@ -234,7 +234,8 @@ export class SourceControlProvider extends Context.Service<
     }) => Effect.Effect<ChangeRequest, SourceControlProviderError>;
     /**
      * The number of the change request whose head is `commit` in the context's repository, for a
-     * host that can look one up. Absent means the caller lists the remote's change request refs.
+     * host that can look one up. Fails when the host cannot answer in full. The caller then lists
+     * the remote's change request refs, as it does when this is absent.
      */
     readonly findChangeRequestNumberByHead?: (input: {
       readonly cwd: string;

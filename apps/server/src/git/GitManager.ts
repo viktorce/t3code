@@ -4206,13 +4206,18 @@ export const make = Effect.gen(function* () {
   }, withBranchPullRequestGitReads);
 
   const listChangeRequestNumberByHead = Effect.fn("GitManager.listChangeRequestNumberByHead")(
-    function* (cwd: string, commit: string, headRef: (number: number) => string) {
+    function* (
+      cwd: string,
+      remoteName: string,
+      commit: string,
+      headRef: (number: number) => string,
+    ) {
       let number: number | null = null;
       // Git cannot ask a remote for the refs at a commit, so the listing is read line by line.
       yield* gitCore.execute({
         operation: "GitManager.commitPullRequest.remoteRefs",
         cwd,
-        args: ["ls-remote", "--refs", "--", yield* gitCore.resolvePrimaryRemoteName(cwd)],
+        args: ["ls-remote", "--refs", "--", remoteName],
         timeoutMs: 20_000,
         maxOutputBytes: 64 * 1024,
         appendTruncationMarker: true,
@@ -4234,14 +4239,18 @@ export const make = Effect.gen(function* () {
   const commitPullRequest: GitManager["Service"]["commitPullRequest"] = Effect.fn(
     "GitManager.commitPullRequest",
   )(function* ({ cwd, commit }) {
-    const provider = yield* sourceControlProvider(cwd);
+    const { provider, context } = yield* sourceControlProviders.resolveHandle({ cwd });
     const headRef = sourceControlDefinitions.get(provider.kind).changeRequestHeadRef;
     if (headRef === undefined) return null;
-    // A busy repository's ref listing is megabytes, so a host that can look the commit up does.
-    const number = yield* (
-      provider.findChangeRequestNumberByHead?.({ cwd, commit }) ??
-      listChangeRequestNumberByHead(cwd, commit, headRef)
-    );
+    const remoteName = yield* gitCore.resolvePrimaryRemoteName(cwd);
+    const listed = listChangeRequestNumberByHead(cwd, remoteName, commit, headRef);
+    // A busy repository's ref listing is megabytes, so a host that can look the commit up is
+    // asked first. The provider can be bound to another remote than the primary one.
+    const asked =
+      context?.remoteName === remoteName
+        ? provider.findChangeRequestNumberByHead?.({ cwd, commit })
+        : undefined;
+    const number = yield* asked?.pipe(Effect.catch(() => listed)) ?? listed;
     if (number === null) return null;
     const pullRequest = toPullRequestInfo(
       yield* provider.getChangeRequest({ cwd, reference: String(number) }),

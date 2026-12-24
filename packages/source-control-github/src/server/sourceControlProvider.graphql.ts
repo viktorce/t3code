@@ -142,6 +142,13 @@ export declare namespace PullRequestByNumber {
   export type Result = typeof PullRequestByNumber.result.Type
 }
 
+/** A repository contains the content for a project. */
+export const PullRequestsWithCommitRepositoryRepository = Schema.Struct({
+  /** The repository's name with owner. */
+  nameWithOwner: Schema.String
+})
+export interface PullRequestsWithCommitRepositoryRepository extends Schema.Struct.Type<typeof PullRequestsWithCommitRepositoryRepository.fields> {}
+
 /** A repository pull request. */
 export const PullRequest = Schema.Struct({
   __typename: Schema.Literal("PullRequest"),
@@ -164,6 +171,11 @@ export interface SearchResultItemOther extends Schema.Struct.Type<typeof SearchR
  * potentially split across many pages.
  */
 export const SearchResultItemConnection = Schema.Struct({
+  /**
+   * The total number of issues that matched the search query. Regardless of the
+   * total number of matches, a maximum of 1,000 results will be available across all types.
+   */
+  issueCount: Shared.Int,
   /** A list of nodes. */
   nodes: Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Union([
     PullRequest,
@@ -176,17 +188,24 @@ export interface SearchResultItemConnection extends Schema.Struct.Type<typeof Se
 export const PullRequestsWithCommit = GraphQL.query("PullRequestsWithCommit", {
   document: {
     variables: [
+      { name: "owner", body: "String!" },
+      { name: "name", body: "String!" },
       { name: "q", body: "String!" }
     ],
     selections: [
-      { name: "search", body: ["(query:$", "q", " type:ISSUE first:100){nodes{__typename...on PullRequest{number headRefOid}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){nameWithOwner}"] },
+      { name: "search", body: ["(query:$", "q", " type:ISSUE first:100){issueCount nodes{__typename...on PullRequest{number headRefOid}}}"] }
     ],
     fragments: []
   },
   variables: {
+    owner: Schema.String,
+    name: Schema.String,
     q: Schema.String
   },
   result: Schema.Struct({
+    /** Lookup a given repository by the owner and repository name. */
+    repository: Schema.NullOr(PullRequestsWithCommitRepositoryRepository),
     /** Perform a search across resources, returning a maximum of 1,000 results. */
     search: SearchResultItemConnection
   })
