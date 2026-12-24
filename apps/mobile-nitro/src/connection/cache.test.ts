@@ -78,7 +78,12 @@ describe("createEnvironmentQueryStore", () => {
       // An answer over the payload limit also drops its older copy.
       yield* second.save(envA, "diff-39", "x".repeat(4 * megabyte + 1));
       expect(yield* second.load(envA, "diff-39")).toEqual(Option.none());
-      expect((yield* stored()).at(-1)).toBe("diff-38");
+      // Its room is free again: another answer evicts nothing.
+      yield* second.save(envA, "diff-0", "x".repeat(megabyte));
+      expect(yield* stored()).toEqual([
+        "diff-0",
+        ...Array.from({ length: 30 }, (_, index) => `diff-${index + 9}`),
+      ]);
     }),
   );
 

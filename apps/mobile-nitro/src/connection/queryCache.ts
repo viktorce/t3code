@@ -13,6 +13,8 @@ import * as Semaphore from "effect/Semaphore";
 const MAX_MEMORY_QUERY_ENTRIES = 400;
 /** Across environments, counting two bytes per character. */
 const MAX_MEMORY_QUERY_BYTES = 16 * 1024 * 1024;
+/** How far the ages in the index file may lag, so that refreshes do not each rewrite it. */
+const INDEX_REFRESH_MS = 60_000;
 
 /** Two independent 32-bit hashes so long JSON query keys map to short, safe filenames. */
 export function hashQueryKey(key: string): string {
@@ -42,10 +44,12 @@ const decodeIndex = Schema.decodeUnknownOption(Schema.fromJsonString(QueryCacheI
 // The rows are plain JSON. Checking up to 256 of them on each new answer would hold the main thread.
 const encodeIndex = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-const utf8Bytes = (text: string) => new TextEncoder().encode(text).length;
+const utf8Encoder = new TextEncoder();
+const utf8Bytes = (text: string) => utf8Encoder.encode(text).length;
 
 interface QueryEntry {
-  readonly payload: string;
+  /** Absent for an answer too large to keep, whose older copy must go. */
+  readonly payload: string | undefined;
   readonly updatedAt: number;
 }
 
@@ -70,16 +74,20 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
   // Saves not on disk yet. Memory may drop an entry before its write starts.
   const pending = new Map<string, QueryEntry>();
   const generations = new Map<EnvironmentId, number>();
-  const indexes = new Map<EnvironmentId, QueryCacheIndex>();
+  const indexes = new Map<
+    EnvironmentId,
+    { readonly rows: QueryCacheIndex; readonly writtenAt: number }
+  >();
   const diskLock = Semaphore.makeUnsafe(1);
 
   const cacheKey = (environmentId: EnvironmentId, key: string) => `${environmentId}\0${key}`;
   const forget = (fullKey: string) => {
-    memoryBytes -= (memory.get(fullKey)?.payload.length ?? 0) * 2;
+    memoryBytes -= (memory.get(fullKey)?.payload?.length ?? 0) * 2;
     memory.delete(fullKey);
   };
   const remember = (fullKey: string, entry: QueryEntry) => {
     forget(fullKey);
+    if (entry.payload === undefined) return;
     memory.set(fullKey, entry);
     memoryBytes += entry.payload.length * 2;
     for (const oldest of memory.keys()) {
@@ -93,35 +101,45 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
     return entry ?? pending.get(fullKey);
   };
 
-  const loadIndex = async (environmentId: EnvironmentId): Promise<QueryCacheIndex> => {
-    const stored = decodeIndex(
-      await backend.readFile(indexPath(environmentId)).catch(() => undefined),
-    );
-    if (Option.isSome(stored)) return stored.value;
+  const loadIndex = async (environmentId: EnvironmentId) => {
+    const stored = decodeIndex(await backend.readFile(indexPath(environmentId)));
+    if (Option.isSome(stored)) return { rows: stored.value, writtenAt: 0 };
     // Files no index names, such as those from before the index, would never be deleted.
     await backend.removeFiles(folderPath(environmentId));
-    return [];
+    return { rows: [], writtenAt: 0 };
   };
 
+  const writeIndex = (environmentId: EnvironmentId, rows: QueryCacheIndex) =>
+    backend.writeFile(indexPath(environmentId), encodeIndex(rows));
+
+  // In this order, an app that stops halfway leaves no file that the index does not name.
   const write = async (environmentId: EnvironmentId, key: string, entry: QueryEntry) => {
+    const { payload, updatedAt } = entry;
     const name = hashQueryKey(key);
-    const contents = encodeStoredQueryEntry({ key, ...entry });
-    const bytes = utf8Bytes(contents);
     const saved = indexes.get(environmentId) ?? (await loadIndex(environmentId));
-    const { index, evicted } = recordQueryCacheSave(saved, {
-      name,
-      bytes,
-      updatedAt: entry.updatedAt,
-    });
-    // In this order, an app that stops halfway leaves no file that the index does not name.
-    for (const old of evicted) await backend.removeFiles(filePath(environmentId, old));
-    const listed = saved.find((row) => row.name === name);
-    // Refreshing a listed answer only changes its age, which the next index write stores.
-    if (evicted.length > 0 || listed === undefined || listed.bytes < bytes) {
-      await backend.writeFile(indexPath(environmentId), encodeIndex(index));
+    const listed = saved.rows.find((row) => row.name === name);
+    if (payload === undefined || utf8Bytes(payload) > QUERY_CACHE_LIMITS.payloadBytes) {
+      const fullKey = cacheKey(environmentId, key);
+      if (memory.get(fullKey) === entry) forget(fullKey);
+      if (listed === undefined) return;
+      await backend.removeFiles(filePath(environmentId, name));
+      const rows = saved.rows.filter((row) => row !== listed);
+      await writeIndex(environmentId, rows);
+      indexes.set(environmentId, { rows, writtenAt: updatedAt });
+      return;
     }
-    indexes.set(environmentId, index);
+    const contents = encodeStoredQueryEntry({ key, payload, updatedAt });
+    const bytes = utf8Bytes(contents);
+    const { index: rows, evicted } = recordQueryCacheSave(saved.rows, { name, bytes, updatedAt });
+    for (const old of evicted) await backend.removeFiles(filePath(environmentId, old));
+    const indexIsDue =
+      evicted.length > 0 ||
+      listed === undefined ||
+      listed.bytes < bytes ||
+      updatedAt - saved.writtenAt >= INDEX_REFRESH_MS;
+    if (indexIsDue) await writeIndex(environmentId, rows);
     await backend.writeFile(filePath(environmentId, name), contents);
+    indexes.set(environmentId, { rows, writtenAt: indexIsDue ? updatedAt : saved.writtenAt });
   };
 
   /** Resolves once a write in progress is done, so that the files can be deleted. */
@@ -140,7 +158,7 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
       const oldestAllowed = (yield* Clock.currentTimeMillis) - QUERY_CACHE_LIMITS.ageMs;
       const cached = recall(fullKey);
       if (cached !== undefined && cached.updatedAt >= oldestAllowed) {
-        return Option.some(cached.payload);
+        return Option.fromUndefinedOr(cached.payload);
       }
       const generation = generations.get(environmentId) ?? 0;
       const raw = yield* Effect.tryPromise({
@@ -149,7 +167,7 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
       }).pipe(Effect.orElseSucceed(() => undefined));
       // A save during the read is newer than the file.
       const saved = recall(fullKey);
-      if (saved !== undefined && saved !== cached) return Option.some(saved.payload);
+      if (saved !== undefined && saved !== cached) return Option.fromUndefinedOr(saved.payload);
       if (raw === undefined) return Option.none<string>();
       const decoded = decodeStoredQueryEntry(raw);
       if (Option.isNone(decoded)) return Option.none<string>();
@@ -166,17 +184,16 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
       payload: string,
     ) {
       const fullKey = cacheKey(environmentId, key);
-      const entry: QueryEntry = { payload, updatedAt: yield* Clock.currentTimeMillis };
-      const fits = utf8Bytes(payload) <= QUERY_CACHE_LIMITS.payloadBytes;
-      if (fits) remember(fullKey, entry);
-      else forget(fullKey);
+      const entry: QueryEntry = {
+        // UTF-8 takes at least one byte per character. The exact count waits for an idle moment.
+        payload: payload.length > QUERY_CACHE_LIMITS.payloadBytes ? undefined : payload,
+        updatedAt: yield* Clock.currentTimeMillis,
+      };
+      remember(fullKey, entry);
       pending.set(fullKey, entry);
       const persist = Effect.tryPromise({
         try: async () => {
-          if (pending.get(fullKey) !== entry) return;
-          // An answer too large to keep must not leave its older copy to show on the next start.
-          if (fits) await write(environmentId, key, entry);
-          else await backend.removeFiles(filePath(environmentId, hashQueryKey(key)));
+          if (pending.get(fullKey) === entry) await write(environmentId, key, entry);
         },
         catch: () => undefined,
       }).pipe(Effect.ignore, Effect.uninterruptible);
