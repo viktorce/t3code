@@ -38,7 +38,10 @@ import {
   pullRequestRoutingConnectionKey,
   pullRequestRoutingPermissionFor,
 } from "@t3tools/client-runtime/connection";
-import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
+import {
+  EnvironmentQueryStore,
+  QUERY_CACHE_LIMITS,
+} from "@t3tools/client-runtime/state/query-persistence";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { VcsListRefsResult } from "@t3tools/contracts/git";
 import { ServerConfig } from "@t3tools/contracts/server";
@@ -64,10 +67,6 @@ const SERVER_CONFIG_STORE_NAME = "server-config";
 const VCS_REFS_STORE_NAME = "vcs-refs";
 const QUERY_STORE_NAME = "query";
 const QUERY_UPDATED_INDEX_NAME = "environment-updated";
-const QUERY_MAX_ROWS = 256;
-const QUERY_MAX_BYTES = 32 * 1024 * 1024;
-const QUERY_MAX_PAYLOAD_BYTES = 4 * 1024 * 1024;
-const QUERY_MAX_AGE_MS = 30 * 24 * 60 * 60_000;
 // A stats answer saves one row per listed PR, so the bounds index is walked once per batch of
 // saves. Each walk trims a batch below the caps, so the caps hold between walks. The batch count
 // lives in the database, so tabs sharing it share one count.
@@ -428,7 +427,6 @@ function removeDatabaseValuesInRangeOnConnection(
   }).pipe(Effect.withSpan("web.connectionStorage.removeDatabaseValuesInRange"));
 }
 
-// Mirrors mobile's pull-request cache bounds, per environment.
 function saveQueryOnConnection(
   database: IDBDatabase,
   environmentId: EnvironmentId,
@@ -448,7 +446,7 @@ function saveQueryOnConnection(
       });
       const store = transaction.objectStore(QUERY_STORE_NAME);
       // An answer too large to keep must not leave its older copy to paint on the next start.
-      if (bytes > QUERY_MAX_PAYLOAD_BYTES) {
+      if (bytes > QUERY_CACHE_LIMITS.payloadBytes) {
         store.delete(queryCacheKey(environmentId, key));
         return;
       }
@@ -480,9 +478,9 @@ function saveQueryOnConnection(
           kept += 1;
           totalBytes += rowBytes;
           if (
-            kept > QUERY_MAX_ROWS - QUERY_PRUNE_BATCH_ROWS ||
-            totalBytes > QUERY_MAX_BYTES - QUERY_PRUNE_BATCH_BYTES ||
-            rowUpdatedAt < updatedAt - QUERY_MAX_AGE_MS
+            kept > QUERY_CACHE_LIMITS.rows - QUERY_PRUNE_BATCH_ROWS ||
+            totalBytes > QUERY_CACHE_LIMITS.bytes - QUERY_PRUNE_BATCH_BYTES ||
+            rowUpdatedAt < updatedAt - QUERY_CACHE_LIMITS.ageMs
           ) {
             store.delete(cursor.primaryKey);
           }
@@ -1278,7 +1276,7 @@ export const layer = Layer.effectContext(
           const now = yield* Clock.currentTimeMillis;
           return isStoredQuery(stored) &&
             stored.environmentId === environmentId &&
-            stored.updatedAt >= now - QUERY_MAX_AGE_MS
+            stored.updatedAt >= now - QUERY_CACHE_LIMITS.ageMs
             ? Option.some(stored.payload)
             : Option.none();
         },

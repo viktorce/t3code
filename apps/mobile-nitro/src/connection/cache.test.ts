@@ -16,12 +16,13 @@ describe("createEnvironmentQueryStore", () => {
       let reads = 0;
       const backend = {
         readFile: async (path: string) => {
-          reads += 1;
+          if (!path.endsWith("/index.json")) reads += 1;
           return files.get(path);
         },
         writeFile: async (path: string, contents: string) => {
           files.set(path, contents);
         },
+        removeFiles: async () => {},
       };
 
       const first = createEnvironmentQueryStore(backend);
@@ -38,6 +39,49 @@ describe("createEnvironmentQueryStore", () => {
     }),
   );
 
+  it.effect("keeps the newest answers within its limits, also after an app start", () =>
+    Effect.gen(function* () {
+      const megabyte = 1024 * 1024;
+      // Written by an app version without an index.
+      const files = new Map([["env-a/queries/old.json", "old"]]);
+      const open = () =>
+        createEnvironmentQueryStore({
+          readFile: async (path) => files.get(path),
+          writeFile: async (path, contents) => {
+            files.set(path, contents);
+          },
+          removeFiles: async (path) => {
+            for (const file of files.keys())
+              if (file === path || file.startsWith(`${path}/`)) files.delete(file);
+          },
+        }).store;
+      const stored = () =>
+        Effect.filter(
+          Array.from({ length: 40 }, (_, index) => `diff-${index}`),
+          (key) => Effect.map(open().load(envA, key), Option.isSome),
+        );
+
+      const first = open();
+      for (let index = 0; index < 20; index++) {
+        yield* first.save(envA, `diff-${index}`, "x".repeat(megabyte));
+      }
+      const second = open();
+      for (let index = 20; index < 40; index++) {
+        yield* second.save(envA, `diff-${index}`, "x".repeat(megabyte));
+      }
+      // Each file is slightly over 1 MiB, so 31 fit in 32 MiB.
+      expect(yield* stored()).toEqual(
+        Array.from({ length: 31 }, (_, index) => `diff-${index + 9}`),
+      );
+      expect(files.size).toBe(31 + 1);
+
+      // An answer over the payload limit also drops its older copy.
+      yield* second.save(envA, "diff-39", "x".repeat(4 * megabyte + 1));
+      expect(yield* second.load(envA, "diff-39")).toEqual(Option.none());
+      expect((yield* stored()).at(-1)).toBe("diff-38");
+    }),
+  );
+
   it.effect("clears only the target environment and ignores corrupt or mismatched files", () =>
     Effect.gen(function* () {
       const files = new Map<string, string>();
@@ -46,12 +90,13 @@ describe("createEnvironmentQueryStore", () => {
         writeFile: async (path, contents) => {
           files.set(path, contents);
         },
+        removeFiles: async () => {},
       });
 
       yield* queryStore.store.save(envA, "key-1", "payload-a");
       yield* queryStore.store.save(envB, "key-1", "payload-b");
 
-      queryStore.clearEnvironment(envA);
+      yield* queryStore.clearEnvironment(envA);
       files.clear();
 
       expect(yield* queryStore.store.load(envA, "key-1")).toEqual(Option.none());
@@ -65,7 +110,7 @@ describe("createEnvironmentQueryStore", () => {
       // Mismatched envelope key returns None safely (protects against hash collisions).
       files.set(
         `${encodeURIComponent(envA)}/queries/${hashQueryKey(key)}.json`,
-        JSON.stringify({ key: "different-key", payload: "wrong" }),
+        JSON.stringify({ key: "different-key", payload: "wrong", updatedAt: 0 }),
       );
       expect(yield* queryStore.store.load(envA, key)).toEqual(Option.none());
     }),
