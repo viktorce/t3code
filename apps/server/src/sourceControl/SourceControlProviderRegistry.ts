@@ -224,6 +224,15 @@ function bindProviderContext(
         context: input.context ?? context,
       });
     }),
+    ...(provider.findChangeRequestNumberByHead === undefined
+      ? {}
+      : {
+          findChangeRequestNumberByHead: (input) =>
+            provider.findChangeRequestNumberByHead!({
+              ...input,
+              context: input.context ?? context,
+            }),
+        }),
     createChangeRequest: Effect.fnUntraced(function* (input) {
       return yield* provider.createChangeRequest({
         ...input,

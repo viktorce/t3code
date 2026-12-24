@@ -76,6 +76,7 @@ import {
   PullRequestByNumber,
   PullRequestNode,
   PullRequestsByHead,
+  PullRequestsWithCommit,
 } from "./sourceControlProvider.graphql.ts";
 
 // Decode rows separately to isolate malformed PRs within shared documents.
@@ -640,16 +641,21 @@ export const make = Effect.gen(function* () {
       readonly cwd: string;
       readonly host?: string | undefined;
       readonly context?: SourceControlProvider.SourceControlProviderContext | undefined;
+      /** The context's own remote, not the repository gh would pick for the checkout. */
+      readonly contextRemoteOnly?: boolean;
     }) {
+      const onlyRemote = input.contextRemoteOnly === true ? input.context : undefined;
       const envRepository = environment.GH_REPO?.trim();
       const hostHint = input.host ?? contextHost(input.context);
       const defaultHost = (hostHint ?? environment.GH_HOST ?? "github.com").toLowerCase();
-      if (envRepository) {
+      if (envRepository && onlyRemote === undefined) {
         const locator = parseGitHubRepositorySelector(envRepository, defaultHost);
         if (locator !== null) return locator;
       }
       const { host, locator } = resolveGitHubRepository({
-        ...(yield* readRemotes(input.cwd)),
+        ...(onlyRemote === undefined
+          ? yield* readRemotes(input.cwd)
+          : { remotes: `${onlyRemote.remoteName}\t${onlyRemote.remoteUrl} (fetch)`, resolved: "" }),
         hostHint,
         defaultHost,
       });
@@ -669,9 +675,11 @@ export const make = Effect.gen(function* () {
   );
 
   const client = yield* GraphQLClient.make(
-    GraphQLGroup.make(LenientPullRequestsByHead, PullRequestByNumber).middleware(
-      GitHubGraphQlClient.GitHubGraphQlAuth,
-    ),
+    GraphQLGroup.make(
+      LenientPullRequestsByHead,
+      PullRequestByNumber,
+      PullRequestsWithCommit,
+    ).middleware(GitHubGraphQlClient.GitHubGraphQlAuth),
   ).pipe(Effect.provide(GitHubGraphQlClient.layer));
 
   const graphqlRead = <A, E, R>(
@@ -872,6 +880,31 @@ export const make = Effect.gen(function* () {
     }
     return decoded.success;
   });
+
+  const findNumberByHead = Effect.fn("GitHubSourceControlProvider.findNumberByHead")(
+    function* (input: {
+      readonly cwd: string;
+      readonly commit: string;
+      readonly context?: SourceControlProvider.SourceControlProviderContext | undefined;
+    }) {
+      const locator = yield* resolveRepository({ ...input, contextRemoteOnly: true });
+      // Search finds nothing under a renamed repository's old name, which a remote can still hold.
+      const { full_name: repository } = yield* readRepository(locator);
+      const allowReserve = yield* SourceControlRateLimit.Interactive;
+      const { search } = yield* asAccountOf(
+        locator,
+        graphqlRead(
+          { host: locator.host, operation: "findPullRequestByHead", allowReserve },
+          "GitHub returned an invalid pull request search.",
+          client.PullRequestsWithCommit({ q: `repo:${repository} is:pr ${input.commit}` }),
+        ),
+      );
+      const numbers = (search.nodes ?? []).flatMap((node) =>
+        node?.__typename === "PullRequest" && node.headRefOid === input.commit ? [node.number] : [],
+      );
+      return numbers.length === 0 ? null : Math.min(...numbers);
+    },
+  );
 
   // GitHub serves a renamed repository under its old name too, with the same id.
   const repositoryIds = yield* Cache.makeWith(
@@ -1250,6 +1283,15 @@ export const make = Effect.gen(function* () {
         Effect.map(toChangeRequest),
         Effect.mapError(
           providerError("getChangeRequest", input.cwd, { reference: input.reference }),
+        ),
+      );
+    }),
+    findChangeRequestNumberByHead: Effect.fn(
+      "GitHubSourceControlProvider.findChangeRequestNumberByHead",
+    )(function (input) {
+      return findNumberByHead(input).pipe(
+        Effect.mapError(
+          providerError("findChangeRequestNumberByHead", input.cwd, { reference: input.commit }),
         ),
       );
     }),

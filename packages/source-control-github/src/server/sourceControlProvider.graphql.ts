@@ -142,5 +142,59 @@ export declare namespace PullRequestByNumber {
   export type Result = typeof PullRequestByNumber.result.Type
 }
 
+/** A repository pull request. */
+export const PullRequest = Schema.Struct({
+  __typename: Schema.Literal("PullRequest"),
+  /** Identifies the pull request number. */
+  number: Shared.Int,
+  /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
+  headRefOid: Shared.GitObjectID
+})
+export interface PullRequest extends Schema.Struct.Type<typeof PullRequest.fields> {}
+
+/** The results of a search. */
+export const SearchResultItemOther = Schema.Struct({
+  __typename: GraphQL.otherTypename<Shared.Typename.SearchResultItem>()(["PullRequest"])
+})
+export interface SearchResultItemOther extends Schema.Struct.Type<typeof SearchResultItemOther.fields> {}
+
+/**
+ * A list of results that matched against a search query. Regardless of the number
+ * of matches, a maximum of 1,000 results will be available across all types,
+ * potentially split across many pages.
+ */
+export const SearchResultItemConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Union([
+    PullRequest,
+    SearchResultItemOther
+  ]))))
+})
+export interface SearchResultItemConnection extends Schema.Struct.Type<typeof SearchResultItemConnection.fields> {}
+
+/** `query PullRequestsWithCommit` */
+export const PullRequestsWithCommit = GraphQL.query("PullRequestsWithCommit", {
+  document: {
+    variables: [
+      { name: "q", body: "String!" }
+    ],
+    selections: [
+      { name: "search", body: ["(query:$", "q", " type:ISSUE first:100){nodes{__typename...on PullRequest{number headRefOid}}}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    q: Schema.String
+  },
+  result: Schema.Struct({
+    /** Perform a search across resources, returning a maximum of 1,000 results. */
+    search: SearchResultItemConnection
+  })
+})
+export declare namespace PullRequestsWithCommit {
+  export type Variables = typeof PullRequestsWithCommit.variables.Type
+  export type Result = typeof PullRequestsWithCommit.result.Type
+}
+
 /** Every operation in sourceControlProvider.graphql. */
-export const SourceControlProviderGraphQLGroup = GraphQLGroup.make(PullRequestsByHead, PullRequestByNumber)
+export const SourceControlProviderGraphQLGroup = GraphQLGroup.make(PullRequestsByHead, PullRequestByNumber, PullRequestsWithCommit)

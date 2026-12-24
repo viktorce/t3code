@@ -55,3 +55,16 @@ query PullRequestByNumber($owner: String!, $name: String!, $number: Int!) {
     }
   }
 }
+
+# `Commit.associatedPullRequests` names the pull request that landed a commit, not the one it heads,
+# once a rollup or a stack merges it. Search finds every pull request that holds the commit.
+query PullRequestsWithCommit($q: String!) {
+  search(query: $q, type: ISSUE, first: 100) {
+    nodes {
+      ... on PullRequest {
+        number
+        headRefOid
+      }
+    }
+  }
+}

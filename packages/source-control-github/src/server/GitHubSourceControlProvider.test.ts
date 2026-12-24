@@ -564,6 +564,56 @@ describe("GitHubSourceControlProvider.getChangeRequest", () => {
   });
 });
 
+describe("GitHubSourceControlProvider.findChangeRequestNumberByHead", () => {
+  it.effect("finds the pull request headed by the commit in the context's remote", () => {
+    const commit = "a".repeat(40);
+    const row = (number: number, headRefOid: string) => ({
+      __typename: "PullRequest",
+      number,
+      headRefOid,
+    });
+    // A rollup holds the commit without being headed by it.
+    let rows = [row(5, "b".repeat(40))];
+    const paths: string[] = [];
+    const { layer, graphqlCalls } = harness({
+      remotes: remotesOutput(
+        ["origin", "git@github.com:acme/web.git"],
+        ["upstream", "git@github.com:other/web.git"],
+      ),
+      api: {
+        rest: (input) =>
+          Effect.sync(() => {
+            paths.push(input.path);
+            return restResponse({
+              full_name: "acme/renamed",
+              html_url: "https://github.com/acme/renamed",
+              ssh_url: "git@github.com:acme/renamed.git",
+            });
+          }),
+      },
+      graphql: () =>
+        new Response(encodeJson({ data: { search: { nodes: rows } } }), {
+          headers: { "content-type": "application/json" },
+        }),
+    });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      const find = gh.findChangeRequestNumberByHead!({
+        cwd: "/repo",
+        context: githubContext("github.com"),
+        commit,
+      });
+      assert.isNull(yield* find);
+      rows = [...rows, row(8, commit)];
+      assert.strictEqual(yield* find, 8);
+      assert.strictEqual(paths[0], "repos/acme/web");
+      assert.deepStrictEqual(graphqlCalls[0]?.lookups, [
+        { q: `repo:acme/renamed is:pr ${commit}` },
+      ]);
+    }).pipe(Effect.provide(layer));
+  });
+});
+
 describe("GitHubSourceControlProvider writes", () => {
   it.effect("creates a cross-repository pull request with an owner:branch head", () => {
     const requests: Array<GitHubRest.GitHubRestInput> = [];

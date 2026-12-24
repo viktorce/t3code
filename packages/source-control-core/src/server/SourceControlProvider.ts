@@ -232,6 +232,15 @@ export class SourceControlProvider extends Context.Service<
       readonly context?: SourceControlProviderContext;
       readonly reference: string;
     }) => Effect.Effect<ChangeRequest, SourceControlProviderError>;
+    /**
+     * The number of the change request whose head is `commit` in the context's repository, for a
+     * host that can look one up. Absent means the caller lists the remote's change request refs.
+     */
+    readonly findChangeRequestNumberByHead?: (input: {
+      readonly cwd: string;
+      readonly context?: SourceControlProviderContext;
+      readonly commit: string;
+    }) => Effect.Effect<number | null, SourceControlProviderError>;
     /** Returns the change request as the host's reply describes it, or void when the reply lacks it. */
     readonly createChangeRequest: (input: {
       readonly cwd: string;
