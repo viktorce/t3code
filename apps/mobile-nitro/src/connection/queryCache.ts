@@ -13,8 +13,8 @@ import * as Semaphore from "effect/Semaphore";
 const MAX_MEMORY_QUERY_ENTRIES = 400;
 /** Across environments, counting two bytes per character. */
 const MAX_MEMORY_QUERY_BYTES = 16 * 1024 * 1024;
-/** How far the ages in the index file may lag, so that refreshes do not each rewrite it. */
-const INDEX_REFRESH_MS = 60_000;
+/** How far an age in the index may lag, so that refreshing many answers does not rewrite it for each. */
+const INDEX_AGE_LAG_MS = 60 * 60_000;
 
 /** Two independent 32-bit hashes so long JSON query keys map to short, safe filenames. */
 export function hashQueryKey(key: string): string {
@@ -74,10 +74,7 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
   // Saves not on disk yet. Memory may drop an entry before its write starts.
   const pending = new Map<string, QueryEntry>();
   const generations = new Map<EnvironmentId, number>();
-  const indexes = new Map<
-    EnvironmentId,
-    { readonly rows: QueryCacheIndex; readonly writtenAt: number }
-  >();
+  const indexes = new Map<EnvironmentId, QueryCacheIndex>();
   const diskLock = Semaphore.makeUnsafe(1);
 
   const cacheKey = (environmentId: EnvironmentId, key: string) => `${environmentId}\0${key}`;
@@ -101,12 +98,12 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
     return entry ?? pending.get(fullKey);
   };
 
-  const loadIndex = async (environmentId: EnvironmentId) => {
+  const loadIndex = async (environmentId: EnvironmentId): Promise<QueryCacheIndex> => {
     const stored = decodeIndex(await backend.readFile(indexPath(environmentId)));
-    if (Option.isSome(stored)) return { rows: stored.value, writtenAt: 0 };
+    if (Option.isSome(stored)) return stored.value;
     // Files no index names, such as those from before the index, would never be deleted.
     await backend.removeFiles(folderPath(environmentId));
-    return { rows: [], writtenAt: 0 };
+    return [];
   };
 
   const writeIndex = (environmentId: EnvironmentId, rows: QueryCacheIndex) =>
@@ -117,29 +114,33 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
     const { payload, updatedAt } = entry;
     const name = hashQueryKey(key);
     const saved = indexes.get(environmentId) ?? (await loadIndex(environmentId));
-    const listed = saved.rows.find((row) => row.name === name);
+    const listed = saved.find((row) => row.name === name);
     if (payload === undefined || utf8Bytes(payload) > QUERY_CACHE_LIMITS.payloadBytes) {
       const fullKey = cacheKey(environmentId, key);
       if (memory.get(fullKey) === entry) forget(fullKey);
       if (listed === undefined) return;
       await backend.removeFiles(filePath(environmentId, name));
-      const rows = saved.rows.filter((row) => row !== listed);
+      const rows = saved.filter((row) => row !== listed);
       await writeIndex(environmentId, rows);
-      indexes.set(environmentId, { rows, writtenAt: updatedAt });
+      indexes.set(environmentId, rows);
       return;
     }
     const contents = encodeStoredQueryEntry({ key, payload, updatedAt });
     const bytes = utf8Bytes(contents);
-    const { index: rows, evicted } = recordQueryCacheSave(saved.rows, { name, bytes, updatedAt });
+    const file = filePath(environmentId, name);
+    if (
+      listed !== undefined &&
+      listed.bytes >= bytes &&
+      updatedAt - listed.updatedAt < INDEX_AGE_LAG_MS
+    ) {
+      await backend.writeFile(file, contents);
+      return;
+    }
+    const { index: rows, evicted } = recordQueryCacheSave(saved, { name, bytes, updatedAt });
     for (const old of evicted) await backend.removeFiles(filePath(environmentId, old));
-    const indexIsDue =
-      evicted.length > 0 ||
-      listed === undefined ||
-      listed.bytes < bytes ||
-      updatedAt - saved.writtenAt >= INDEX_REFRESH_MS;
-    if (indexIsDue) await writeIndex(environmentId, rows);
-    await backend.writeFile(filePath(environmentId, name), contents);
-    indexes.set(environmentId, { rows, writtenAt: indexIsDue ? updatedAt : saved.writtenAt });
+    await writeIndex(environmentId, rows);
+    await backend.writeFile(file, contents);
+    indexes.set(environmentId, rows);
   };
 
   /** Resolves once a write in progress is done, so that the files can be deleted. */
