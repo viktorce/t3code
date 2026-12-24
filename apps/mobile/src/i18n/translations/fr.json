@@ -2727,6 +2727,8 @@
   "552e139c0166cffe": "Dans le rythme",
   "e9a32d3bc6c4b17d": "En dessous du rythme",
   "b6ce3d3b43671157": "Compte",
+  "c2f936d37f50c223": ["Options des limites ", ["provider"]],
+  "81aca82d1539007c": "Afficher les autres modèles",
   "748868c96e771b99": "Sélectionnez un environnement pour voir les limites.",
   "51aa0219340d940c": "Aucun fournisseur des environnements sélectionnés ne signale de limites d’abonnement.",
   "0feee62454e0bc13": [["labels"], " n’a pas pu actualiser les limites. Affichage des dernières valeurs connues."],

@@ -694,12 +694,11 @@ function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "
   const label = window.label.trim().toLowerCase();
   const labelGroup = label.match(/^(.+?)(?: · .+| session| weekly)$/)?.[1]?.trim();
   const idPrefix = window.id.match(/^(.+)-[^-]+$/)?.[1]?.toLowerCase();
-  const idLower = window.id.toLowerCase();
-  const key = idPrefix ?? (labelGroup !== "antigravity" ? labelGroup : null) ?? idLower;
+  const key =
+    idPrefix ?? (labelGroup !== "antigravity" ? labelGroup : null) ?? window.id.toLowerCase();
   if (
     idPrefix === "gemini" ||
     idPrefix?.startsWith("gemini-") ||
-    idLower === "gemini" ||
     label === "session" ||
     label === "weekly" ||
     label.startsWith("gemini ") ||
@@ -710,7 +709,6 @@ function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "
   if (
     idPrefix === "3p" ||
     idPrefix?.startsWith("3p-") ||
-    idLower === "3p" ||
     label.startsWith("claude and gpt ") ||
     labelGroup?.includes("claude") ||
     labelGroup?.includes("gpt")

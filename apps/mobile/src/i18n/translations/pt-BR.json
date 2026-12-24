@@ -2727,6 +2727,8 @@
   "552e139c0166cffe": "No ritmo",
   "e9a32d3bc6c4b17d": "Abaixo do ritmo",
   "b6ce3d3b43671157": "Conta",
+  "c2f936d37f50c223": ["Opções de limites de ", ["provider"]],
+  "81aca82d1539007c": "Mostrar outros modelos",
   "748868c96e771b99": "Selecione um ambiente para ver os limites.",
   "51aa0219340d940c": "Nenhum provedor nos ambientes selecionados informa limites de assinatura.",
   "0feee62454e0bc13": [["labels"], " não conseguiu atualizar os limites. Mostrando os últimos valores conhecidos."],
