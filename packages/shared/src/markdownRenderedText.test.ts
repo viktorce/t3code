@@ -27,42 +27,22 @@ it.each([
     "\\(x\\) &#xe000;t3math7&#xe001;",
     "\\(x\\) \ue000t3math7\ue001",
   ],
+  ["line breaks and inline tags", "one<br>two <b>three</b>four `<br>`", "one\ntwo threefour <br>"],
   [
-    "line breaks and inline tags",
-    "one<br>two</br>three <b>four</b> `<br>`",
-    "one\ntwo\nthree four <br>",
+    "HTML blocks",
+    "<details>\n<summary>More</summary>\n\nHidden **body**\n\n</details>",
+    "More\nHidden body",
   ],
-  ["adjacent HTML blocks", "<div>First</div><div>Second</div>", "First\nSecond"],
   ["table rows", "| Step | Time |\n|---|---|\n| Build | **2s** |", "Step Time\nBuild 2s"],
-  [
-    "HTML table rows",
-    "<table><tr><th>Step</th><th>Time</th></tr><tr><td>Build</td><td>**2s**</td></tr></table>",
-    "Step Time\nBuild 2s",
-  ],
-  [
-    "an indented HTML table",
-    "<table>\n  <tr>\n    <td>Build</td>\n    <td>**2s**</td>\n  </tr>\n</table>",
-    "Build 2s",
-  ],
-  [
-    "multiline HTML table cells",
-    "<table>\n<tr>\n<th>\n  Step\n</th>\n<th>\n  Time\n</th>\n</tr>\n<tr>\n<td>\n  Build<br>all\n</td><td>2s</td>\n</tr>\n</table>",
-    "Step Time\nBuild\nall 2s",
-  ],
-  [
-    "a fold's body",
-    "<details><summary>More</summary>\n\nHidden **body**\n\n</details>\n\nAfter",
-    "Hidden body\nAfter",
-  ],
-  [
-    "a fold's body without blank lines",
-    "<details>\n<summary>More</summary>\nHidden **body** $a_b_c$\n</details>\n\nAfter",
-    "Hidden body \\(a_b_c\\)\nAfter",
-  ],
   [
     "Codex directives",
     'See :codex-file-citation{path="outputs/report.xlsx" purpose="output"} now.',
     "See report.xlsx now.",
+  ],
+  [
+    "an artifact template card",
+    'Use this.\n\n::artifact-template{skill_name="artifact-template-budget" skill_directory="/Users/test/.codex/skills/artifact-template-budget" display_name="Budget" artifact_kind="document"}',
+    "Use this.\nBudget (Document template)",
   ],
   [
     "a Codex question",

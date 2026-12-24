@@ -18,14 +18,12 @@ import {
 } from "../read-aloud/readAloudFollow";
 import { resolveWorktreeSetupAnchorIndex } from "./worktree-setup-state";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
+import { captureAssistantMarkdownOpening } from "@t3tools/shared/markdownRenderedText";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { Sheet } from "../../components/ui/Sheet";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListSection } from "../../components/ui/ListSection";
-import {
-  captureMobileAssistantMessageOpening,
-  collectMobileAssistantTextSelectors,
-} from "../../lib/assistantCitationSelection";
+import { collectMobileAssistantTextSelectors } from "../../lib/assistantCitationSelection";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import {
@@ -1551,7 +1549,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   const onReply =
     onReplyToResponse && replyThreadId && replyMessageId && replyItemId
       ? () => {
-          const opening = captureMobileAssistantMessageOpening(liveMarkdown, m);
+          const opening = captureAssistantMarkdownOpening(liveMarkdown);
           if (!opening) return;
           onReplyToResponse(
             responseContextRecord({

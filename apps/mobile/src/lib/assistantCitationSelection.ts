@@ -1,10 +1,6 @@
 import { type M, mSource } from "gt-react-native";
-import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { markdownRenderedText } from "@t3tools/shared/markdownRenderedText";
-import {
-  captureAssistantTextOpening,
-  createAssistantTextSelector,
-} from "@t3tools/shared/assistantCitations";
+import { createAssistantTextSelector } from "@t3tools/shared/assistantCitations";
 import {
   splitCodexArtifactTemplateMarkdown,
   renderCodexInlineDirectivesAsMarkdown,
@@ -81,13 +77,4 @@ export function collectMobileAssistantTextSelectors(
     const selector = createAssistantTextSelector(fullText, start, start + quote.length);
     return selector ? [{ selector: { ...selector, text }, index, count: matches.length }] : [];
   });
-}
-
-export function captureMobileAssistantMessageOpening(markdown: string, m: M = mSource) {
-  const shown = blankCodexQuestionFences(markdown);
-  const rendered = citationSegments(shown, undefined, undefined, m)
-    .map((segment) => segment.text)
-    .filter((text) => text.trim().length > 0)
-    .join("\n");
-  return captureAssistantTextOpening(rendered || shown);
 }

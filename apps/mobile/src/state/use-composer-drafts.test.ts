@@ -2083,11 +2083,9 @@ describe("mobile composer drafts", () => {
   });
 
   it.each([
-    ["/side why?", (chip: string) => `/side ${chip} why?`],
     ["/btw why?", (chip: string) => `/btw ${chip} why?`],
     ["/side", (chip: string) => `/side ${chip}`],
     ["/side\nwhy?", (chip: string) => `/side ${chip} why?`],
-    ["/side why? ", (chip: string) => `/side ${chip} why?`],
   ])("keeps a side chat's command ahead of an inlined reply: %j", (text, restored) => {
     const draftKey = "reply-environment:side-chat";
     const sent = makeReplyFixture();

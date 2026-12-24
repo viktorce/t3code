@@ -89,7 +89,6 @@ import {
   composerDraftContext,
   readComposerDraft,
   setFreshSessionPending,
-  useComposerDraftReplyTo,
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { formatQueryError, pullRequests } from "../../state/forge.ts";
@@ -1092,10 +1091,7 @@ export const ComposerCommandMenu = memo(
     /** Null where `/secret` is unavailable; otherwise must keep its identity across renders. */
     readonly onAddSecret: (() => void) | null;
   }) {
-    const { picks, project, cwd } = props;
-    // A pending reply sends `/clear` as text, as typing it does, so only the provider's is offered.
-    const replyPending = useComposerDraftReplyTo(props.draftKey) !== undefined;
-    const local = replyPending ? { ...props.local, offersFreshSession: false } : props.local;
+    const { picks, local, project, cwd } = props;
     const environmentId = props.threadRef.environmentId;
     const providers = picks.config?.providers ?? [];
     const provider =
