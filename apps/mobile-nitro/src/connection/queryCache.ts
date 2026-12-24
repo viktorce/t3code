@@ -100,10 +100,11 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
 
   const loadIndex = async (environmentId: EnvironmentId): Promise<QueryCacheIndex> => {
     const stored = decodeIndex(await backend.readFile(indexPath(environmentId)));
-    if (Option.isSome(stored)) return stored.value;
     // Files no index names, such as those from before the index, would never be deleted.
-    await backend.removeFiles(folderPath(environmentId));
-    return [];
+    if (Option.isNone(stored)) await backend.removeFiles(folderPath(environmentId));
+    const rows = Option.getOrElse(stored, (): QueryCacheIndex => []);
+    indexes.set(environmentId, rows);
+    return rows;
   };
 
   const writeIndex = (environmentId: EnvironmentId, rows: QueryCacheIndex) =>
