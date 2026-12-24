@@ -9,7 +9,7 @@ import {
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import { atomCommandFailureMessage, executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
@@ -70,7 +70,6 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { trimMessageText } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
-import * as Cause from "effect/Cause";
 import * as Atom from "effect/reactivity/Atom";
 import {
   memo,
@@ -829,8 +828,11 @@ export const Composer = memo(function Composer(props: {
       restoreReviewComments?.();
     });
     const restoredText = readComposerDraft(draftKey).text;
-    // Replacing the document moves the caret to its end.
-    if (restoredText !== previousText) replaceDraft(restoredText);
+    if (restoredText === previousText) return;
+    // Replacing the document moves the caret to its end, unless text below leaves it in place.
+    const range =
+      previousText !== "" && restoredText.startsWith(previousText) ? selection.current : null;
+    replaceDraft(restoredText, range?.start, range?.end);
   };
 
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => false);
@@ -1227,7 +1229,6 @@ export const Composer = memo(function Composer(props: {
     config: picks.config,
     idle: controls?.busy !== true && (controls?.queuedCount ?? 0) === 0,
   });
-  const failureText = (cause: Cause.Cause<unknown>) => Cause.pretty(cause).split("\n")[0] ?? null;
 
   // Attachments upload with their progress in the strip, then leave the draft with the text.
   const performSend = async (
@@ -1504,7 +1505,7 @@ export const Composer = memo(function Composer(props: {
       result === null
         ? "This thread is still loading."
         : result._tag === "Failure"
-          ? failureText(result.cause)
+          ? atomCommandFailureMessage(result, m)
           : null;
     if (failure !== null) {
       setSentOverSuggestion(composerKey, null);

@@ -160,7 +160,7 @@ function load() {
           const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, draft.newChatPicks);
           saved[key] = {
             ...(existing
-              ? putAhead(existing, draft.text, records, draft.replyTo)
+              ? mergeUnsent(existing, draft.text, records, draft.replyTo)
               : {
                   text: draft.text,
                   records,
@@ -206,7 +206,7 @@ function save() {
       const current = { ...appAtomRegistry.get(state).drafts };
       // Newest first, because each goes on top of the one before.
       for (const { key, text, records, replyTo } of [...unsentMessages].reverse()) {
-        current[key] = putAhead(current[key] ?? EMPTY_DRAFT, text, records, replyTo);
+        current[key] = mergeUnsent(current[key] ?? EMPTY_DRAFT, text, records, replyTo);
       }
       const drafts = Object.fromEntries(
         Object.entries(current).flatMap(([key, draft]) =>
@@ -395,20 +395,22 @@ clearWhenEnvironmentRemoved(async (environmentId) => {
 });
 
 /**
- * Puts an unsent message ahead of the draft. As apps/mobile's `mergeIncomingReply`, its reply takes
- * an empty reply bar and otherwise leads its text, so neither reply is lost.
+ * Joins an unsent message to the draft, ahead of its text unless `below`. As apps/mobile's
+ * `mergeIncomingReply`, its reply takes an empty reply bar and otherwise leads its text, so neither
+ * reply is lost.
  */
-function putAhead(
+function mergeUnsent(
   draft: ComposerDraft,
   unsentText: string,
   unsentRecords: ReadonlyArray<ComposerContextRecord>,
   sent: ResponseContextRecord | undefined,
+  below = false,
 ): ComposerDraft {
   const replyTo = draft.replyTo ?? sent;
   const inlined = sent?.contextId === replyTo?.contextId ? undefined : sent;
   // A reply on its own joins the side chat being typed, whose command must stay first.
   if (inlined && unsentText.trim() === "" && parseSideChatCommand(draft.text)) {
-    return putAhead({ ...draft, text: "" }, draft.text, unsentRecords, sent);
+    return mergeUnsent({ ...draft, text: "" }, draft.text, unsentRecords, sent);
   }
   // A side chat's command stays first, or sending it again would message the thread.
   const sideChat = inlined && parseSideChatCommand(unsentText);
@@ -426,7 +428,9 @@ function putAhead(
         ? draft.text
         : draft.text === ""
           ? text
-          : `${text}\n\n${draft.text}`,
+          : below
+            ? `${draft.text}\n\n${text}`
+            : `${text}\n\n${draft.text}`,
     records: [
       ...records,
       ...draft.records.filter(
@@ -436,14 +440,18 @@ function putAhead(
   };
 }
 
-/** Puts a failed send's text, records and reply back ahead of any added since. */
+/**
+ * Puts a failed send's text, records and reply back below any text typed since, as apps/mobile. A
+ * side chat goes on top, or sending it again would message the thread.
+ */
 export function restoreComposerDraft(
   key: string,
   text: string,
   records: ReadonlyArray<ComposerContextRecord>,
   replyTo?: ResponseContextRecord,
 ): void {
-  update(key, (draft) => putAhead(draft, text, records, replyTo));
+  const below = parseSideChatCommand(text) === null;
+  update(key, (draft) => mergeUnsent(draft, text, records, replyTo, below));
 }
 
 export function setComposerDraftReplyTo(

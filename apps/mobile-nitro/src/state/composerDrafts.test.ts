@@ -158,7 +158,7 @@ it("keeps a pending reply through a cleared draft and puts back one a failed sen
   finishComposerDraftReply("keeps", sent);
   restoreComposerDraft("keeps", "why?", [], sent);
   expect(readComposerDraft("keeps")).toEqual({
-    text: `${formatComposerContextReference(sent)} why?\n\nand this?`,
+    text: `and this?\n\n${formatComposerContextReference(sent)} why?`,
     records: [sent],
     replyTo: chosen,
   });
@@ -171,7 +171,11 @@ it("keeps the follow-up typed while a failed send was pending", () => {
 
   restoreComposerDraft("pending", "Check the build", []);
 
-  expect(readComposerDraft("pending").text).toBe("Check the build\n\nAlso check the logs");
+  expect(readComposerDraft("pending").text).toBe("Also check the logs\n\nCheck the build");
+
+  setComposerDraftText("pending", "Also check the logs");
+  restoreComposerDraft("pending", "/side why?", []);
+  expect(readComposerDraft("pending").text).toBe("/side why?\n\nAlso check the logs");
 });
 
 it.each([
@@ -188,7 +192,7 @@ it.each([
   restoreComposerDraft(`side:${text}`, text, [], sent);
   expect(readComposerDraft(`side:${text}`)).toEqual(expected);
 
-  // An answered approval or empty send returns only its reply.
+  // An empty send returns only its reply.
   setComposerDraftText(`typed:${text}`, text);
   setComposerDraftReplyTo(`typed:${text}`, chosen);
   restoreComposerDraft(`typed:${text}`, "", [], sent);
