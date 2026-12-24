@@ -92,7 +92,7 @@ export function confirmDialogsFor(view: Window) {
   return queue;
 }
 
-function workingWindow() {
+export function workingWindow() {
   const { popouts, workingKey } = useThreadPopoutStore.getState();
   return popouts.find((popout) => popout.key === workingKey)?.window ?? globalThis.window;
 }

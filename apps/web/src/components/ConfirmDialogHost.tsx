@@ -1,5 +1,5 @@
 import { msg, T, useMessages } from "gt-react";
-import { useSyncExternalStore } from "react";
+import { useRef, useSyncExternalStore } from "react";
 
 import { confirmDialogsFor } from "../confirmDialog";
 import { useOwnerWindow } from "../lib/ownerWindow";
@@ -67,6 +67,7 @@ export function ConfirmDialogHost() {
   const confirmVariant = state.status === "idle" ? "default" : state.variant;
   const focusConfirm = state.status !== "idle" && state.initialFocus === "confirm";
   const details = state.status === "idle" ? null : state.details;
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const onCancel = () => queue.respond(state, false);
   const onConfirm = () => queue.respond(state, true);
 
@@ -80,7 +81,8 @@ export function ConfirmDialogHost() {
         if (!open) queue.completeClose(state);
       }}
     >
-      <AlertDialogPopup>
+      {/* A control in the details would otherwise take focus before Cancel. */}
+      <AlertDialogPopup {...(details && !focusConfirm ? { initialFocus: cancelRef } : {})}>
         <AlertDialogHeader className={details ? "shrink-0" : undefined}>
           <AlertDialogTitle>{copy.title}</AlertDialogTitle>
           {copy.description ? (
@@ -95,7 +97,7 @@ export function ConfirmDialogHost() {
           </ScrollArea>
         ) : null}
         <AlertDialogFooter>
-          <AlertDialogClose render={<Button variant="outline" />}>
+          <AlertDialogClose ref={cancelRef} render={<Button variant="outline" />}>
             <T>Cancel</T>
           </AlertDialogClose>
           {focusConfirm && confirmVariant === "default" ? (

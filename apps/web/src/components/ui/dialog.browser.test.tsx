@@ -13,6 +13,12 @@ describe("dialog initial focus", () => {
       focused: "Cancel",
       confirmed: false,
     },
+    {
+      label: "checkbox",
+      options: { variant: "destructive", details: <input type="checkbox" /> },
+      focused: "Cancel",
+      confirmed: false,
+    },
     { label: "opt-in", options: { initialFocus: "confirm" }, focused: "Confirm", confirmed: true },
   ] as const)(
     "focuses $focused for a $label confirmation",
