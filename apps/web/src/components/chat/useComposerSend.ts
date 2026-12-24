@@ -2,6 +2,7 @@ import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
   isClearComposerCommand,
   isForkComposerCommand,
@@ -1861,9 +1862,13 @@ export function useComposerSend(input: ComposerSendInput) {
         )
       ) {
         // A draft typed meanwhile keeps the composer, so the failed text stays reachable here.
-        const hasText = sendSnapshot.draftText.trim().length > 0;
+        // Its reply travels as a quote, since a draft holds one reply and may have another by then.
+        const failedPrompt = replyTo
+          ? `${serializeAssistantCitation(replyTo.citation)} ${sendSnapshot.draftText}`
+          : sendSnapshot.draftText;
+        const hasText = failedPrompt.trim().length > 0;
         // Its attachments copy as context records, so pasting the message brings them back.
-        const inlineContextIds = new Set(collectInlineContextIds(sendSnapshot.draftText));
+        const inlineContextIds = new Set(collectInlineContextIds(failedPrompt));
         const failedRecords: ComposerContextRecord[] = [];
         const screenshotContextIds = new Set<string>();
         for (const candidate of outgoingMessageContext?.records ?? []) {
@@ -1901,8 +1906,8 @@ export function useComposerSend(input: ComposerSendInput) {
         // Attachments sent beside the text get a chip, so the copy carries every one of them.
         const failedText =
           standaloneReferences.length === 0
-            ? sendSnapshot.draftText
-            : `${sendSnapshot.draftText}\n${standaloneReferences.join(" ")}`;
+            ? failedPrompt
+            : `${failedPrompt}\n${standaloneReferences.join(" ")}`;
         const failedFragment =
           failedRecords.length === 0
             ? null
