@@ -471,6 +471,7 @@ function ComposerNotice(props: {
   readonly tone?: "danger";
   readonly onPress?: () => void;
   readonly onDismiss?: () => void;
+  readonly dismissLabel?: string;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -503,7 +504,7 @@ function ComposerNotice(props: {
       {props.onDismiss ? (
         <Pressable
           onPress={props.onDismiss}
-          accessibilityTitle={m(msg("Dismiss message"))}
+          accessibilityTitle={props.dismissLabel ?? m(msg("Dismiss message"))}
           layout={{ width: 32, height: 32, justifyContent: "center", alignItems: "center" }}
         >
           <Icon name="xmark" size={11} color={theme.secondary} />
@@ -2049,6 +2050,7 @@ export const Composer = memo(function Composer(props: {
             }
             detail={assistantCitationLabel(replyTo.citation)}
             onPress={() => openThreadMessage(navigation, props.threadRef, replyTo.citation)}
+            dismissLabel={m(msg("Cancel reply"))}
             onDismiss={
               canEdit && !dictation.sendQueued
                 ? () => setComposerDraftReplyTo(draftKey, undefined)

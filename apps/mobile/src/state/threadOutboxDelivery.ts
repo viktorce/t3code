@@ -531,7 +531,10 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
       // The merge publishes even when persisting it fails, so the rollback is captured either way.
       yield* storage("restore-to-draft", queuedMessage.messageId, () =>
         mergeComposerDraftContent(draftKey, {
-          ...extractReplyFromMessage(queuedMessage.text, queuedMessage.context),
+          // A new task's draft has no reply bar, so a pasted reply stays in its text.
+          ...(queuedMessage.creation
+            ? { text: queuedMessage.text, context: queuedMessage.context }
+            : extractReplyFromMessage(queuedMessage.text, queuedMessage.context)),
           attachments: queuedMessage.attachments,
         }),
       ).pipe(

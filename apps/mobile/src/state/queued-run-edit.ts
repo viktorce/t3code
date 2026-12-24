@@ -121,10 +121,11 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
   const recoveredText = replaceComposerContextReferences(editDraft.text, (ref) =>
     startedIds.has(ref.contextId) ? "" : ref.source,
   );
+  const replyChanged = !Equal.equals(editDraft.replyTo, edit.originalReplyTo);
   const editRestorable =
     recoveredText.trim().length > 0 ||
     editDraft.attachments.length > 0 ||
-    editDraft.replyTo !== undefined;
+    (replyChanged && editDraft.replyTo !== undefined);
   const modelChanged =
     editDraft.modelSelection !== undefined &&
     !Equal.equals(editDraft.modelSelection, edit.modelSelection);
@@ -134,8 +135,9 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
       editDraft.text !== edit.originalText ||
       editDraft.attachments.length > 0 ||
       edit.removedExistingAttachment === true ||
-      !Equal.equals(editDraft.replyTo, edit.originalReplyTo),
-    // A cleared edit has nothing to put back, so it can only be discarded.
+      replyChanged,
+    // A cleared edit has nothing to put back, so it can only be discarded. The started message
+    // keeps the reply it had.
     threadDraftEmpty:
       editRestorable &&
       threadDraft.text.trim().length === 0 &&

@@ -221,6 +221,20 @@ describe("beginQueuedRunEdit", () => {
     expect(getComposerDraftSnapshot(threadKey).replyTo).toBeUndefined();
     expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBeUndefined();
 
+    // Clearing the text leaves the reply with the started message.
+    appAtomRegistry.set(runs, [{ id: runId, status: "queued" }]);
+    beginQueuedRunEdit(
+      threadKey,
+      { ...edit([]), originalText: sent.text, context: sent.context },
+      runs,
+    );
+    setComposerDraftText(editKey, "");
+    appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
+    expect(getComposerDraftSnapshot(threadKey).replyTo).toBeUndefined();
+    expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBe(
+      "That message already started, so the edit was discarded.",
+    );
+
     // Adding a reply to a queued edit counts as a change and recovers into an empty thread draft.
     const runs2 = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
       { id: runId, status: "queued" },

@@ -392,8 +392,10 @@ describe("thread outbox recovery rollback", () => {
 
   it.effect("restores a rejected new task as its own draft for the project", () =>
     Effect.gen(function* () {
+      const pasted = withReplyMessage("new task text", undefined, makeReplyFixture());
       const message: QueuedThreadMessage = {
-        ...queuedMessage({ messageId: "message-creation-restore", text: "new task text" }),
+        ...queuedMessage({ messageId: "message-creation-restore", text: pasted.text }),
+        context: pasted.context,
         modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.6-sol" },
         creation: {
           projectId: ProjectId.make("project-1"),
@@ -410,6 +412,7 @@ describe("thread outbox recovery rollback", () => {
         composerDrafts.getComposerDraftSnapshot(`new-task:restored-${message.messageId}`),
       ).toMatchObject({
         text: message.text,
+        context: pasted.context,
         attachments: message.attachments,
         modelSelection: message.modelSelection,
         project: {

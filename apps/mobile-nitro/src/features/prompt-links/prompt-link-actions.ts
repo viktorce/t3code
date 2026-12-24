@@ -7,6 +7,7 @@ import { clearDraftAttachments, readDraftAttachments } from "../../state/compose
 import {
   clearComposerDraft,
   readComposerDraft,
+  setComposerDraftReplyTo,
   waitForComposerDraftsLoaded,
 } from "../../state/composerDrafts.ts";
 import { alert, copyText, showAlert } from "../../ui/uikit.ts";
@@ -20,6 +21,7 @@ export function showPromptLinkNotice(notice: string): void {
 function replaceDraftWithPrompt(ref: ScopedThreadRef, draftKey: string, text: string): void {
   clearDraftAttachments(draftKey, ref.environmentId);
   clearComposerDraft(draftKey);
+  setComposerDraftReplyTo(draftKey, undefined);
   queueComposerDraft(ref, text);
 }
 
@@ -38,10 +40,11 @@ export async function applyLinkedPromptToThreadDraft(
     return;
   }
   const draftKey = `${ref.environmentId}:${ref.threadId}`;
+  const draft = readComposerDraft(draftKey);
   const action = linkedThreadDraftAction(
-    readComposerDraft(draftKey).text,
+    draft.text,
     prompt.text,
-    readDraftAttachments(draftKey).length > 0,
+    readDraftAttachments(draftKey).length > 0 || draft.replyTo !== undefined,
   );
   if (action !== "ask") {
     if (action === "fill") replaceDraftWithPrompt(ref, draftKey, prompt.text);
