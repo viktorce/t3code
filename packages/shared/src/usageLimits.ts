@@ -661,6 +661,24 @@ export function displayLimitWindows(pool: LimitPool) {
     .sort((left, right) => cursorUsageWindowRank(left.id) - cursorUsageWindowRank(right.id));
 }
 
+// Antigravity Claude and GPT windows are opt-in unless hiding them would leave an account empty.
+export function shownLimitWindows(pool: LimitPool, showOtherModels: boolean) {
+  const windows = displayLimitWindows(pool);
+  const primary =
+    pool.driver === "antigravity"
+      ? windows.filter((window) => antigravityWindowGroup(window).rank !== 1)
+      : windows;
+  const visibleAccounts = new Set(
+    primary.flatMap((window) => window.members.map((member) => member.account.key)),
+  );
+  const hasOtherModels =
+    primary.length < windows.length &&
+    windows.every((window) =>
+      window.members.every((member) => visibleAccounts.has(member.account.key)),
+    );
+  return { windows: hasOtherModels && !showOtherModels ? primary : windows, hasOtherModels };
+}
+
 const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   session: 0,
   weekly: 1,

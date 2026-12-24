@@ -64,6 +64,8 @@ it.each([
     <RegistryContext.Provider value={appAtomRegistry}>
       <UsageLimitsPooled
         now={now}
+        showOtherAntigravityLimits={false}
+        onShowOtherAntigravityLimitsChange={() => {}}
         presentations={
           new Map([
             [
