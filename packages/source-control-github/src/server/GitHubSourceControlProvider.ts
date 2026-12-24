@@ -909,14 +909,14 @@ export const make = Effect.gen(function* () {
       if (currentName === undefined) return yield* failure(repositoryUnreadable(locator));
       if (currentName.toLowerCase() !== remoteName.toLowerCase())
         result = yield* searchIn(currentName);
-      const nodes = result.search.nodes ?? [];
-      if (result.search.issueCount > nodes.length)
-        return yield* failure("GitHub returned only some of the pull requests with this commit.");
-      const numbers = nodes.flatMap((node) =>
-        node?.__typename === "PullRequest" && node.headRefOid === input.commit
-          ? [String(node.number)]
-          : [],
+      const pullRequests = (result.search.nodes ?? []).flatMap((node) =>
+        node?.__typename === "PullRequest" ? [node] : [],
       );
+      if (result.search.issueCount > pullRequests.length)
+        return yield* failure("GitHub returned only some of the pull requests with this commit.");
+      const numbers = pullRequests
+        .filter((pullRequest) => pullRequest.headRefOid === input.commit)
+        .map((pullRequest) => String(pullRequest.number));
       // Several can share a head; a ref listing, which sorts by name, would give this one first.
       const [first] = numbers.toSorted();
       return first === undefined ? null : Number(first);
