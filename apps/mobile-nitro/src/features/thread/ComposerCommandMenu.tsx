@@ -89,6 +89,7 @@ import {
   composerDraftContext,
   readComposerDraft,
   setFreshSessionPending,
+  useComposerDraftReplyTo,
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { formatQueryError, pullRequests } from "../../state/forge.ts";
@@ -957,13 +958,14 @@ function MenuPopover(props: {
         break;
     }
     if (item.type === "command" && item.command === "fork") {
-      // Sending /fork refuses a draft with attachments or context; the menu matches it.
+      // Sending /fork refuses a draft with attachments, context or a reply; the menu matches it.
       const draftKey = props.draftKey;
       void props.local.forkLatest?.(
         () =>
           readDraftAttachments(draftKey).length === 0 &&
           !draftImportsPending(draftKey) &&
           composerDraftContext(draftKey, readComposerDraft(draftKey).text).length === 0 &&
+          readComposerDraft(draftKey).replyTo === undefined &&
           props.onEdit(trigger, "", draftKey),
       );
       return;
@@ -1090,7 +1092,10 @@ export const ComposerCommandMenu = memo(
     /** Null where `/secret` is unavailable; otherwise must keep its identity across renders. */
     readonly onAddSecret: (() => void) | null;
   }) {
-    const { picks, local, project, cwd } = props;
+    const { picks, project, cwd } = props;
+    // A pending reply sends `/clear` as text, as typing it does, so only the provider's is offered.
+    const replyPending = useComposerDraftReplyTo(props.draftKey) !== undefined;
+    const local = replyPending ? { ...props.local, offersFreshSession: false } : props.local;
     const environmentId = props.threadRef.environmentId;
     const providers = picks.config?.providers ?? [];
     const provider =

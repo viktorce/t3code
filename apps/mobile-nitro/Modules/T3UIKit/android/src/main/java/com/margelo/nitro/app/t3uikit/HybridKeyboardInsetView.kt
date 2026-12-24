@@ -39,6 +39,11 @@ private constructor(
       host.contentRise = value.toFloat()
     }
 
+  override fun scrollToEnd() {
+    // An animated scroll unpins the list on its way, so a row arriving meanwhile would leave it short.
+    host.scrollToNewest(animated = false)
+  }
+
   init {
     nativeState.bind(this)
   }
@@ -84,7 +89,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
   init {
     addView(scrollToEndButton)
     scrollToEndButton.setOnClickListener {
-      boundList?.scrollToEnd(animated = true)
+      scrollToNewest(animated = true)
     }
 
     ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
@@ -104,6 +109,10 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
         }
       },
     )
+  }
+
+  fun scrollToNewest(animated: Boolean) {
+    boundList?.scrollToEnd(animated)
   }
 
   private fun makeScrollToEndButton(context: Context): ImageButton {

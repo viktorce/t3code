@@ -6,11 +6,19 @@ import {
   EnvironmentId,
   ProjectId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
-import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  ComposerContextId,
+} from "@t3tools/contracts/composerContext";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  responseContextRecord,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -337,7 +345,9 @@ it("attaches a document pasted on iOS under its original name, within the server
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
-vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: vi.fn() } }));
+vi.mock("../features/voice/voiceSession.ts", () => ({
+  globalVoiceSession: { cancel: vi.fn(), getSnapshot: () => ({ pendingSend: voice.pendingSend }) },
+}));
 vi.mock("./threads.ts", () => ({
   threadEnvironment: {
     snapshotAtom: () => Atom.make(null),
@@ -356,6 +366,7 @@ vi.mock("./threads.ts", () => ({
 
 const runId = RunId.make("queued");
 let saved: EditQueuedRunInput | undefined;
+const voice: { pendingSend: { ownerKey: string } | null } = { pendingSend: null };
 
 it("saves without the queued file after deleting its last inline chip", async () => {
   const { beginQueuedRunEdit, composerDraftKey, saveQueuedRunEdit } =
@@ -396,7 +407,60 @@ it("saves without the queued file after deleting its last inline chip", async ()
   setComposerDraftText(key, "Summarize ");
   const text = readComposerDraft(key).text.trim();
   expect(text).toBe("Summarize");
-  expect(await saveQueuedRunEdit(ref, text, [], composerDraftContext(key, text))).toBeNull();
+  expect(
+    await saveQueuedRunEdit(ref, text, [], composerDraftContext(key, text), undefined),
+  ).toBeNull();
   expect(saved?.edit?.attachments).toEqual([]);
   expect(saved?.edit?.context?.records).toEqual([]);
+});
+
+it("keeps a reply out of a queued edit that is full or already saving", async () => {
+  const { beginQueuedRunEdit, composerDraftKey, saveQueuedRunEdit, setComposerReply } =
+    await import("./threadRun.ts");
+  const { environmentId } = environment("replying", "connected", {});
+  const ref = { environmentId, threadId: ThreadId.make("thread") };
+  const reply = responseContextRecord({
+    citation: {
+      version: 1,
+      ...ref,
+      messageId: MessageId.make("response"),
+      text: "The cache is stale.",
+      start: 0,
+      end: 19,
+      prefix: "",
+      suffix: "",
+    },
+    itemId: TurnItemId.make("item"),
+    subagents: [],
+  });
+  const threads = Array.from({ length: COMPOSER_CONTEXT_MAX_RECORDS }, (_, index) =>
+    threadContextRecord({ environmentId, threadId: ThreadId.make(`t${index}`) }, "Thread"),
+  );
+  beginQueuedRunEdit(ref, {
+    runId,
+    messageId: MessageId.make("message"),
+    originalText: threads.map(formatComposerContextReference).join(" "),
+    existingAttachments: [],
+    context: { version: 1, records: threads },
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    followsThreadSelection: true,
+  });
+  const key = composerDraftKey(ref);
+  const { text } = readComposerDraft(key);
+
+  // The reply is one record more than the message can carry, so the edit stays open.
+  expect(await saveQueuedRunEdit(ref, text, [], [], reply)).not.toBeNull();
+  expect(composerDraftKey(ref)).toBe(key);
+
+  const saving = saveQueuedRunEdit(ref, text, [], [], undefined);
+  expect(setComposerReply(ref, reply)).toBe(false);
+  expect(readComposerDraft(key).replyTo).toBeUndefined();
+  expect(await saving).toBeNull();
+
+  const threadKey = composerDraftKey(ref);
+  voice.pendingSend = { ownerKey: threadKey };
+  expect(setComposerReply(ref, reply)).toBe(false);
+  voice.pendingSend = null;
+  expect(setComposerReply(ref, reply)).toBe(true);
+  expect(readComposerDraft(threadKey).replyTo).toBe(reply);
 });

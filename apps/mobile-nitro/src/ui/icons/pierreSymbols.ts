@@ -213,6 +213,7 @@ export const pierreSymbolIcons: Record<string, ImageLoader> = {
   "arrow.up.right.square": pierre_arrow_up_right,
   "arrow.uturn.backward": pierre_arrow_uturn_left,
   "arrow.uturn.forward": pierre_arrow_uturn_left_flip_x,
+  "arrowshape.turn.up.left": pierre_arrow_uturn_left,
   at: pierre_at,
   atom: pierre_atom,
   bell: pierre_bell,

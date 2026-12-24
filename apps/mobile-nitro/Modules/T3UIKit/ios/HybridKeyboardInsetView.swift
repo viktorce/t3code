@@ -17,6 +17,10 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
   var contentRise: Double = 0 {
     didSet { view.contentRise = CGFloat(contentRise) }
   }
+
+  func scrollToEnd() throws {
+    view.scrollToNewest(animated: false)
+  }
 }
 
 /// Follows `keyboardLayoutGuide` through a hidden tracker view. UIKit lays the tracker out inside the
@@ -63,7 +67,7 @@ final class KeyboardInsetHostView: UIView {
     scrollToEnd.alpha = 0
     scrollToEnd.isHidden = true
     scrollToEnd.addAction(
-      UIAction { [weak self] _ in self?.scrollToNewest() }, for: .primaryActionTriggered)
+      UIAction { [weak self] _ in self?.scrollToNewest(animated: true) }, for: .primaryActionTriggered)
     addSubview(scrollToEnd)
     keyboardLayoutGuide.usesBottomSafeArea = false
     NSLayoutConstraint.activate([
@@ -324,8 +328,8 @@ final class KeyboardInsetHostView: UIView {
     }
   }
 
-  private func scrollToNewest() {
-    (insetScrollView as? EndAnchoredList)?.scrollToEnd(animated: true)
+  func scrollToNewest(animated: Bool) {
+    (insetScrollView as? EndAnchoredList)?.scrollToEnd(animated: animated)
   }
 
   private func firstScrollView(in view: UIView) -> UIScrollView? {

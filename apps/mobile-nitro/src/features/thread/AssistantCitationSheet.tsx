@@ -6,7 +6,10 @@ import {
   type AssistantCitation,
 } from "@t3tools/contracts/assistantCitations";
 import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
+import type {
+  ResponseContextRecord,
+  ReviewCommentContextRecord,
+} from "@t3tools/contracts/composerContext";
 import {
   createAssistantTextSelector,
   withAssistantCitationComment,
@@ -58,6 +61,12 @@ function contextAfter(suffix: string) {
 
 type CitationSheetTarget =
   | { readonly kind: "file"; readonly session: number; readonly record: ReviewCommentContextRecord }
+  | {
+      readonly kind: "reply";
+      readonly session: number;
+      readonly record: ResponseContextRecord;
+      readonly onGoToMessage: (citation: AssistantCitation) => void;
+    }
   | {
       readonly kind: "view";
       readonly session: number;
@@ -138,6 +147,14 @@ export function openQuoteAssistantMessageSheet(input: {
 }): void {
   const session = ++sessions;
   presentCitationSheet({ kind: "pick", session, ...input }, mNow(msg("Quote message")));
+}
+
+/** Opens apps/mobile's response context sheet for the response a sent message replied to. */
+export function openResponseReplySheet(input: {
+  readonly record: ResponseContextRecord;
+  readonly onGoToMessage: (citation: AssistantCitation) => void;
+}): void {
+  presentCitationSheet({ kind: "reply", session: ++sessions, ...input }, input.record.label);
 }
 
 function FileQuoteLine({
@@ -255,6 +272,17 @@ function CitationSheetHost() {
       </ScrollPage>
     );
   }
+  if (target.kind === "reply") {
+    return (
+      <ResponseReplySheetContent
+        record={target.record}
+        onGoToMessage={() => {
+          dismissCitationSheet(target.session);
+          target.onGoToMessage(target.record.citation);
+        }}
+      />
+    );
+  }
   if (target.kind === "view") {
     return (
       <AssistantCitationSheetContent
@@ -288,6 +316,50 @@ function CitationSheetHost() {
       }}
       onClose={() => dismissCitationSheet(target.session)}
     />
+  );
+}
+
+function ResponseReplySheetContent(props: {
+  readonly record: ResponseContextRecord;
+  readonly onGoToMessage: () => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { citation, subagents } = props.record;
+  return (
+    <ScrollPage
+      gap={16}
+      paddingTop={16}
+      paddingBottom={24}
+      paddingHorizontal={20}
+      background={theme.sheet}
+    >
+      {subagents?.length ? (
+        <GroupedSection title={m(msg({ context: "the subagents a response reported on" })`Agents`)}>
+          <View layout={{ padding: 16 }}>
+            <Text fontSize={15} lineHeight={22} color={theme.foreground} numberOfLines={2}>
+              {subagents.map((subagent) => subagent.title).join(", ")}
+            </Text>
+          </View>
+        </GroupedSection>
+      ) : null}
+      <View
+        layout={{ flexDirection: "row", gap: 12, padding: 16 }}
+        style={{ background: theme.groupedCard, cornerRadius: 16 }}
+      >
+        <View layout={{ width: 4 }} style={{ background: theme.primary, cornerRadius: 2 }} />
+        <Text
+          fontSize={15}
+          lineHeight={22}
+          color={theme.foreground}
+          numberOfLines={4}
+          layout={{ flex: 1 }}
+        >
+          {citation.text.replace(/\s+/g, " ")}
+        </Text>
+      </View>
+      <Button label={m(msg("Go to message"))} fullWidth onPress={props.onGoToMessage} />
+    </ScrollPage>
   );
 }
 

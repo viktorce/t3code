@@ -3,6 +3,7 @@ import {
   formatComposerModelMention,
   type ComposerModelMentionOccurrence,
 } from "@t3tools/client-runtime/composer-model-mentions";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   isProviderSkillUserInvocable,
   providerSkillInstructions,
@@ -18,7 +19,6 @@ import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
 import {
   pastedTextDisposition,
   replaceTextSelection,
@@ -31,13 +31,16 @@ import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
 } from "@t3tools/contracts/chatAttachment";
-import type {
-  ComposerContextRecord,
-  OrchestrationMessageContext,
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  type ComposerContextRecord,
+  type OrchestrationMessageContext,
+  type ResponseContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationV2PromptSuggestion } from "@t3tools/contracts/orchestrationV2";
 import {
+  assistantCitationLabel,
   collectAssistantCitations,
   serializeAssistantCitation,
   withAssistantCitationComment,
@@ -46,6 +49,7 @@ import {
   collectComposerContextReferences,
   isInsideMarkdownCode,
   restoreAttachmentOnlyBootstrapPrompt,
+  withLeadingReply,
 } from "@t3tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
@@ -55,14 +59,10 @@ import {
 import {
   type ComposerTrigger,
   detectComposerTrigger,
-  isClearComposerCommand,
-  isForkComposerCommand,
   isTriggerAtPromptStart,
-  parseSideChatCommand,
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
-import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { trimMessageText } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
@@ -118,6 +118,7 @@ import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
   clearComposerDraft,
   composerDraftContext,
+  finishComposerDraftReply,
   flushComposerDrafts,
   freshSessionAtom,
   keepUnsentMessage,
@@ -125,10 +126,12 @@ import {
   readComposerDraft,
   restoreComposerDraft,
   sentOverSuggestionAtom,
+  setComposerDraftReplyTo,
   setComposerDraftText,
   setFreshSessionPending,
   setKeepFullHistory,
   setSentOverSuggestion,
+  useComposerDraftReplyTo,
   useComposerDraftsReady,
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
@@ -142,11 +145,13 @@ import {
   armLiveActivityForThread,
   composerDraftKey,
   endQueuedRunEdit,
+  hasQueuedDictationSend,
   isCurrentQueuedRunEdit,
   keptQueuedEditAttachments,
   readQueuedEditAttachmentCount,
   removeQueuedRunEditAttachment,
   saveQueuedRunEdit,
+  setComposerReply,
   type ThreadRunControls,
   useQueuedRunEdit,
   useQueuedRunEditSaving,
@@ -181,6 +186,7 @@ import {
 } from "./AssistantCitationSheet.tsx";
 import { CompactBeforeSendControl, useCompactBeforeSend } from "./CompactBeforeSend.tsx";
 import { composerChips } from "./composerChips.ts";
+import { resolveComposerSend } from "./composerSend.logic.ts";
 import { nextComposerTextSize } from "./composerTextSize.logic.ts";
 import {
   ComposerCommandMenu,
@@ -206,6 +212,7 @@ import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
 import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
+import { noteThreadLocalSend, openThreadMessage } from "./threadMessageJump.ts";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
 
 // apps/mobile's composer: a 44 pt row in a pill (48 pt on phone, 62 pt / r31 on iPad split).
@@ -458,6 +465,7 @@ function ComposerNotice(props: {
   readonly text: string;
   readonly detail?: string;
   readonly tone?: "danger";
+  readonly onPress?: () => void;
   readonly onDismiss?: () => void;
 }) {
   const theme = useTheme();
@@ -474,8 +482,12 @@ function ComposerNotice(props: {
       }}
     >
       <Icon name={props.icon} size={12} color={color} />
-      <View layout={{ flex: 1, gap: 2, paddingTop: 4, paddingBottom: 4 }}>
-        <Text fontSize={12} color={color}>
+      <Pressable
+        onPress={props.onPress ?? (() => {})}
+        disabled={props.onPress === undefined}
+        layout={{ flex: 1, gap: 2, paddingTop: 4, paddingBottom: 4 }}
+      >
+        <Text fontSize={12} color={color} {...(props.detail ? { numberOfLines: 1 } : {})}>
           {props.text}
         </Text>
         {props.detail ? (
@@ -483,7 +495,7 @@ function ComposerNotice(props: {
             {props.detail}
           </Text>
         ) : null}
-      </View>
+      </Pressable>
       {props.onDismiss ? (
         <Pressable
           onPress={props.onDismiss}
@@ -560,13 +572,8 @@ function writeDraft(composerKey: string, draftKey: string, text: string) {
   else setComposerDraftText(draftKey, text);
 }
 
-function hasQueuedDictationSend(key: string) {
-  return globalVoiceSession.getSnapshot().pendingSend?.ownerKey === key;
-}
-
 export function useComposerQuoteLocked(ref: ScopedThreadRef) {
-  const key = draftKeyOf(ref);
-  return useSyncExternalStore(globalVoiceSession.subscribe, () => hasQueuedDictationSend(key));
+  return useSyncExternalStore(globalVoiceSession.subscribe, () => hasQueuedDictationSend(ref));
 }
 
 /** Puts `text` in the thread's composer now if it is on screen, else its saved draft. */
@@ -588,7 +595,7 @@ export function queueComposerDraft(
 /** Inserts an assistant citation chip into the thread's composer and focuses it. */
 export function insertComposerCitation(ref: ScopedThreadRef, citation: AssistantCitation): void {
   const key = draftKeyOf(ref);
-  if (hasQueuedDictationSend(key)) return;
+  if (hasQueuedDictationSend(ref)) return;
   const inserter = citationInserters.get(key);
   if (inserter) {
     inserter(citation);
@@ -598,6 +605,11 @@ export function insertComposerCitation(ref: ScopedThreadRef, citation: Assistant
   const prefix = current.length > 0 && !/\s$/.test(current) ? " " : "";
   const next = `${current}${prefix}${serializeAssistantCitation(citation)} `;
   if (assistantCitationDraftWithinLimit(next)) setComposerDraftText(key, next);
+}
+
+/** Sets the response the composer's message, or open queued edit, replies to and focuses it. */
+export function startComposerReply(ref: ScopedThreadRef, replyTo: ResponseContextRecord): void {
+  if (setComposerReply(ref, replyTo)) draftLoaders.get(draftKeyOf(ref))?.editor.current?.focus();
 }
 
 /** The thread's glass composer: a growing multi-line draft, dictation and send. */
@@ -797,17 +809,21 @@ export const Composer = memo(function Composer(props: {
   const restoreDraft = (
     text: string,
     records: ReadonlyArray<ComposerContextRecord>,
-    attachmentsToRestore: ReadonlyArray<DraftAttachment> = [],
+    attachmentsToRestore: ReadonlyArray<DraftAttachment>,
+    reply: ResponseContextRecord | undefined,
     restoreReviewComments?: () => void,
   ) => {
+    const previousText = readComposerDraft(draftKey).text;
     Atom.batch(() => {
-      restoreComposerDraft(draftKey, text, records);
+      restoreComposerDraft(draftKey, text, records, reply);
       if (attachmentsToRestore.length > 0) {
         restoreDraftAttachments(draftKey, environmentId, attachmentsToRestore);
       }
       restoreReviewComments?.();
     });
-    replaceDraft(readComposerDraft(draftKey).text);
+    const restoredText = readComposerDraft(draftKey).text;
+    // Replacing the document moves the caret to its end.
+    if (restoredText !== previousText) replaceDraft(restoredText);
   };
 
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => false);
@@ -857,6 +873,7 @@ export const Composer = memo(function Composer(props: {
   }, [draftKey]);
   const environmentId = props.threadRef.environmentId;
   const freshSession = useAtomValue(freshSessionAtom(composerKey));
+  const replyTo = useComposerDraftReplyTo(draftKey);
   const sentOverSuggestionRunId = useAtomValue(sentOverSuggestionAtom(composerKey));
   const connected = useAtomValue(
     environmentPresentations.presentationAtom(environmentId),
@@ -1163,7 +1180,8 @@ export const Composer = memo(function Composer(props: {
   // Local commands never queue or steer.
   const draftRunsLocally = composerRunsDraftLocally({
     text: draft,
-    holdsOnlyText: attachments.length === 0,
+    holdsNoAttachedContext: attachments.length === 0,
+    replyPending: replyTo !== undefined,
     sideChat: props.run !== undefined && props.onSend === undefined && !redirectsApproval,
     usageLimits: local.offersUsageLimits,
     codexFeedback: local.codexFeedback && !redirectsApproval,
@@ -1184,7 +1202,12 @@ export const Composer = memo(function Composer(props: {
   const onStop = props.run?.controls.interruptibleRunId != null ? props.run.onStop : null;
   const showStop = empty && onStop !== null && queuedEdit === null && !dictating;
   const showResume =
-    empty && !showStop && !workspaceBlocked && queuedEdit === null && controls?.canResume === true;
+    empty &&
+    !showStop &&
+    !workspaceBlocked &&
+    queuedEdit === null &&
+    replyTo === undefined &&
+    controls?.canResume === true;
   const compaction = useCompactBeforeSend(props.threadRef, composerKey, {
     enabled:
       props.run !== undefined &&
@@ -1209,99 +1232,99 @@ export const Composer = memo(function Composer(props: {
     sendingReviewCommentIds: NonNullable<Parameters<typeof takeReviewComments>[2]>,
   ) => {
     setError(null);
+    const reply = readComposerDraft(draftKey).replyTo;
     const approvals = props.run?.approvals ?? [];
-    // A redirect's text answers its approval, so a command there is that text.
-    const threadCommand =
-      props.run !== undefined &&
-      props.onSend === undefined &&
-      queuedEdit === null &&
-      approvals.length === 0;
-    if (queuedEdit !== null && parseSideChatCommand(text)) {
-      void showAlert(
-        "Queued message not updated",
-        "A queued message can't move to a side chat. Remove /side or /btw to save it.",
-      );
-      return;
-    }
-    if (local.offersUsageLimits && sending.length === 0 && isUsageLimitsCommand(text)) {
-      clearDraft();
-      setUsageOpenedAt(Date.now());
-      return;
-    }
-    if (
-      local.handlesFork &&
-      sending.length === 0 &&
-      records.length === 0 &&
-      isForkComposerCommand(text)
-    ) {
-      if (!local.forkLatest) {
-        setError(m(FORK_UNAVAILABLE));
+    const action = resolveComposerSend({
+      text,
+      records,
+      reply,
+      attachmentCount: sending.length,
+      reviewCommentCount: sendingReviewCommentIds.size,
+      target:
+        queuedEdit !== null
+          ? "queued-edit"
+          : props.onSend !== undefined || props.run === undefined
+            ? "new-chat"
+            : approvals.length > 0
+              ? "approval"
+              : "thread",
+      commands: local,
+    });
+    switch (action.type) {
+      case "too-many-records":
+        setError(
+          m(
+            msg`Remove context items until there are at most ${{ max: COMPOSER_CONTEXT_MAX_RECORDS }}.`,
+          ),
+        );
         return;
-      }
-      await local.forkLatest(() => {
-        if (
-          !navigation.isFocused() ||
-          shownDraftKey.current !== draftKey ||
-          trimMessageText(draftRef.current) !== text ||
-          !attachmentsCurrent()
-        )
-          return false;
+      case "queued-side-chat":
+        void showAlert(
+          "Queued message not updated",
+          "A queued message can't move to a side chat. Remove /side or /btw to save it.",
+        );
+        return;
+      case "usage-limits":
         clearDraft();
-        return true;
-      });
-      return;
-    }
-    const sideChat = threadCommand ? parseSideChatCommand(text) : null;
-    if (sideChat) {
-      if (local.sideChatUnavailableReason !== null) {
-        void showAlert("Side chat not started", local.sideChatUnavailableReason);
+        setUsageOpenedAt(Date.now());
+        return;
+      case "fork":
+        if (!local.forkLatest) {
+          setError(m(FORK_UNAVAILABLE));
+          return;
+        }
+        await local.forkLatest(() => {
+          if (
+            !navigation.isFocused() ||
+            shownDraftKey.current !== draftKey ||
+            trimMessageText(draftRef.current) !== text ||
+            !attachmentsCurrent() ||
+            readComposerDraft(draftKey).replyTo !== undefined
+          )
+            return false;
+          clearDraft();
+          return true;
+        });
+        return;
+      case "side-chat":
+        if (local.sideChatUnavailableReason !== null) {
+          void showAlert("Side chat not started", local.sideChatUnavailableReason);
+          return;
+        }
+        if (action.empty) {
+          void showAlert("Ask a side question", "Type the question after /side, then send it.");
+          return;
+        }
+        break;
+      case "fresh-session":
+        setFreshSessionPending(composerKey, true);
+        clearDraft();
+        return;
+      case "feedback":
+        if (local.activeProviderThreadId === null) {
+          void showAlert(
+            "Start a Codex thread first",
+            "Send a message before you submit feedback.",
+          );
+          return;
+        }
+        void sendCodexFeedback({
+          threadRef: props.threadRef,
+          key: composerKey,
+          command: text,
+          reason: action.reason,
+          clearDraft,
+        });
+        return;
+      case "queued-edit": {
+        if (!isCurrentQueuedRunEdit(props.threadRef, queuedEdit)) return;
+        const failure = await saveQueuedRunEdit(props.threadRef, text, sending, records, reply);
+        if (failure !== null) setError(failure);
         return;
       }
-      if (
-        sideChat.prompt === "" &&
-        sending.length === 0 &&
-        records.length === 0 &&
-        sendingReviewCommentIds.size === 0
-      ) {
-        void showAlert("Ask a side question", "Type the question after /side, then send it.");
-        return;
-      }
     }
-    if (
-      threadCommand &&
-      local.offersFreshSession &&
-      sending.length === 0 &&
-      records.length === 0 &&
-      isClearComposerCommand(text)
-    ) {
-      setFreshSessionPending(composerKey, true);
-      clearDraft();
-      return;
-    }
-    const feedbackCommand =
-      threadCommand && local.codexFeedback && sending.length === 0
-        ? parseCodexFeedbackCommand(text)
-        : null;
-    if (feedbackCommand) {
-      if (local.activeProviderThreadId === null) {
-        void showAlert("Start a Codex thread first", "Send a message before you submit feedback.");
-        return;
-      }
-      void sendCodexFeedback({
-        threadRef: props.threadRef,
-        key: composerKey,
-        command: text,
-        reason: feedbackCommand,
-        clearDraft,
-      });
-      return;
-    }
-    if (queuedEdit !== null) {
-      if (!isCurrentQueuedRunEdit(props.threadRef, queuedEdit)) return;
-      const failure = await saveQueuedRunEdit(props.threadRef, text, sending, records);
-      if (failure !== null) setError(failure);
-      return;
-    }
+    const { outgoing } = action;
+    const sideChat = action.type === "side-chat";
     let references: ReadonlyArray<ChatAttachment> = [];
     if (sending.length > 0 && props.onSend === undefined) {
       setUploading(true);
@@ -1316,7 +1339,7 @@ export const Composer = memo(function Composer(props: {
     const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
     // Only a message can wait. The outbox keeps a new chat, and a side chat fails at once.
     let messageSent =
-      props.onSend || sideChat ? () => {} : keepUnsentMessage(draftKey, text, records);
+      props.onSend || sideChat ? () => {} : keepUnsentMessage(draftKey, text, records, reply);
     const release = () => {
       messageSent();
       releaseAttachments();
@@ -1331,22 +1354,25 @@ export const Composer = memo(function Composer(props: {
         return;
       }
       setError(failure);
-      restoreDraft(text, records, sending, restoreReviewComments);
+      restoreDraft(text, records, sending, reply, restoreReviewComments);
     };
     const context: OrchestrationMessageContext | undefined =
-      records.length > 0 ? { version: 1, records } : undefined;
+      outgoing.records.length > 0 ? { version: 1, records: outgoing.records } : undefined;
     if (props.onSend) {
       // The text stays until the receiver leaves this screen; the thread's composer reads the
       // stored draft, so only that clears. Held until it answers, so a running upload finishes.
       clearComposerDraft(draftKey);
+      if (reply) finishComposerDraftReply(draftKey, reply);
       setHandingOff(true);
-      const failure = await props.onSend(text, sending, context).catch((error: unknown) => {
-        // A failed save may follow the chat's queueing, so the text is not restored as a draft.
-        setHandingOff(false);
-        release();
-        setError(error instanceof Error ? error.message : String(error));
-        return undefined;
-      });
+      const failure = await props
+        .onSend(outgoing.text, sending, context)
+        .catch((error: unknown) => {
+          // A failed save may follow the chat's queueing, so the text is not restored as a draft.
+          setHandingOff(false);
+          release();
+          setError(error instanceof Error ? error.message : String(error));
+          return undefined;
+        });
       if (failure === undefined) return;
       if (failure === null) {
         release();
@@ -1358,15 +1384,17 @@ export const Composer = memo(function Composer(props: {
     }
     // A composer reopened during the upload, or text shared to this thread, may have saved a newer draft.
     if (readComposerDraft(draftKey).text === typed) clearDraft();
+    // Off the draft while in flight, so another send can't carry it twice.
+    if (reply) finishComposerDraftReply(draftKey, reply);
     editor.current?.blur();
     if (sideChat) {
       const reviewComments = takeReviewComments(
         props.threadRef,
-        sideChat.prompt,
+        outgoing.text,
         sendingReviewCommentIds,
-        records.length,
+        outgoing.records.length,
       );
-      const sideRecords = [...records, ...(reviewComments.context?.records ?? [])];
+      const sideRecords = [...outgoing.records, ...(reviewComments.context?.records ?? [])];
       const started = await startSideChat({
         source: props.threadRef,
         prompt: restoreAttachmentOnlyBootstrapPrompt(reviewComments.text, references.length > 0),
@@ -1395,11 +1423,12 @@ export const Composer = memo(function Composer(props: {
       if (declined === "responded") {
         release();
         restoreDraftAttachments(draftKey, environmentId, sending);
+        if (reply) restoreDraft("", [], [], reply);
         return;
       }
       if (!declined) {
         release();
-        restoreDraft(text, records, sending);
+        restoreDraft(text, records, sending, reply);
         return;
       }
     }
@@ -1408,17 +1437,19 @@ export const Composer = memo(function Composer(props: {
       props.threadRef,
       text,
       sendingReviewCommentIds,
-      records.length,
+      outgoing.records.length,
     );
     const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
     // The comments just left their own file, so the saved message carries them from here.
     messageSent();
-    messageSent = keepUnsentMessage(draftKey, reviewComments.text, mergedRecords);
+    messageSent = keepUnsentMessage(draftKey, reviewComments.text, mergedRecords, reply);
     if (reviewComments.context !== undefined) void flushComposerDrafts();
     if (reviewComments.text.length === 0 && references.length === 0) {
       settle(null);
+      if (reply) restoreDraft("", [], [], reply);
       return;
     }
+    const message = withLeadingReply(reviewComments.text, mergedRecords, reply);
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = freshSession && local.offersFreshSession && approvals.length === 0;
     const keptFullHistory = compaction.readKeepFullHistory();
@@ -1427,19 +1458,22 @@ export const Composer = memo(function Composer(props: {
       !freshContext &&
       approvals.length === 0 &&
       followUp === undefined &&
-      compaction.compactsOnSend(reviewComments.text, keptFullHistory);
+      compaction.compactsOnSend(message.text, keptFullHistory);
     setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
     const result = await sendMessage({
       ...props.threadRef,
-      text: reviewComments.text,
+      text: message.text,
       attachments: references,
-      ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
+      ...(message.records.length > 0 ? { context: { version: 1, records: message.records } } : {}),
       ...(approvals.length > 0 ? { followUp: "steer" as const } : followUp ? { followUp } : {}),
       ...(controls ? { canSteer: controls.canSteer } : {}),
       ...(freshContext ? { freshContext: true } : {}),
       ...(compactFirst ? { compactFirst: true } : {}),
       modelSelection: picks.selection,
-      onSent: messageSent,
+      onSent: () => {
+        messageSent();
+        noteThreadLocalSend(scopedThreadKey(props.threadRef));
+      },
     });
     const failure =
       result === null
@@ -1676,7 +1710,7 @@ export const Composer = memo(function Composer(props: {
       const liveRange = () => {
         if (
           !editable ||
-          hasQueuedDictationSend(composerKey) ||
+          hasQueuedDictationSend(props.threadRef) ||
           draftLoaders.get(composerKey)?.selection !== selection
         )
           return null;
@@ -1872,11 +1906,15 @@ export const Composer = memo(function Composer(props: {
     <View
       ref={(view) => {
         if (view === null) return;
-        draftLoaders.set(composerKey, { draftKey, replace: showDraft, selection, editor });
-        citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
+        const loader = { draftKey, replace: showDraft, selection, editor };
+        const inserter = (citation: AssistantCitation) => latestInsertCitation.current(citation);
+        draftLoaders.set(composerKey, loader);
+        citationInserters.set(composerKey, inserter);
+        // Another composer of the thread may have taken over since.
         return () => {
-          draftLoaders.delete(composerKey);
-          citationInserters.delete(composerKey);
+          if (draftLoaders.get(composerKey) === loader) draftLoaders.delete(composerKey);
+          if (citationInserters.get(composerKey) === inserter)
+            citationInserters.delete(composerKey);
         };
       }}
       layout={outerLayout}
@@ -1975,6 +2013,31 @@ export const Composer = memo(function Composer(props: {
           )}
           onDismiss={() => setFreshSessionPending(composerKey, false)}
         />
+      ) : null}
+      {replyTo !== undefined ? (
+        <ComposerSurface radius={20}>
+          <ComposerNotice
+            icon="arrowshape.turn.up.left"
+            text={
+              replyTo.subagents?.length
+                ? m(
+                    msg`Replying to ${{ titles: replyTo.subagents.map((subagent) => subagent.title).join(", ") }}`,
+                  )
+                : m(
+                    msg({
+                      context: "banner title; the message being replied to follows",
+                    })`Replying to`,
+                  )
+            }
+            detail={assistantCitationLabel(replyTo.citation)}
+            onPress={() => openThreadMessage(navigation, props.threadRef, replyTo.citation)}
+            onDismiss={
+              canEdit && !dictation.sendQueued
+                ? () => setComposerDraftReplyTo(draftKey, undefined)
+                : undefined
+            }
+          />
+        </ComposerSurface>
       ) : null}
       {usageOpenedAt === null ? null : (
         <ComposerUsageLimits

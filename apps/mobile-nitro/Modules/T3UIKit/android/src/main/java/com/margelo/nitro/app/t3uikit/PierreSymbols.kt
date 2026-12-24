@@ -32,6 +32,7 @@ internal val PIERRE_SYMBOLS: Map<String, String> = mapOf(
   "arrow.up.right.square" to "ic_pierre_arrow_up_right",
   "arrow.uturn.backward" to "ic_pierre_arrow_uturn_left",
   "arrow.uturn.forward" to "ic_pierre_arrow_uturn_left_flip_x",
+  "arrowshape.turn.up.left" to "ic_pierre_arrow_uturn_left",
   "at" to "ic_pierre_at",
   "atom" to "ic_pierre_atom",
   "bell" to "ic_pierre_bell",

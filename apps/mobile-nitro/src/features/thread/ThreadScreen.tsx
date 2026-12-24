@@ -64,11 +64,21 @@ import { imageMimeType } from "@t3tools/shared/image";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
+import type { KeyboardInsetView } from "app-t3uikit";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
@@ -105,7 +115,12 @@ import {
   useEnvironmentScope,
 } from "../../state/server.ts";
 import { shellEnvironment } from "../../state/shell.ts";
-import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
+import {
+  resumeThreadRun,
+  stopThread,
+  useQueuedRunEditSaving,
+  useThreadRunControls,
+} from "../../state/threadRun.ts";
 import { type PendingThreadMessage, threadPendingMessageAtom } from "../../state/threadOutbox.ts";
 import {
   composerSettingsAtom,
@@ -149,8 +164,22 @@ import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { ThreadTerminalScreen } from "../terminal/ThreadTerminalScreen.tsx";
 import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
 import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
-import { Composer, insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
+import {
+  Composer,
+  insertComposerCitation,
+  startComposerReply,
+  useComposerQuoteLocked,
+} from "./Composer.tsx";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
+import {
+  finishThreadMessageJump,
+  nextTimelineAnchor,
+  pendingThreadMessageJump,
+  resolveThreadMessageJump,
+  threadLocalSendsAtom,
+  threadMessageJumpAtom,
+  type TimelineAnchor,
+} from "./threadMessageJump.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
 import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
@@ -1229,6 +1258,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   useLayoutEffect(() => {
     runHandlersRef.current = { stop, resume };
   });
+  const keyboardInsetRef = useRef<KeyboardInsetView | null>(null);
   const stableStop = useCallback(() => runHandlersRef.current.stop(), []);
   const stableResume = useCallback(() => runHandlersRef.current.resume(), []);
   const composerApprovals =
@@ -1328,7 +1358,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     >
       {shouldMountInspector ? <SplitInspector config={inspectorConfig} /> : null}
       {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
-      <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <KeyboardInset
+        ref={keyboardInsetRef}
+        anchorsToEnd
+        layout={{ flex: 1 }}
+        style={{ background: theme.screen }}
+      >
         <NavigationBar
           minimization="automatic"
           title={{
@@ -1392,6 +1427,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         />
         <ThreadTimelinePane
           threadRef={threadRef}
+          keyboardInsetRef={keyboardInsetRef}
           guestShare={guestShare}
           shellPreparing={shell?.runtime?.status === "preparing"}
           hasWorktree={shell?.worktreePath != null}
@@ -1487,6 +1523,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
 interface ThreadTimelinePaneProps {
   readonly threadRef: ScopedThreadRef;
+  readonly keyboardInsetRef: RefObject<KeyboardInsetView | null>;
   readonly guestShare: ReturnType<typeof useThreadGuestShare>;
   readonly shellPreparing: boolean;
   readonly hasWorktree: boolean;
@@ -1511,6 +1548,7 @@ interface ThreadTimelinePaneProps {
 const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelinePaneProps) {
   const {
     threadRef,
+    keyboardInsetRef,
     guestShare,
     shellPreparing,
     hasWorktree,
@@ -1586,10 +1624,15 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const { expandedRuns, failedAnchorsByRun } = foldExpansionState;
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set());
   const [expandedRows, setExpandedRows] = useState<ReadonlySet<string>>(new Set());
-  // Latched from the first rows: the user message the thread opens at, or null for its end.
-  const [openAnchorKey, setOpenAnchorKey] = useState<string | null | undefined>(() =>
-    openAtLastUserMessage ? undefined : null,
-  );
+  const [anchor, setAnchor] = useState<TimelineAnchor>(() => ({
+    openAnchorKey: openAtLastUserMessage ? undefined : null,
+    jumpRow: null,
+  }));
+  const threadKey = scopedThreadKey(threadRef);
+  const jumpRequest = useAtomValue(threadMessageJumpAtom(threadKey));
+  const localSends = useAtomValue(threadLocalSendsAtom(threadKey));
+  // A covered screen of the same thread must leave a jump to the one pushed over it.
+  const activeJump = useIsFocused() ? jumpRequest : null;
   const [rows] = useState(
     () =>
       new ListDataSource<Rows>({
@@ -1606,7 +1649,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       }),
   );
 
-  const pendingMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
+  const pendingMessage = useAtomValue(threadPendingMessageAtom(threadKey));
   const outboxEntry = useMemo(
     () => (pendingMessage === null ? null : pendingMessageEntry(pendingMessage)),
     [pendingMessage],
@@ -1693,6 +1736,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       resolve: m,
       locale,
     });
+    const jumpMessageId = pendingThreadMessageJump(activeJump);
     const runlessWorkActive = runlessWorkStartedAt !== null;
     const presented = deriveThreadFeedPresentation(
       feed,
@@ -1704,7 +1748,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       feedCache,
       {
         toolCallVisibility,
-        revealedMessageId: null,
+        revealedMessageId: jumpMessageId ?? anchor.jumpRow?.messageId ?? null,
         windowsHost,
         hasSubagents,
         environmentId,
@@ -1827,22 +1871,42 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       });
     }
 
-    const lastUserMessage = listed.findLast((item) => item.type === "user-message");
-    // Setup and pending rows can arrive before the feed; only its own rows decide the anchor.
-    if (openAnchorKey === undefined && presented.length > 0) {
-      const anchor = openAtLastUserMessage ? lastUserMessage : undefined;
-      // oxlint-disable-next-line react/set-state-in-effect -- The feed is built here for the native List; its first rows decide the opening anchor once.
-      setOpenAnchorKey(anchor?.key ?? null);
-      // The anchor reaches the list before its first rows, so it never paints the end first.
-      if (anchor) return;
-    } else if (
-      typeof openAnchorKey === "string" &&
-      lastUserMessage !== undefined &&
-      lastUserMessage.key !== openAnchorKey
-    ) {
-      // A message sent after opening takes the anchor, so its turn comes into view.
-      setOpenAnchorKey(lastUserMessage.key);
+    const next = nextTimelineAnchor(anchor, {
+      step:
+        jumpMessageId === null
+          ? null
+          : resolveThreadMessageJump({
+              messageId: jumpMessageId,
+              items,
+              feed,
+              presented,
+              latestRun,
+              expandedRuns,
+              hasMoreHistory,
+              historyLoading,
+              historyError,
+            }),
+      lastUserKey: listed.findLast((item) => item.type === "user-message")?.key,
+      localSends,
+      openAtLastUserMessage,
+      hasFeed: presented.length > 0,
+      hasRows: rows.itemCount > 0,
+    });
+    // oxlint-disable-next-line react/set-state-in-effect -- The feed is built here for the native List; its rows decide the anchor.
+    if (next.anchor !== anchor) setAnchor(next.anchor);
+    if (next.jumpAction?.type === "finish") finishThreadMessageJump(threadKey);
+    else if (next.jumpAction?.type === "scroll-to-end") keyboardInsetRef.current?.scrollToEnd();
+    else if (next.jumpAction?.type === "expand") {
+      foldExpansion.toggle(next.jumpAction.runId, next.jumpAction.deferredWorkItemIds);
+    } else if (next.jumpAction?.type === "load" && jumpMessageId !== null) {
+      void runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.loadEarlierHistory,
+        { environmentId, input: { threadId, throughEntryId: jumpMessageId } },
+        { reportFailure: false },
+      );
     }
+    if (next.deferRows) return;
     // Retaining row versions alone still queues a UIKit snapshot.
     let cancelled = false;
     let prewarmTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1949,7 +2013,9 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       if (prewarmTimer !== undefined) clearTimeout(prewarmTimer);
     };
   }, [
+    activeJump,
     activeWorkStartedAt,
+    anchor,
     embedWidth,
     environmentId,
     expandedGroups,
@@ -1965,9 +2031,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     historyError,
     historyLoading,
     items,
-    openAnchorKey,
+    keyboardInsetRef,
     openAtLastUserMessage,
     latestRun,
+    localSends,
     locale,
     m,
     mergeBackPending,
@@ -1981,6 +2048,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     syncingMessages,
     theme,
     threadId,
+    threadKey,
     toolCallVisibility,
     windowsDrivePaths,
     windowsHost,
@@ -1996,7 +2064,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   useEffect(() => subscribeClipboardWriteStart(() => workRowCopyRef.current?.cancel()), []);
 
   const quoteLocked = useComposerQuoteLocked(threadRef);
-  const canQuote = canQuoteBase && !quoteLocked;
+  const savingEdit = useQueuedRunEditSaving(threadRef);
+  const canQuote = canQuoteBase && !quoteLocked && !savingEdit;
 
   const actions = useMemo<TimelineActions>(
     () => ({
@@ -2004,6 +2073,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       workspaceRoot: cwd,
       canQuote,
       onQuote: (citation) => insertComposerCitation(threadRef, citation),
+      onReply: (response) => startComposerReply(threadRef, response),
       copyWorkRow: (request, onCopied) => {
         let coordinator = workRowCopyRef.current;
         if (coordinator === null) {
@@ -2045,13 +2115,24 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     [canQuote, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
   );
 
-  const timeline = useMemo(
-    () => (
+  const timeline = useMemo(() => {
+    const { jumpRow, openAnchorKey } = anchor;
+    const anchorItem = jumpRow
+      ? // ListHost re-anchors only on a changed key, type or alignment; a sub-pixel change re-arms it.
+        {
+          type: entryCellType(jumpRow.entry),
+          key: jumpRow.entry.id,
+          alignment: jumpRow.rearm ? Number.EPSILON : 0,
+        }
+      : openAnchorKey
+        ? { type: "user-message" as const, key: openAnchorKey }
+        : undefined;
+    return (
       <List
         dataSource={rows}
         renderers={renderers}
         estimatedItemSize={140}
-        {...(openAnchorKey ? { anchorItem: { type: "user-message", key: openAnchorKey } } : {})}
+        {...(anchorItem ? { anchorItem } : {})}
         // UIKit insets top/bottom safe area; KeyboardInset covers the composer up to its top edge.
         contentPadding={{
           left: contentSidesLeft,
@@ -2061,9 +2142,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         }}
         layout={{ flex: 1 }}
       />
-    ),
-    [rows, openAnchorKey, contentSidesLeft, contentSidesRight],
-  );
+    );
+  }, [rows, anchor, contentSidesLeft, contentSidesRight]);
 
   const showEmptyPlaceholder =
     projection !== null &&
