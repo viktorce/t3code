@@ -123,6 +123,7 @@ import {
   syncAutoSettleDaysField,
 } from "./SettingsPanels.logic";
 import {
+  PolicyTooltip,
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
   SettingResetButton,
   SettingsPageContainer,
@@ -883,6 +884,7 @@ export function GeneralSettingsPanel() {
   const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
     readLastEnabledProjectGroupingMode(),
   );
+  const deleteConfirmation = setting("delete-confirmation");
   const languageValue = SUPPORTED_LOCALES.includes(settings.language)
     ? settings.language
     : SYSTEM_LANGUAGE;
@@ -1111,7 +1113,15 @@ export function GeneralSettingsPanel() {
           }
         />
         <SettingsRow
-          {...setting("delete-confirmation")}
+          id={deleteConfirmation.id}
+          title={
+            <span className="inline-flex items-center gap-1.5">
+              {deleteConfirmation.title}
+              <PolicyTooltip label={gt`${{ label: deleteConfirmation.title }} details`}>
+                {gt`Still prompts for unused worktree cleanup when applicable.`}
+              </PolicyTooltip>
+            </span>
+          }
           description={<T>Ask before deleting a thread and its chat history.</T>}
           resetAction={
             settings.confirmThreadDelete !== DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete ? (

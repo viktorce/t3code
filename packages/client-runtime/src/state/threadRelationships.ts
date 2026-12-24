@@ -240,3 +240,22 @@ export function orderWebThreadLineageRows(input: {
     return left.threadId < right.threadId ? -1 : left.threadId > right.threadId ? 1 : 0;
   });
 }
+
+/** Mirrors Orchestrator.liveDeletionCascadeIds: side chats and subagents go with their parent. */
+export function withDeletionCascade(
+  threadIds: Iterable<ThreadId>,
+  threads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id" | "lineage">>,
+): ReadonlySet<ThreadId> {
+  const removedIds = new Set(threadIds);
+  for (const parentId of removedIds) {
+    for (const { id, lineage } of threads) {
+      if (
+        lineage.parentThreadId === parentId &&
+        (lineage.sideChat === true || lineage.relationshipToParent === "subagent")
+      ) {
+        removedIds.add(id);
+      }
+    }
+  }
+  return removedIds;
+}
