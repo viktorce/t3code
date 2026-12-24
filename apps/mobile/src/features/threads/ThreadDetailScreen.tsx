@@ -1609,7 +1609,7 @@ function ThreadDetailBody(
               if (hasAttachmentsOrContext) {
                 Dialog.alert(
                   gt`Approval feedback`,
-                  gt`Send approval feedback without attachments or added context.`,
+                  gt`Approval feedback can only be sent as plain text. Remove any replies, attachments, or other context and try again.`,
                 );
                 return false;
               }

@@ -6950,7 +6950,7 @@
   "3f4ff0cbfbaa6f2b": "Retomar meta",
   "38333eaa6421616f": "Limpar meta",
   "b502327429c3d723": "Feedback da aprovação",
-  "95954cda3130bded": "Envie o feedback da aprovação sem anexos nem contexto adicional.",
+  "f94c5215e15b5e81": "O feedback da aprovação só pode ser enviado como texto simples. Remova respostas, anexos ou qualquer outro contexto e tente novamente.",
   "3dc87739c7bec663": "Não foi possível editar a mensagem",
   "2d70e3b344c65591": "Não foi possível exibir a conversa",
   "3931dd33281646aa": "Iniciando a tarefa…",

@@ -1351,6 +1351,21 @@ export const Composer = memo(function Composer(props: {
       if (failure !== null) setError(failure);
       return;
     }
+    // Feedback answers the approval with the text alone.
+    if (
+      approvals[0]?.supportsFeedback &&
+      (sending.length > 0 || outgoing.records.length > 0 || sendingReviewCommentIds.size > 0)
+    ) {
+      void showAlert(
+        m(msg("Approval feedback")),
+        m(
+          msg(
+            "Approval feedback can only be sent as plain text. Remove any replies, attachments, or other context and try again.",
+          ),
+        ),
+      );
+      return;
+    }
     let references: ReadonlyArray<ChatAttachment> = [];
     if (sending.length > 0 && props.onSend === undefined) {
       setUploading(true);
@@ -1445,11 +1460,8 @@ export const Composer = memo(function Composer(props: {
     }
     if (approvals.length > 0) {
       const declined = await declineForSend(props.threadRef, approvals, text);
-      // Feedback answered the request with the text alone, so the attachments stay for later.
       if (declined === "responded") {
         release();
-        restoreDraftAttachments(draftKey, environmentId, sending);
-        if (reply) restoreDraft("", [], [], reply);
         return;
       }
       if (!declined) {

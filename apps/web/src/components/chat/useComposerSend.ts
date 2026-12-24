@@ -1424,7 +1424,11 @@ export function useComposerSend(input: ComposerSendInput) {
         if (composerAttachmentsSnapshot.length > 0 || outgoingMessageContext !== undefined) {
           setThreadError(
             threadIdForSend,
-            m(msg("Send approval feedback without attachments or added context.")),
+            m(
+              msg(
+                "Approval feedback can only be sent as plain text. Remove any replies, attachments, or other context and try again.",
+              ),
+            ),
           );
           sendInFlightRef.current = false;
           return;

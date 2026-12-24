@@ -6502,7 +6502,7 @@
   "3f4ff0cbfbaa6f2b": "Resume goal",
   "38333eaa6421616f": "Clear goal",
   "b502327429c3d723": "Approval feedback",
-  "95954cda3130bded": "Send approval feedback without attachments or added context.",
+  "f94c5215e15b5e81": "Approval feedback can only be sent as plain text. Remove any replies, attachments, or other context and try again.",
   "3dc87739c7bec663": "Could not edit message",
   "2d70e3b344c65591": "The conversation couldn't be displayed",
   "3931dd33281646aa": "Starting the task…",
