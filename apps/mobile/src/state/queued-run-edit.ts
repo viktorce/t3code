@@ -1,7 +1,10 @@
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment, UploadChatAttachment } from "@t3tools/contracts/chatAttachment";
-import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type {
+  OrchestrationMessageContext,
+  ResponseContextRecord,
+} from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Equal from "effect/Equal";
 import { useAtomValue } from "@effect/atom-react";
@@ -22,7 +25,11 @@ import {
   type QueuedRunsAtom,
 } from "@t3tools/client-runtime/queued-run-edit";
 
-import { referencedComposerContext, uploadedComposerContext } from "../lib/composerContext";
+import {
+  extractReplyFromMessage,
+  referencedComposerContext,
+  uploadedComposerContext,
+} from "../lib/composerContext";
 import { appAtomRegistry } from "./atom-registry";
 import { abortComposerDraftOperations } from "./composerDraftOperations";
 import { queuedEditDraftKey } from "./queued-edit-draft-key";
@@ -33,6 +40,7 @@ import {
   mergeComposerDraftContent,
   removeComposerDraftAttachment,
   setComposerDraftContext,
+  setComposerDraftReplyTo,
   setComposerDraftText,
   updateComposerDraftSettings,
 } from "./use-composer-drafts";
@@ -43,6 +51,7 @@ export interface QueuedRunEdit {
   readonly runId: RunId;
   readonly messageId: MessageId;
   readonly originalText: string;
+  readonly originalReplyTo?: ResponseContextRecord;
   /** Includes files whose chips the user deleted; read `keptQueuedEditAttachments` instead. */
   readonly existingAttachments: ReadonlyArray<ChatAttachment>;
   readonly context?: OrchestrationMessageContext;
@@ -112,7 +121,10 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
   const recoveredText = replaceComposerContextReferences(editDraft.text, (ref) =>
     startedIds.has(ref.contextId) ? "" : ref.source,
   );
-  const editRestorable = recoveredText.trim().length > 0 || editDraft.attachments.length > 0;
+  const editRestorable =
+    recoveredText.trim().length > 0 ||
+    editDraft.attachments.length > 0 ||
+    editDraft.replyTo !== undefined;
   const modelChanged =
     editDraft.modelSelection !== undefined &&
     !Equal.equals(editDraft.modelSelection, edit.modelSelection);
@@ -121,12 +133,14 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
       modelChanged ||
       editDraft.text !== edit.originalText ||
       editDraft.attachments.length > 0 ||
-      edit.removedExistingAttachment === true,
+      edit.removedExistingAttachment === true ||
+      !Equal.equals(editDraft.replyTo, edit.originalReplyTo),
     // A cleared edit has nothing to put back, so it can only be discarded.
     threadDraftEmpty:
       editRestorable &&
       threadDraft.text.trim().length === 0 &&
-      threadDraft.attachments.length === 0,
+      threadDraft.attachments.length === 0 &&
+      threadDraft.replyTo === undefined,
   });
   if (recovery === "kept") {
     if (modelChanged)
@@ -136,6 +150,7 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
       text: recoveredText,
       attachments: editDraft.attachments,
       ...(editDraft.context ? { context: editDraft.context } : {}),
+      replyTo: editDraft.replyTo,
     }).catch((error: unknown) => {
       console.warn("[queued-run-edit] could not persist the recovered edit", error);
     });
@@ -166,23 +181,25 @@ export function beginQueuedRunEdit(
   const draftKey = queuedEditDraftKey(threadKey, edit.runId);
   const draftText = stripAttachmentOnlyBootstrapPrompt(edit.originalText);
   const withoutVoice = withoutVoiceReferences(draftText, edit.context, edit.existingAttachments);
-  const originalText = restoreTrailingTokenSpace(withoutVoice, (text) => [
+  const restoredText = restoreTrailingTokenSpace(withoutVoice, (text) => [
     ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
     ...collectComposerModelMentions(text).filter((mention) => /\s/u.test(text[mention.end] ?? "")),
   ]);
-  clearComposerDraft(draftKey);
-  setComposerDraftText(draftKey, originalText);
-  if (edit.modelSelection && !edit.followsThreadSelection)
-    updateComposerDraftSettings(draftKey, { modelSelection: edit.modelSelection });
-  setComposerDraftContext(
-    draftKey,
+  const original = extractReplyFromMessage(
+    restoredText,
     withoutVoice === draftText
       ? edit.context
-      : referencedComposerContext(originalText, edit.context),
+      : referencedComposerContext(restoredText, edit.context),
   );
+  clearComposerDraft(draftKey);
+  setComposerDraftText(draftKey, original.text);
+  if (edit.modelSelection && !edit.followsThreadSelection)
+    updateComposerDraftSettings(draftKey, { modelSelection: edit.modelSelection });
+  setComposerDraftContext(draftKey, original.context);
+  if (original.replyTo) setComposerDraftReplyTo(draftKey, original.replyTo);
   queuedRunEdits.begin(
     threadKey,
-    { ...edit, originalText },
+    { ...edit, originalText: original.text, originalReplyTo: original.replyTo },
     { runs, onRunLeftQueue: exitQueuedRunEdit },
   );
 }

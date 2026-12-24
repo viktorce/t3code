@@ -69,6 +69,7 @@ import type {
   RuntimeRequestId,
   RunId,
 } from "@t3tools/contracts/baseSchemas";
+import type { ResponseContextRecord } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   isProviderNativeSubagentThread,
@@ -164,6 +165,7 @@ import type { StatusTone } from "../../components/StatusPill";
 import {
   captureComposerDraftInsertion,
   getComposerDraftSnapshot,
+  setComposerDraftReplyTo,
   setFreshSessionPending,
   insertComposerDraftText,
 } from "../../state/use-composer-drafts";
@@ -263,6 +265,7 @@ import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadHasSubagents, useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
+import { ComposerReplyBanner } from "./ComposerReplyBanner";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
@@ -1727,6 +1730,11 @@ function ThreadDetailBody(
     insertComposerDraftText(props.composerDraftKey, value, target);
     composerEditorRef.current?.focus();
   });
+  const handleReplyToResponse = useStableCallback((response: ResponseContextRecord) => {
+    if (!canCiteAssistantText || props.composerDraftKey === null) return;
+    setComposerDraftReplyTo(props.composerDraftKey, response);
+    composerEditorRef.current?.focus();
+  });
 
   const handleUseArtifactTemplate = useStableCallback((template: CodexArtifactTemplate) => {
     const draftMessage =
@@ -1881,6 +1889,7 @@ function ThreadDetailBody(
     onIsAtEndChange: setIsAtEnd,
     skills: selectedProviderSkills,
     onCiteAssistantText: canCiteAssistantText ? handleCiteAssistantText : undefined,
+    onReplyToResponse: canCiteAssistantText ? handleReplyToResponse : undefined,
     onAttachPreviewFile:
       props.canOperateThread &&
       !isProviderSubagent &&
@@ -2253,6 +2262,13 @@ function ThreadDetailBody(
                           />
                         ) : null}
                       </Animated.View>
+                    ) : null}
+                    {!composerSlotHidden && props.composerDraftKey !== null ? (
+                      <ComposerReplyBanner
+                        draftKey={props.composerDraftKey}
+                        threadKey={selectedThreadKey}
+                        disabled={props.isSavingQueuedEdit}
+                      />
                     ) : null}
                   </ComposerPanels>
                 </View>

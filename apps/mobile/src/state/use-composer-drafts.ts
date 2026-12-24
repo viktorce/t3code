@@ -18,6 +18,7 @@ import {
   ComposerContextRecord,
   COMPOSER_CONTEXT_MAX_RECORDS,
   OrchestrationMessageContext,
+  ResponseContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
@@ -53,7 +54,11 @@ import {
 import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
-import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
+import {
+  createComposerContextHistory,
+  referencedComposerContext,
+  withReplyMessage,
+} from "../lib/composerContext";
 import { isQueuedEditDraftKey } from "./queued-edit-draft-key";
 import {
   collectComposerContextReferences,
@@ -61,6 +66,7 @@ import {
   sanitizeComposerContextLabel,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
+import { parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { imageMimeType } from "@t3tools/shared/image";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
@@ -433,6 +439,15 @@ export function createComposerDraftContextHistory() {
   };
 }
 
+export function setComposerDraftReplyTo(
+  draftKey: string,
+  replyTo: ResponseContextRecord | undefined,
+): void {
+  updateComposerDrafts((current) =>
+    withComposerDraft(current, draftKey, { ...normalizeDraft(current[draftKey]), replyTo }),
+  );
+}
+
 export function setComposerDraftContext(
   draftKey: string,
   context: OrchestrationMessageContext | undefined,
@@ -521,6 +536,7 @@ const isComposerDraftPersistenceError = Schema.is(ComposerDraftPersistenceError)
 export interface ComposerDraft {
   readonly text: string;
   readonly context?: OrchestrationMessageContext;
+  readonly replyTo?: ResponseContextRecord;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly importedShareIds?: ReadonlyArray<string>;
   readonly modelSelection?: ModelSelection;
@@ -541,6 +557,7 @@ export interface ComposerDraftProject {
 export interface ComposerDraftContent {
   readonly text: string;
   readonly context?: OrchestrationMessageContext;
+  readonly replyTo?: ResponseContextRecord;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly sourceShareId?: string;
 }
@@ -599,6 +616,7 @@ const PersistedComposerContextSchema = Schema.Struct({
 const ComposerDraftSchema = Schema.Struct({
   text: Schema.String,
   context: Schema.optional(PersistedComposerContextSchema),
+  replyTo: Schema.optional(ResponseContextRecord),
   attachments: Schema.Array(DraftComposerAttachmentSchema),
   importedShareIds: Schema.optional(Schema.Array(Schema.String)),
   modelSelection: Schema.optional(ModelSelectionSchema),
@@ -834,6 +852,7 @@ export function isComposerDraftEmpty(draft: ComposerDraft): boolean {
 function isEmptyDraft(draft: ComposerDraft): boolean {
   return (
     draft.text.length === 0 &&
+    draft.replyTo === undefined &&
     draft.attachments.length === 0 &&
     draft.modelSelection === undefined &&
     draft.runtimeMode === undefined &&
@@ -886,12 +905,14 @@ export function migrateLegacyNewTaskDraft(
 }
 
 function mergeSavedComposerDraft(existing: ComposerDraft, saved: ComposerDraft): ComposerDraft {
-  const text = mergeComposerDraftText(existing.text, saved.text);
+  const incoming = mergeIncomingReply(existing.replyTo, saved);
+  const text = mergeComposerDraftText(existing.text, incoming.text);
   return {
     ...saved,
     ...existing,
     text,
-    context: mergeReferencedComposerContext(text, saved.context, existing.context),
+    context: mergeReferencedComposerContext(text, incoming.context, existing.context),
+    replyTo: incoming.replyTo,
     // A concurrent import must not lose files, even above the send limit.
     attachments: mergeSavedDraftAttachments(existing.attachments, saved.attachments),
     importedShareIds: [
@@ -1963,7 +1984,9 @@ export function subscribeComposerDraftModelReconciliation(input: {
 /** Drafts holding something the user wrote, which a thread's move takes along. */
 export const unsentComposerDraftKeysAtom = Atom.map(composerDraftsAtom, (drafts) =>
   Object.entries(drafts).flatMap(([key, draft]) =>
-    draft.text.length > 0 || draft.attachments.length > 0 ? [key] : [],
+    draft.text.length > 0 || draft.attachments.length > 0 || draft.replyTo !== undefined
+      ? [key]
+      : [],
   ),
 );
 
@@ -1975,7 +1998,12 @@ export function moveComposerDraftContent(from: string, to: string): void {
   updateComposerDrafts((current) => {
     const source = current[from];
     const destination = normalizeDraft(current[to]);
-    if (!source || destination.text.length > 0 || destination.attachments.length > 0) {
+    if (
+      !source ||
+      destination.text.length > 0 ||
+      destination.attachments.length > 0 ||
+      destination.replyTo !== undefined
+    ) {
       return current;
     }
     const moved = withComposerDraft(current, to, {
@@ -1983,6 +2011,7 @@ export function moveComposerDraftContent(from: string, to: string): void {
       text: source.text,
       attachments: source.attachments,
       ...(source.context === undefined ? {} : { context: source.context }),
+      replyTo: source.replyTo,
     });
     return clearComposerDraftContentState(moved, from);
   });
@@ -2003,6 +2032,7 @@ export function clearComposerDraftContentState(
   const {
     importedShareIds: _importedShareIds,
     context: _context,
+    replyTo: _replyTo,
     modelSelection,
     workspaceSelection,
     project: _project,
@@ -2073,6 +2103,25 @@ function mergeReferencedComposerContext(
   return referencedComposerContext(text, { version: 1, records: [...records.values()] });
 }
 
+/**
+ * When a merge carries a reply to a different response than the one already in the bar,
+ * preserve the incoming reply inline on the merged text and context instead of dropping it.
+ */
+function mergeIncomingReply(
+  existingReplyTo: ResponseContextRecord | undefined,
+  incoming: Pick<ComposerDraftContent, "text" | "context" | "replyTo">,
+) {
+  const replyTo = existingReplyTo ?? incoming.replyTo;
+  const inline = incoming.replyTo?.contextId === replyTo?.contextId ? undefined : incoming.replyTo;
+  const unsent = incoming.text.trim();
+  const sideChat = inline && parseSideChatCommand(unsent);
+  if (!sideChat) return { ...withReplyMessage(incoming.text, incoming.context, inline), replyTo };
+  // A side chat's command stays first, or sending it again would message the thread.
+  const command = unsent.slice(0, unsent.length - sideChat.prompt.length).trimEnd();
+  const led = withReplyMessage(sideChat.prompt, incoming.context, inline);
+  return { text: `${command} ${led.text}`, context: led.context, replyTo };
+}
+
 export function mergeComposerDraftContentState(
   current: Record<string, ComposerDraft>,
   draftKey: string,
@@ -2094,15 +2143,17 @@ export function mergeComposerDraftContentState(
     0,
     PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   );
-  const text = mergeComposerDraftText(existing.text, content.text);
-  const context = mergeReferencedComposerContext(text, existing.context, content.context);
+  const incoming = mergeIncomingReply(existing.replyTo, content);
+  const text = mergeComposerDraftText(existing.text, incoming.text);
+  const context = mergeReferencedComposerContext(text, existing.context, incoming.context);
   const importedShareIds = content.sourceShareId
     ? [...(existing.importedShareIds ?? []), content.sourceShareId]
     : existing.importedShareIds;
   if (
     text === existing.text &&
     attachments.length === existing.attachments.length &&
-    content.context === undefined &&
+    incoming.context === undefined &&
+    incoming.replyTo === existing.replyTo &&
     importedShareIds === existing.importedShareIds
   ) {
     return current;
@@ -2119,6 +2170,7 @@ export function mergeComposerDraftContentState(
         text,
         attachments,
         context,
+        replyTo: incoming.replyTo,
         ...(importedShareIds ? { importedShareIds } : {}),
       },
       content.sourceShareId ? attachments.slice(existing.attachments.length) : [],
@@ -2166,6 +2218,7 @@ export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): bool
     a.text === b.text &&
     a.attachments === b.attachments &&
     a.context === b.context &&
+    a.replyTo === b.replyTo &&
     a.importedShareIds === b.importedShareIds &&
     a.modelSelection === b.modelSelection &&
     a.runtimeMode === b.runtimeMode &&
@@ -2197,6 +2250,7 @@ export function undoComposerDraftMergeState(
   );
   const undoSetting = <
     K extends
+      | "replyTo"
       | "modelSelection"
       | "runtimeMode"
       | "interactionMode"
@@ -2215,6 +2269,7 @@ export function undoComposerDraftMergeState(
     ...existing,
     text,
     context: referencedComposerContext(text, existing.context),
+    replyTo: undoSetting("replyTo"),
     attachments: existing.attachments.filter(
       (attachment) => !insertedAttachmentIds.has(attachment.id),
     ),

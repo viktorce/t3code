@@ -344,6 +344,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     text: draftMessage,
     attachments: draftAttachments,
     context: draftContext,
+    replyTo: draftReplyTo,
   } = useComposerDraft(composerDraftKey);
   const queuedEdit = props.queuedEdit ?? null;
   const ownsActiveDraft = () =>
@@ -358,7 +359,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const onResumeQueue = props.onResumeQueue;
   const [resumingQueue, setResumingQueue] = useState(false);
   const showResumeAction =
-    !hasContent && !showStopAction && queuedEdit === null && onResumeQueue !== null;
+    !hasContent &&
+    draftReplyTo === undefined &&
+    !showStopAction &&
+    queuedEdit === null &&
+    onResumeQueue !== null;
   const handleResumeQueue = async () => {
     if (resumingQueue || onResumeQueue === null) return;
     setResumingQueue(true);
@@ -423,7 +428,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const handlesFork = queuedEdit === null && !props.redirectsApproval;
   const draftRunsLocally = composerRunsDraftLocally({
     text: draftMessage,
-    holdsOnlyText: draftAttachments.length === 0,
+    holdsNoAttachedContext: draftAttachments.length === 0,
+    replyPending: draftReplyTo !== undefined,
     // A redirect's text answers its approval, so `/side` there is that text.
     sideChat: !props.redirectsApproval,
     usageLimits: usageLimitsOffered,
@@ -772,7 +778,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     if (isSubmissionLocked || sendBlockedReason !== null) return;
     // Native can accept a paste before the render that disables Send.
     if (nativePasteSubmit.deferSend(followUp)) return;
-    if (usageLimitsOffered && isUsageLimitsCommand(draftMessage) && draftAttachments.length === 0) {
+    if (
+      usageLimitsOffered &&
+      isUsageLimitsCommand(draftMessage) &&
+      draftAttachments.length === 0 &&
+      draftReplyTo === undefined
+    ) {
       if (openUsageLimits()) onChangeDraftMessage("");
       return;
     }
@@ -795,6 +806,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       handlesFork &&
       draftAtSend.attachments.length === 0 &&
       draftAtSend.context === undefined &&
+      draftAtSend.replyTo === undefined &&
       isForkComposerCommand(draftAtSend.text)
     ) {
       inFlightThreadIdsRef.current.delete(threadKey);
@@ -811,7 +823,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey] ||
           draft.text !== draftAtSend.text ||
           draft.attachments.length > 0 ||
-          draft.context !== undefined
+          draft.context !== undefined ||
+          draft.replyTo !== undefined
         )
           return false;
         onChangeDraftMessage("");
@@ -824,6 +837,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       return (
         !nativePasteSubmit.isPending() &&
         draft.text === draftAtSend.text &&
+        JSON.stringify(draft.replyTo) === JSON.stringify(draftAtSend.replyTo) &&
         draft.attachments.length === draftAtSend.attachments.length &&
         draft.attachments.every(
           (attachment, index) => attachment.id === draftAtSend.attachments[index]?.id,

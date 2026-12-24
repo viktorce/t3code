@@ -182,6 +182,7 @@ vi.mock("../features/sharing/incoming-share-storage", () => ({
 
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { makeReplyFixture } from "../test-fixtures";
 import { appAtomRegistry } from "./atom-registry";
 import { moveQuestionAttachmentsToThread } from "./question-attachment-preparation";
 import { threadOutboxManager } from "./thread-outbox";
@@ -201,6 +202,7 @@ import {
   createComposerDraftContextHistory,
   findLocalComposerClipboardAttachment,
   setComposerDraftContext,
+  setComposerDraftReplyTo,
   decodePersistedComposerState,
   ensureComposerDraftsLoaded,
   type ComposerDraft,
@@ -209,6 +211,7 @@ import {
   getComposerCloudAccountId,
   getComposerDraftSnapshot,
   mergeComposerDraftContentState,
+  moveComposerDraftContent,
   migrateLegacyNewTaskDraft,
   modelOptionMemoryAtom,
   releaseUnusedComposerAttachmentFiles,
@@ -226,6 +229,7 @@ import {
   stickyComposerModelSelectionAtom,
   undoComposerDraftMergeState,
   updateComposerDraftSettings,
+  unsentComposerDraftKeysAtom,
 } from "./use-composer-drafts";
 
 const DRAFT: ComposerDraft = {
@@ -1982,5 +1986,192 @@ describe("mobile composer drafts", () => {
       },
     });
     expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
+  });
+
+  it("persists, replaces, and clears pending replyTo state", () => {
+    const draftKey = "reply-environment:reply-thread";
+    const first = makeReplyFixture();
+    const second = makeReplyFixture("assistant-2", "Second answer");
+
+    setComposerDraftReplyTo(draftKey, first);
+    const saved = getComposerDraftSnapshot(draftKey);
+    expect(saved.replyTo).toEqual(first);
+
+    const decoded = decodePersistedComposerState(
+      JSON.parse(JSON.stringify({ schemaVersion: 1, drafts: { [draftKey]: saved } })),
+    ).drafts[draftKey];
+    expect(decoded?.replyTo).toEqual(first);
+
+    setComposerDraftReplyTo(draftKey, second);
+    expect(getComposerDraftSnapshot(draftKey).replyTo).toEqual(second);
+
+    const cleared = clearComposerDraftContentState(
+      { [draftKey]: getComposerDraftSnapshot(draftKey) },
+      draftKey,
+    );
+    expect(cleared[draftKey]).toBeUndefined();
+
+    setComposerDraftReplyTo(draftKey, undefined);
+    expect(getComposerDraftSnapshot(draftKey).replyTo).toBeUndefined();
+  });
+
+  it("moves a pending reply with its draft and leaves a destination's own reply alone", () => {
+    const from = "reply-environment:moved-from";
+    const to = "reply-environment:moved-to";
+    const first = makeReplyFixture();
+    const second = makeReplyFixture("assistant-2", "Second answer");
+    setComposerDraftReplyTo(from, first);
+    expect(appAtomRegistry.get(unsentComposerDraftKeysAtom)).toContain(from);
+    moveComposerDraftContent(from, to);
+    expect(getComposerDraftSnapshot(to).replyTo).toEqual(first);
+    expect(getComposerDraftSnapshot(from).replyTo).toBeUndefined();
+    expect(appAtomRegistry.get(unsentComposerDraftKeysAtom)).not.toContain(from);
+
+    setComposerDraftReplyTo(from, second);
+    moveComposerDraftContent(from, to);
+    expect(getComposerDraftSnapshot(to).replyTo).toEqual(first);
+    expect(getComposerDraftSnapshot(from).replyTo).toEqual(second);
+  });
+
+  it("preserves a conflicting incoming reply inline on merge and rolls it back on undo", () => {
+    const draftKey = "reply-environment:reply-merge-thread";
+    const first = makeReplyFixture();
+    const second = makeReplyFixture("assistant-2", "Second answer");
+
+    const snapshot: ComposerDraft = { text: "", attachments: [] };
+    const merged = mergeComposerDraftContentState({ [draftKey]: snapshot }, draftKey, {
+      text: "Follow up",
+      attachments: [],
+      replyTo: first,
+    });
+    expect(merged[draftKey]?.replyTo).toEqual(first);
+
+    const conflictMerged = mergeComposerDraftContentState(merged, draftKey, {
+      text: "More",
+      attachments: [],
+      replyTo: second,
+    });
+    expect(conflictMerged[draftKey]?.replyTo).toEqual(first);
+    expect(conflictMerged[draftKey]?.text).toBe(
+      `Follow up\n\n[Second answer](t3-context://v1/response/${second.contextId}) More`,
+    );
+    expect(conflictMerged[draftKey]?.context?.records).toEqual([second]);
+
+    const conflictUndone = undoComposerDraftMergeState(
+      {
+        [draftKey]: {
+          ...conflictMerged[draftKey]!,
+          text: `${conflictMerged[draftKey]!.text} tail`,
+        },
+      },
+      draftKey,
+      merged[draftKey]!,
+      conflictMerged[draftKey]!,
+    );
+    expect(conflictUndone[draftKey]?.text).toBe("Follow up tail");
+    expect(conflictUndone[draftKey]?.replyTo).toEqual(first);
+    expect(conflictUndone[draftKey]?.context).toBeUndefined();
+
+    const undone = undoComposerDraftMergeState(
+      { [draftKey]: { ...merged[draftKey]!, text: `${merged[draftKey]!.text} extra` } },
+      draftKey,
+      snapshot,
+      merged[draftKey]!,
+    );
+    expect(undone[draftKey]?.text).toBe(" extra");
+    expect(undone[draftKey]?.replyTo).toBeUndefined();
+  });
+
+  it.each([
+    ["/side why?", (chip: string) => `/side ${chip} why?`],
+    ["/btw why?", (chip: string) => `/btw ${chip} why?`],
+    ["/side", (chip: string) => `/side ${chip}`],
+    ["/side\nwhy?", (chip: string) => `/side ${chip} why?`],
+    ["/side why? ", (chip: string) => `/side ${chip} why?`],
+  ])("keeps a side chat's command ahead of an inlined reply: %j", (text, restored) => {
+    const draftKey = "reply-environment:side-chat";
+    const sent = makeReplyFixture();
+    const chosen = makeReplyFixture("assistant-2", "Second answer");
+    const merged = mergeComposerDraftContentState(
+      { [draftKey]: { text: "", attachments: [], replyTo: chosen } },
+      draftKey,
+      { text, attachments: [], replyTo: sent },
+    );
+    expect(merged[draftKey]).toMatchObject({
+      text: restored(formatComposerContextReference(sent)),
+      context: { records: [sent] },
+      replyTo: chosen,
+    });
+  });
+
+  it("keeps both replies when a draft it can read again joins the one typed since", () => {
+    const sent = makeReplyFixture();
+    const chosen = makeReplyFixture("assistant-2", "Second answer");
+    const saved = (text: string, replyTo?: typeof sent) => ({ text, attachments: [], replyTo });
+    const { drafts } = decodePersistedComposerState({
+      schemaVersion: 1,
+      drafts: {
+        "reply-environment:replied": saved("and this?", chosen),
+        "reply-environment:side-chat": saved("", chosen),
+        "reply-environment:plain": saved("and this?"),
+      },
+      unreadableDrafts: [
+        { key: "reply-environment:replied", draft: saved("why?", sent) },
+        { key: "reply-environment:side-chat", draft: saved("/side why?", sent) },
+        { key: "reply-environment:plain", draft: saved("why?", sent) },
+      ],
+    });
+    const chip = formatComposerContextReference(sent);
+
+    expect(drafts["reply-environment:replied"]).toMatchObject({
+      text: `and this?\n\n${chip} why?`,
+      context: { records: [sent] },
+      replyTo: chosen,
+    });
+    expect(drafts["reply-environment:side-chat"]).toMatchObject({
+      text: `/side ${chip} why?`,
+      context: { records: [sent] },
+      replyTo: chosen,
+    });
+    expect(drafts["reply-environment:plain"]).toMatchObject({
+      text: "and this?\n\nwhy?",
+      replyTo: sent,
+    });
+  });
+
+  it("restores a signed-out draft's reply, keeping a different live reply in the bar", async () => {
+    const load = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+    onTestFinished(() => load.mockRestore());
+    await waitForComposerDraftsLoaded();
+    const plainKey = "reply-environment:cloud-plain";
+    const repliedKey = "reply-environment:cloud-replied";
+    const saved = makeReplyFixture("assistant-1", "Saved answer");
+    const live = makeReplyFixture("assistant-2", "Live answer");
+    const incoming = makeReplyFixture("assistant-3", "Incoming answer");
+    appAtomRegistry.set(composerDraftsAtom, {
+      [plainKey]: { text: "Live", attachments: [] },
+      [repliedKey]: { text: "Live", attachments: [], replyTo: live },
+    });
+    appAtomRegistry.set(composerCloudDraftsAtom, {
+      accountId: null,
+      signedOut: {
+        account: {
+          drafts: {
+            [plainKey]: { text: "Saved", attachments: [], replyTo: saved },
+            [repliedKey]: { text: "Saved", attachments: [], replyTo: incoming },
+          },
+          queuedMessages: [],
+        },
+      },
+    });
+    await restoreCloudComposerDrafts("account");
+
+    expect(getComposerDraftSnapshot(plainKey).replyTo).toEqual(saved);
+    const replied = getComposerDraftSnapshot(repliedKey);
+    expect(replied.replyTo).toEqual(live);
+    expect(replied.text).toBe(
+      `Live\n\n[Incoming answer](t3-context://v1/response/${incoming.contextId}) Saved`,
+    );
+    expect(replied.context?.records).toEqual([incoming]);
   });
 });
