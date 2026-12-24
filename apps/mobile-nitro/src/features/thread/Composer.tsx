@@ -588,6 +588,8 @@ export function queueComposerDraft(
   mode: "replace" | "append" = "replace",
 ): void {
   const key = draftKeyOf(ref);
+  // The reply belonged to the text being replaced.
+  if (mode === "replace") setComposerDraftReplyTo(key, undefined);
   // Callers build `text` from the thread's draft, which a composer editing a queued message is not showing.
   if (composerDraftKey(ref) !== key) {
     setComposerDraftText(key, text);

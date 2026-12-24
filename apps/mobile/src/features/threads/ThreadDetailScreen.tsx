@@ -2267,7 +2267,9 @@ function ThreadDetailBody(
                       <ComposerReplyBanner
                         draftKey={props.composerDraftKey}
                         threadKey={selectedThreadKey}
-                        disabled={props.isSavingQueuedEdit}
+                        disabled={
+                          props.isSavingQueuedEdit || pendingSendOwnerKey === props.composerDraftKey
+                        }
                       />
                     ) : null}
                   </ComposerPanels>

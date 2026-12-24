@@ -7,7 +7,6 @@ import { clearDraftAttachments, readDraftAttachments } from "../../state/compose
 import {
   clearComposerDraft,
   readComposerDraft,
-  setComposerDraftReplyTo,
   waitForComposerDraftsLoaded,
 } from "../../state/composerDrafts.ts";
 import { alert, copyText, showAlert } from "../../ui/uikit.ts";
@@ -21,7 +20,6 @@ export function showPromptLinkNotice(notice: string): void {
 function replaceDraftWithPrompt(ref: ScopedThreadRef, draftKey: string, text: string): void {
   clearDraftAttachments(draftKey, ref.environmentId);
   clearComposerDraft(draftKey);
-  setComposerDraftReplyTo(draftKey, undefined);
   queueComposerDraft(ref, text);
 }
 
