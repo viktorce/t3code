@@ -28,6 +28,7 @@ import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
+  isResponseContextRecord,
   restoreAttachmentOnlyBootstrapPrompt,
   stripAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
@@ -52,7 +53,7 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
-import { buildMessageContext, isResponseContextRecord } from "../../lib/composerContextRecords";
+import { buildMessageContext } from "../../lib/composerContextRecords";
 import {
   collectInlineContextIds,
   removeInlineContextReference,

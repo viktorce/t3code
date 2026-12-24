@@ -5,14 +5,14 @@ import { rewindToMessage } from "./chat/chatViewSend";
 import * as session from "../state/session";
 import {
   environmentContextReference,
-  responseContextRecord,
-  responseContextReference,
   reviewCommentContextRecord,
   terminalContextRecord,
   threadContextReference,
 } from "../lib/composerContextRecords";
 import {
   environmentContextRecord,
+  formatComposerContextReference,
+  responseContextRecord,
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
 import {
@@ -47,10 +47,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import { resolveThreadErrorBanner } from "./ChatView.logic";
 import { deriveProviderInstanceEntries } from "../providerInstances";
-import {
-  ensureInlineContextReferences,
-  formatInlineContextReference,
-} from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { ensureInlineContextReferences } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import * as Option from "effect/Option";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -1025,7 +1022,7 @@ describe("snapshotComposerSend", () => {
       itemId: TurnItemId.make("item:response"),
       subagents: [],
     });
-    const reference = formatInlineContextReference(responseContextReference(replyTo));
+    const reference = formatComposerContextReference(replyTo);
     const snapshot = snapshotComposerSend({ ...contents(`${reference} ${fragment}`), replyTo });
     expect(snapshot.draftText).toBe(fragment);
   });
