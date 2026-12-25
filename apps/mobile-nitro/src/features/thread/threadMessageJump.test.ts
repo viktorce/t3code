@@ -309,16 +309,7 @@ describe("goToCitedMessage", () => {
         push: () => moves.push("push"),
       } as unknown as Parameters<typeof goToCitedMessage>[0],
       thread(current),
-      {
-        ...thread(target),
-        version: 1,
-        messageId: MessageId.make("final"),
-        text: "text",
-        start: 0,
-        end: 4,
-        prefix: "",
-        suffix: "",
-      },
+      { ...thread(target), messageId: MessageId.make("final") },
     );
     return moves;
   };

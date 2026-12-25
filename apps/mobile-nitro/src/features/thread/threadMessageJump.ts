@@ -5,7 +5,6 @@ import {
   threadMessageJumpStep,
 } from "@t3tools/client-runtime/thread-message-jump";
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
-import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
@@ -31,7 +30,7 @@ export function noteThreadLocalSend(threadKey: string): void {
 export function goToCitedMessage(
   navigation: StackNavigationProp<DetailRoutes>,
   current: ScopedThreadRef,
-  citation: AssistantCitation,
+  citation: ScopedThreadRef & { readonly messageId: MessageId },
 ): void {
   const key = scopedThreadKey(citation);
   requestThreadMessageJump(key, citation.messageId);
