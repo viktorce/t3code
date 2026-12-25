@@ -36,7 +36,7 @@ import { AppText as Text } from "./ui/AppText";
 import { Sheet } from "./ui/Sheet";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { getMobileTerminalTheme } from "../features/terminal/terminalTheme";
-import { requestThreadMessageJump } from "../features/threads/threadMessageJump";
+import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { useOpenLinkedThread } from "../features/threads/useOpenLinkedThread";
 
 function ContextField(props: {

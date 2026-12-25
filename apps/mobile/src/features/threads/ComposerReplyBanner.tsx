@@ -5,7 +5,7 @@ import Animated, { FadeInDown, FadeOut } from "react-native-reanimated";
 
 import { Notice } from "../../components/ui/Notice";
 import { setComposerDraftReplyTo, useComposerDraft } from "../../state/use-composer-drafts";
-import { requestThreadMessageJump } from "./threadMessageJump";
+import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 export function ComposerReplyBanner(props: {

@@ -1,5 +1,9 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
+  pendingThreadMessageJump,
+  requestThreadMessageJump,
+} from "@t3tools/client-runtime/thread-message-jump";
+import {
   buildThreadFeed,
   createThreadFeedCache,
   deriveThreadFeedPresentation,
@@ -13,19 +17,15 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
-  finishThreadMessageJump,
+  goToCitedMessage,
   nextTimelineAnchor,
   noteThreadLocalSend,
-  openThreadMessage,
-  pendingThreadMessageJump,
-  requestThreadMessageJump,
   resolveThreadMessageJump,
   threadLocalSendsAtom,
-  threadMessageJumpAtom,
   type ThreadMessageJumpStep,
   type TimelineAnchor,
 } from "./threadMessageJump.ts";
@@ -301,12 +301,12 @@ describe("nextTimelineAnchor", () => {
   });
 });
 
-describe("openThreadMessage", () => {
+describe("goToCitedMessage", () => {
   const environmentId = EnvironmentId.make("env");
   const thread = (id: string) => ({ environmentId, threadId: ThreadId.make(id) });
   const open = (stack: ReadonlyArray<string>, current: string, target: string) => {
     const moves: string[] = [];
-    openThreadMessage(
+    goToCitedMessage(
       {
         getState: () => ({
           routes: stack.map((id) => ({ name: "Thread", params: thread(id) })),
@@ -314,7 +314,7 @@ describe("openThreadMessage", () => {
         }),
         goBack: () => moves.push("pop"),
         push: () => moves.push("push"),
-      } as unknown as Parameters<typeof openThreadMessage>[0],
+      } as unknown as Parameters<typeof goToCitedMessage>[0],
       thread(current),
       {
         ...thread(target),
@@ -347,35 +347,17 @@ describe("openThreadMessage", () => {
   });
 });
 
-describe("thread message jump requests", () => {
-  const ref = { environmentId: EnvironmentId.make("env"), threadId };
-  const key = scopedThreadKey(ref);
-
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it("lapses after 30 seconds and clears when finished", () => {
-    vi.useFakeTimers();
-    requestThreadMessageJump(ref, MessageId.make("final"));
-    const request = appAtomRegistry.get(threadMessageJumpAtom(key));
-    expect(pendingThreadMessageJump(request)).toBe("final");
-    vi.advanceTimersByTime(30_000);
-    expect(pendingThreadMessageJump(request)).toBeNull();
-
-    finishThreadMessageJump(key);
-    expect(appAtomRegistry.get(threadMessageJumpAtom(key))).toBeNull();
-  });
-
-  it("drops only the sending thread's request", () => {
-    const other = { ...ref, threadId: ThreadId.make("other") };
-    requestThreadMessageJump(ref, MessageId.make("final"));
-    requestThreadMessageJump(other, MessageId.make("final"));
+describe("noteThreadLocalSend", () => {
+  it("counts the send and drops only the sending thread's request", () => {
+    const environmentId = EnvironmentId.make("env");
+    const key = scopedThreadKey({ environmentId, threadId });
+    const other = scopedThreadKey({ environmentId, threadId: ThreadId.make("other") });
+    requestThreadMessageJump(key, MessageId.make("final"));
+    noteThreadLocalSend(other);
+    expect(appAtomRegistry.get(threadLocalSendsAtom(key))).toBe(0);
+    expect(pendingThreadMessageJump(key)).toBe("final");
     noteThreadLocalSend(key);
     expect(appAtomRegistry.get(threadLocalSendsAtom(key))).toBe(1);
-    expect(appAtomRegistry.get(threadMessageJumpAtom(key))).toBeNull();
-    expect(appAtomRegistry.get(threadMessageJumpAtom(scopedThreadKey(other)))).toMatchObject({
-      messageId: "final",
-    });
+    expect(pendingThreadMessageJump(key)).toBeNull();
   });
 });

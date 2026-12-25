@@ -12,6 +12,11 @@ import {
 } from "@t3tools/client-runtime/state/peerLinks";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  finishThreadMessageJump,
+  pendingThreadMessageJump,
+  subscribeThreadMessageJump,
+} from "@t3tools/client-runtime/thread-message-jump";
 import { iosThreadMenuTitle } from "@t3tools/client-runtime/mobile-thread-title";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
@@ -26,12 +31,14 @@ import {
   SYNCING_SHOW_DELAY_MS,
 } from "@t3tools/client-runtime/state/shell";
 import {
+  backgroundWorkRefusedRunId,
   deriveProviderSubagentStatus,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
   deriveThreadRuntime,
   deriveThreadStructureRuntime,
   formatModelSelectionEffort,
+  isBackgroundWorkRefusal,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -78,6 +85,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -172,12 +180,9 @@ import {
 } from "./Composer.tsx";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import {
-  finishThreadMessageJump,
   nextTimelineAnchor,
-  pendingThreadMessageJump,
   resolveThreadMessageJump,
   threadLocalSendsAtom,
-  threadMessageJumpAtom,
   type TimelineAnchor,
 } from "./threadMessageJump.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
@@ -530,10 +535,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const missingWorkspace = useMissingWorkspace(shell);
   const resume = async () => {
     if (missingWorkspace !== null) return;
-    await resumeThreadRun(
+    const result = await resumeThreadRun(
       threadRef,
       appAtomRegistry.get(composerSettingsAtom(threadRef)).modelSelection ?? null,
     );
+    if (result?._tag === "Failure" && isBackgroundWorkRefusal(squashAtomCommandFailure(result))) {
+      showBackgroundWork();
+    }
   };
 
   const projectId = shell?.projectId ?? thread?.projection.thread.projectId ?? null;
@@ -758,6 +766,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   ) {
     setAccessory(null);
   }
+  // A refused message says to press Stop, which only the background line has.
+  const refusedRunId = canShowBackground ? backgroundWorkRefusedRunId(shell) : null;
+  const [seenRefusedRunId, setSeenRefusedRunId] = useState<string | null>(null);
+  if (refusedRunId !== seenRefusedRunId) {
+    setSeenRefusedRunId(refusedRunId);
+    if (refusedRunId !== null) setAccessory("background");
+  }
+  const showBackgroundWork = useCallback(() => setAccessory("background"), []);
   const hideAccessory = useCallback(() => setAccessory(null), []);
   const activityMenuItems = [
     ...(canShowSideChats
@@ -1271,12 +1287,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       promptSuggestion: approval === null && userInput === null ? promptSuggestion : null,
       onStop: stableStop,
       onResume: stableResume,
+      onBackgroundWorkRefusal: showBackgroundWork,
     }),
     [
       approval,
       composerApprovals,
       promptSuggestion,
       runControls,
+      showBackgroundWork,
       stableResume,
       stableStop,
       userInput,
@@ -1622,17 +1640,19 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     return () => foldExpansion.dispose();
   }, [foldExpansion]);
   const { expandedRuns, failedAnchorsByRun } = foldExpansionState;
+  const threadKey = scopedThreadKey(threadRef);
+  const pendingJump = useSyncExternalStore(subscribeThreadMessageJump, () =>
+    pendingThreadMessageJump(threadKey),
+  );
+  // A covered screen of the same thread must leave a jump to the one pushed over it.
+  const jumpMessageId = useIsFocused() ? pendingJump : null;
+  const localSends = useAtomValue(threadLocalSendsAtom(threadKey));
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set());
   const [expandedRows, setExpandedRows] = useState<ReadonlySet<string>>(new Set());
   const [anchor, setAnchor] = useState<TimelineAnchor>(() => ({
     openAnchorKey: openAtLastUserMessage ? undefined : null,
     jumpRow: null,
   }));
-  const threadKey = scopedThreadKey(threadRef);
-  const jumpRequest = useAtomValue(threadMessageJumpAtom(threadKey));
-  const localSends = useAtomValue(threadLocalSendsAtom(threadKey));
-  // A covered screen of the same thread must leave a jump to the one pushed over it.
-  const activeJump = useIsFocused() ? jumpRequest : null;
   const [rows] = useState(
     () =>
       new ListDataSource<Rows>({
@@ -1736,7 +1756,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       resolve: m,
       locale,
     });
-    const jumpMessageId = pendingThreadMessageJump(activeJump);
     const runlessWorkActive = runlessWorkStartedAt !== null;
     const presented = deriveThreadFeedPresentation(
       feed,
@@ -1883,7 +1902,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
               latestRun,
               expandedRuns,
               hasMoreHistory,
-              historyLoading,
+              // A running thread shows its live row before its messages arrive.
+              historyLoading: projection === null || historyLoading,
               historyError,
             }),
       lastUserKey: listed.findLast((item) => item.type === "user-message")?.key,
@@ -2013,7 +2033,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       if (prewarmTimer !== undefined) clearTimeout(prewarmTimer);
     };
   }, [
-    activeJump,
     activeWorkStartedAt,
     anchor,
     embedWidth,
@@ -2031,6 +2050,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     historyError,
     historyLoading,
     items,
+    jumpMessageId,
     keyboardInsetRef,
     openAtLastUserMessage,
     latestRun,
@@ -2072,6 +2092,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       threadRef,
       workspaceRoot: cwd,
       canQuote,
+      canQuoteBase,
       onQuote: (citation) => insertComposerCitation(threadRef, citation),
       onReply: (response) => startComposerReply(threadRef, response),
       copyWorkRow: (request, onCopied) => {
@@ -2112,7 +2133,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           input: { threadId },
         }),
     }),
-    [canQuote, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
+    [canQuote, canQuoteBase, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
   );
 
   const timeline = useMemo(() => {

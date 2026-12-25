@@ -52,7 +52,10 @@ import {
   clearDraftAttachments,
   type DraftAttachment,
   draftAttachmentKeysAtom,
+  draftImportsPending,
+  draftPastePending,
   moveDraftAttachments,
+  moveDraftImports,
   readDraftAttachments,
   uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
@@ -391,18 +394,26 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   // The started message keeps its own attachments, so their chips must not follow the edit back.
   const recoveredText = withoutAttachmentChips(draft.text, edit);
   const replyChanged = draft.replyTo?.contextId !== edit.originalReplyTo?.contextId;
+  const pasting = draftPastePending(editKey);
+  const threadDraftEmpty =
+    isEmptyComposerDraft(threadDraft) &&
+    readDraftAttachments(key).length === 0 &&
+    !draftImportsPending(key);
   const exit = resolveQueuedEditExit({
-    editChanged: draft.text !== edit.originalText || attachments.length > 0 || replyChanged,
+    editChanged:
+      draft.text !== edit.originalText || attachments.length > 0 || pasting || replyChanged,
     // A cleared edit has nothing to put back, so it can only be discarded. The started message
     // keeps the reply it had.
     threadDraftEmpty:
       (recoveredText.trim() !== "" ||
         attachments.length > 0 ||
+        pasting ||
         (replyChanged && draft.replyTo !== undefined)) &&
-      isEmptyComposerDraft(threadDraft) &&
-      readDraftAttachments(key).length === 0,
+      threadDraftEmpty,
   });
   if (exit !== "kept") {
+    // An open picker is no change yet, but what the user picks in it should still arrive.
+    if (exit === "clean" && threadDraftEmpty) moveDraftImports(editKey, key, ref.environmentId);
     discardEditDraft(ref, edit.runId);
     return;
   }
@@ -437,6 +448,7 @@ export function installMovedThreadDrafts(): () => void {
       if (
         !isEmptyComposerDraft(destination) ||
         readDraftAttachments(toKey).length > 0 ||
+        draftImportsPending(toKey) ||
         readPendingReviewComments(to).length > 0
       ) {
         return;

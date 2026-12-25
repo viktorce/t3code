@@ -186,6 +186,7 @@ import { makeReplyFixture } from "../test-fixtures";
 import { appAtomRegistry } from "./atom-registry";
 import { moveQuestionAttachmentsToThread } from "./question-attachment-preparation";
 import { threadOutboxManager } from "./thread-outbox";
+import { startComposerDraftOperation } from "./composerDraftOperations";
 import {
   appendComposerDraftAttachments,
   captureComposerDraftInsertion,
@@ -2028,9 +2029,13 @@ describe("mobile composer drafts", () => {
     expect(appAtomRegistry.get(unsentComposerDraftKeysAtom)).not.toContain(from);
 
     setComposerDraftReplyTo(from, second);
+    const image = startComposerDraftOperation(from);
+    image.startAttachmentImport();
     moveComposerDraftContent(from, to);
     expect(getComposerDraftSnapshot(to).replyTo).toEqual(first);
     expect(getComposerDraftSnapshot(from).replyTo).toEqual(second);
+    expect(image.draftKey()).toBe(from);
+    image.finish();
   });
 
   it("preserves a conflicting incoming reply inline on merge and rolls it back on undo", () => {

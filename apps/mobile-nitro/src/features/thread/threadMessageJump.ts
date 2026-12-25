@@ -1,9 +1,12 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
-  messageFoldRunId,
-  threadFeedEntryMatchesSource,
-  type ThreadFeedEntry,
-  type ThreadFeedLatestRun,
+  finishThreadMessageJump,
+  requestThreadMessageJump,
+  threadMessageJumpStep,
+} from "@t3tools/client-runtime/thread-message-jump";
+import type {
+  ThreadFeedEntry,
+  ThreadFeedLatestRun,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
@@ -16,24 +19,6 @@ import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { threadLinkStep } from "./messageLinks.ts";
 
-// The thread screen finishes a request once the message is in view or cannot be found. A request
-// whose thread never showed lapses, so a later plain open does not jump, as on apps/mobile.
-const PENDING_JUMP_MS = 30_000;
-
-export const threadMessageJumpAtom = Atom.family((_threadKey: string) =>
-  Atom.make<{ readonly messageId: MessageId; readonly at: number } | null>(null).pipe(
-    Atom.keepAlive,
-  ),
-);
-
-export function requestThreadMessageJump(ref: ScopedThreadRef, messageId: MessageId): void {
-  appAtomRegistry.set(threadMessageJumpAtom(scopedThreadKey(ref)), { messageId, at: Date.now() });
-}
-
-export function finishThreadMessageJump(threadKey: string): void {
-  appAtomRegistry.set(threadMessageJumpAtom(threadKey), null);
-}
-
 /** Counts the messages this device's composer sent to a thread; one synced in does not count. */
 export const threadLocalSendsAtom = Atom.family((_threadKey: string) =>
   Atom.make(0).pipe(Atom.keepAlive),
@@ -41,26 +26,17 @@ export const threadLocalSendsAtom = Atom.family((_threadKey: string) =>
 
 /** Counts a send and drops a jump still loading, which would otherwise land over it. */
 export function noteThreadLocalSend(threadKey: string): void {
-  Atom.batch(() => {
-    finishThreadMessageJump(threadKey);
-    appAtomRegistry.update(threadLocalSendsAtom(threadKey), (count) => count + 1);
-  });
+  finishThreadMessageJump(threadKey);
+  appAtomRegistry.update(threadLocalSendsAtom(threadKey), (count) => count + 1);
 }
 
-/** The message a request still asks the thread to show. */
-export function pendingThreadMessageJump(
-  request: { readonly messageId: MessageId; readonly at: number } | null,
-): MessageId | null {
-  return request !== null && Date.now() - request.at < PENDING_JUMP_MS ? request.messageId : null;
-}
-
-/** Shows the message a citation points at, going to its thread when that is not the one open. */
-export function openThreadMessage(
+/** Shows the message or preview a quote or reply came from, in this thread or its own. */
+export function goToCitedMessage(
   navigation: StackNavigationProp<DetailRoutes>,
   current: ScopedThreadRef,
   citation: AssistantCitation,
 ): void {
-  requestThreadMessageJump(citation, citation.messageId);
+  requestThreadMessageJump(scopedThreadKey(citation), citation.messageId);
   if (citation.environmentId === current.environmentId && citation.threadId === current.threadId)
     return;
   const { routes, index } = navigation.getState();
@@ -100,21 +76,15 @@ export function resolveThreadMessageJump(input: {
   readonly historyLoading: boolean;
   readonly historyError: unknown;
 }): ThreadMessageJumpStep {
-  const { messageId, feed, presented } = input;
-  const entry = presented.find((candidate) => threadFeedEntryMatchesSource(candidate, messageId));
-  if (entry) return { type: "row", entry, messageId };
-  if (feed.some((candidate) => threadFeedEntryMatchesSource(candidate, messageId))) {
-    const runId = messageFoldRunId(feed, messageId, presented, input.latestRun);
-    // An open fold that still lacks the message will not show it.
-    if (runId === null || input.expandedRuns.has(runId)) return { type: "missing" };
-    const fold = presented.find(
-      (candidate) => candidate.type === "run-fold" && candidate.runId === runId,
-    );
-    return {
-      type: "expand",
-      runId,
-      deferredWorkItemIds: fold?.type === "run-fold" ? fold.deferredWorkItemIds : undefined,
-    };
+  const { messageId, feed, presented, latestRun } = input;
+  const step = threadMessageJumpStep({ sourceId: messageId, feed, presented, latestRun });
+  if (step._tag === "show") return { type: "row", entry: step.entry, messageId };
+  if (step._tag === "hidden") return { type: "missing" };
+  if (step._tag === "unfold") {
+    const { runId, deferredWorkItemIds } = step.fold;
+    // A live run's fold can stay closed once toggled, and would toggle until the jump lapses.
+    if (input.expandedRuns.has(runId)) return { type: "missing" };
+    return { type: "expand", runId, deferredWorkItemIds };
   }
   if (input.historyLoading) return { type: "wait" };
   // A message the feed lacks is above its top or inside a deferred turn.
