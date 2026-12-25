@@ -47,6 +47,7 @@ import {
   RunId,
 } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -464,7 +465,13 @@ describe("waitForRevertedMessage", () => {
 
   afterEach(() => vi.restoreAllMocks());
 
-  it("restores the rewound message's context and reply beside the existing draft", async () => {
+  it.each([
+    { name: "beside the existing draft" },
+    { name: "from behind a prompt prefix", prefix: "Ultrathink:\n" },
+    { name: "after another reply was picked", picked: "newer-reply" },
+    { name: "after its leading reply was picked again", picked: "sent-reply" },
+    { name: "after its inline reply was picked", picked: "inline-reply" },
+  ])("restores the rewound message and its replies $name", async ({ prefix = "", picked }) => {
     const { state, projection } = projectionAtom();
     vi.spyOn(session, "readPreparedConnection").mockReturnValue({
       httpBaseUrl: "http://localhost",
@@ -521,23 +528,28 @@ describe("waitForRevertedMessage", () => {
       mimeType: "image/png",
       sizeBytes: 3,
     };
-    const reply = responseContextRecord({
-      citation: {
-        version: 1,
-        environmentId: threadRef.environmentId,
-        threadId: threadRef.threadId,
-        messageId: MessageId.make("sent-reply"),
-        text: "Earlier response",
-        start: 0,
-        end: 16,
-        prefix: "",
-        suffix: "",
-      },
-      itemId: TurnItemId.make("item:sent-reply"),
-      subagents: [],
-    });
+    const response = (id: string) =>
+      responseContextRecord({
+        citation: {
+          version: 1,
+          environmentId: threadRef.environmentId,
+          threadId: threadRef.threadId,
+          messageId: MessageId.make(id),
+          text: "Earlier response",
+          start: 0,
+          end: 16,
+          prefix: "",
+          suffix: "",
+        },
+        itemId: TurnItemId.make(`item:${id}`),
+        subagents: [],
+      });
+    const reply = response("sent-reply");
+    const inlineReply = response("inline-reply");
+    const shownReply = picked === undefined ? reply : response(picked);
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(new Uint8Array([1, 2, 3])));
     useComposerDraftStore.getState().addThreadContexts(threadRef, [drafted]);
+    if (picked !== undefined) useComposerDraftStore.getState().setReplyTo(threadRef, shownReply);
     const draftPrompt = useComposerDraftStore.getState().getComposerDraft(threadRef)!.prompt;
     const sentPrompt = ensureInlineContextReferences("Review", [
       threadContextReference(mentioned),
@@ -555,7 +567,7 @@ describe("waitForRevertedMessage", () => {
         streaming: false,
         createdAt: "2026-03-29T00:00:10.000Z",
         updatedAt: "2026-03-29T00:00:10.000Z",
-        text: `${formatComposerContextReference(reply)} ${sentPrompt}`,
+        text: `${prefix}${formatComposerContextReference(reply)} Compare ${formatComposerContextReference(inlineReply)} first. ${sentPrompt}`,
         attachments: [screenshot],
         context: {
           version: 1,
@@ -570,6 +582,8 @@ describe("waitForRevertedMessage", () => {
               attachmentId: screenshot.id,
               contextId: annotation.screenshotContextId!,
             }),
+            // A queued edit can leave the leading reply's record behind another one.
+            inlineReply,
             reply,
           ],
         },
@@ -601,7 +615,11 @@ describe("waitForRevertedMessage", () => {
       },
     });
 
-    const prompt = `${draftPrompt}\n\n${sentPrompt}`;
+    const quote = (record: typeof reply) =>
+      record.contextId === shownReply.contextId
+        ? ""
+        : `${serializeAssistantCitation(record.citation)} `;
+    const prompt = `${draftPrompt}\n\n${quote(reply)}Compare ${quote(inlineReply)}first. ${sentPrompt}`;
     expect(result).toEqual({ error: null, prompt });
     expect(useComposerDraftStore.getState().getComposerDraft(threadRef)).toMatchObject({
       prompt,
@@ -612,7 +630,7 @@ describe("waitForRevertedMessage", () => {
       previewAnnotations: [{ id: "button", comment: "Make this button blue" }],
       // The annotation finds its screenshot by this shared id.
       images: [{ id: "button", name: "preview-annotation-button.png" }],
-      replyTo: reply,
+      replyTo: shownReply,
     });
   });
 

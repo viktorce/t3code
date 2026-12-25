@@ -32,8 +32,10 @@ import {
 } from "../../composerDraftStore";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  collectComposerContextReferences,
   isResponseContextRecord,
 } from "@t3tools/shared/composerContextReferences";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { createModelSelection } from "@t3tools/shared/model";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
@@ -371,6 +373,18 @@ export async function rewindToMessage(input: {
         formatInlineContextReference(reviewCommentContextReference(restored)),
       );
     }
+    const responses = records.filter(isResponseContextRecord);
+    const reply = collectComposerContextReferences(message.text)
+      .map(({ contextId }) => responses.find((record) => record.contextId === contextId))
+      .find((record) => record !== undefined);
+    // The draft shows one reply above the composer, and one picked since then wins. The message's
+    // others go back as quotes in the text.
+    const heldReply = store.getComposerDraft(draftTarget)?.replyTo;
+    const shownReply = heldReply ?? reply;
+    for (const response of responses) {
+      if (response.contextId === shownReply?.contextId) continue;
+      attachmentChips.set(response.contextId, serializeAssistantCitation(response.citation));
+    }
     const currentPrompt = store.getComposerDraft(draftTarget)?.prompt ?? "";
     const { prompt: restoredPrompt, mentions } = recallComposerMessage(message, attachmentChips);
     const nextPrompt =
@@ -402,13 +416,7 @@ export async function rewindToMessage(input: {
         store.addPreviewAnnotation(draftTarget, annotation, { appendReference: false });
       }
     }
-    // The reply shows above the composer, not in the text. One picked since then wins.
-    const reply = records
-      .filter(isResponseContextRecord)
-      .find((record) => message.text.includes(record.contextId));
-    if (reply && !store.getComposerDraft(draftTarget)?.replyTo) {
-      store.setReplyTo(draftTarget, reply);
-    }
+    if (reply && !heldReply) store.setReplyTo(draftTarget, reply);
     store.addImages(draftTarget, images, { allowDuplicates: true });
     store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
     return { error: null, prompt: nextPrompt };
