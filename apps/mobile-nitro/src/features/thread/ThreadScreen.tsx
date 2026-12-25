@@ -567,6 +567,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   useEffect(() => {
     void visitThread(threadRef);
   }, [threadRef]);
+  // A jump that has not landed ends when its screen is left, but not on a remount. An inspector's
+  // thread closes with the screen around it, also when a jump goes back to that same thread.
+  useEffect(() => {
+    if (inspectorPreview !== undefined) return;
+    return navigation.addListener("beforeRemove", () =>
+      finishThreadMessageJump(scopedThreadKey(threadRef)),
+    );
+  }, [inspectorPreview, navigation, threadRef]);
 
   const focused = useIsFocused();
   const shellRun = shell?.latestRun ?? null;
