@@ -116,7 +116,6 @@ const {
   flushComposerDrafts,
   forgetNewChatTarget,
   keepUnsentMessage,
-  moveComposerDraft,
   readComposerDraft,
   restoreComposerDraft,
   setComposerDraftReplyTo,
@@ -214,14 +213,6 @@ it("returns an edit left open at quit to its thread's composer only when that is
   // The queued message still has the reply of an edit that was cleared.
   expect(readComposerDraft("env:cleared")).toEqual({ text: "", records: [] });
   expect(readComposerDraft("env:reply-only")).toEqual({ text: "", records: [], replyTo: chosen });
-});
-
-it("moves an edit's reply with it and leaves none behind", () => {
-  setComposerDraftText("env:moved~queued-edit~run-1", "why?");
-  setComposerDraftReplyTo("env:moved~queued-edit~run-1", sent);
-  moveComposerDraft("env:moved~queued-edit~run-1", "env:moved");
-  expect(readComposerDraft("env:moved")).toEqual({ text: "why?", records: [], replyTo: sent });
-  expect(readComposerDraft("env:moved~queued-edit~run-1")).toEqual({ text: "", records: [] });
 });
 
 it("keeps a new chat's target under a reply and a reply under a forgotten target", () => {

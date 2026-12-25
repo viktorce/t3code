@@ -558,10 +558,15 @@ it("keeps a reply out of a queued edit that is full or already saving", async ()
   expect(saved?.text).toBe(`${formatComposerContextReference(reply)} ${body}`);
   expect(saved?.edit?.context?.records).toEqual([reply, ...kept]);
 
-  // A cancelled reply leaves the message, so the emptied context is still sent.
-  begin([reply]);
-  expect(await saveQueuedRunEdit(ref, "why?", [], [], undefined)).toBeNull();
-  expect(saved).toMatchObject({ text: "why?", edit: { context: { records: [] } } });
+  // A cancelled reply leaves the message with an emptied context, unless the text points at it.
+  for (const [edited, records] of [
+    ["why?", []],
+    [`As ${formatComposerContextReference(reply)} said`, [reply]],
+  ] as const) {
+    begin([reply]);
+    expect(await saveQueuedRunEdit(ref, edited, [], [], undefined)).toBeNull();
+    expect(saved).toMatchObject({ text: edited, edit: { context: { records } } });
+  }
 
   const threadKey = composerDraftKey(ref);
   voice.pendingSend = { ownerKey: threadKey };

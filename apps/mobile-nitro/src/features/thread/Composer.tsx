@@ -3,7 +3,6 @@ import {
   formatComposerModelMention,
   type ComposerModelMentionOccurrence,
 } from "@t3tools/client-runtime/composer-model-mentions";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   type ComposerTriggerSnapshot,
   continueComposerTrigger,
@@ -1539,7 +1538,7 @@ export const Composer = memo(function Composer(props: {
       modelSelection: picks.selection,
       onSent: () => {
         messageSent();
-        noteThreadLocalSend(scopedThreadKey(props.threadRef));
+        noteThreadLocalSend(composerKey);
       },
     });
     const failure =

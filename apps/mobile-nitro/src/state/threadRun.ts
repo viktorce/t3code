@@ -5,7 +5,6 @@ import {
   makeQueuedRunsAtom,
   resolveQueuedEditExit,
 } from "@t3tools/client-runtime/queued-run-edit";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
@@ -217,7 +216,7 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
     setInteractionMode: command(threadEnvironment.setInteractionMode),
     startTurn: command(threadEnvironment.startTurn),
     resumeQueue: (request) => {
-      noteThreadLocalSend(scopedThreadKey(ref));
+      noteThreadLocalSend(threadKey(ref));
       return command(threadEnvironment.resumeThreadQueue)(request);
     },
   });
@@ -226,7 +225,7 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
 }
 
 export async function resumeQueue(ref: ThreadRef) {
-  noteThreadLocalSend(scopedThreadKey(ref));
+  noteThreadLocalSend(threadKey(ref));
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.resumeThreadQueue, {
     environmentId: ref.environmentId,
     input: { threadId: ref.threadId },
@@ -240,14 +239,14 @@ export function sendQueuedRunNow(ref: ThreadRef, runId: RunId) {
   const workflow = appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(ref));
   if (workflow?.canSendNow) {
     // Counted before the command, since the message's row can arrive before the reply to it.
-    noteThreadLocalSend(scopedThreadKey(ref));
+    noteThreadLocalSend(threadKey(ref));
     return runAtomCommand(appAtomRegistry, threadEnvironment.resumeThreadQueue, {
       environmentId: ref.environmentId,
       input: { threadId: ref.threadId, runId },
     });
   }
   if (workflow?.activeRun && workflow.canPromoteToSteer) {
-    noteThreadLocalSend(scopedThreadKey(ref));
+    noteThreadLocalSend(threadKey(ref));
     return runAtomCommand(appAtomRegistry, threadEnvironment.promoteQueuedRun, {
       environmentId: ref.environmentId,
       input: { threadId: ref.threadId, queuedRunId: runId, targetRunId: workflow.activeRun.id },

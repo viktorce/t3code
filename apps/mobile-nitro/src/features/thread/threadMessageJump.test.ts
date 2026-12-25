@@ -26,7 +26,6 @@ import {
   noteThreadLocalSend,
   resolveThreadMessageJump,
   threadLocalSendsAtom,
-  type ThreadMessageJumpStep,
   type TimelineAnchor,
 } from "./threadMessageJump.ts";
 
@@ -273,7 +272,6 @@ describe("nextTimelineAnchor", () => {
 
   it("gives a pushed thread its jump before its first rows and its opening anchor", () => {
     const pushed = { openAtLastUserMessage: true, hasRows: false };
-    const step = (_tag: "load" | "hidden"): ThreadMessageJumpStep => ({ _tag });
     expect(next(undecided, { ...pushed, step: land("final") })).toMatchObject({
       anchor: { openAnchorKey: undefined, jumpRow: { entry: { id: "final" } } },
       deferRows: true,
@@ -283,13 +281,13 @@ describe("nextTimelineAnchor", () => {
       deferRows: true,
       jumpAction: { _tag: "unfold", fold: { runId } },
     });
-    expect(next(undecided, { ...pushed, step: step("load") })).toEqual({
+    expect(next(undecided, { ...pushed, step: { _tag: "load" } })).toEqual({
       anchor: undecided,
       deferRows: false,
       jumpAction: { _tag: "load" },
     });
     // A loaded thread without a feed has no message to wait for either.
-    expect(next(undecided, { ...pushed, hasFeed: false, step: step("hidden") })).toEqual({
+    expect(next(undecided, { ...pushed, hasFeed: false, step: { _tag: "hidden" } })).toEqual({
       anchor: undecided,
       deferRows: true,
       jumpAction: { _tag: "finish" },

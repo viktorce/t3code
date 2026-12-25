@@ -574,6 +574,7 @@ describe("leading reply", () => {
     const reference = formatComposerContextReference(reply);
     const sent = withLeadingReply("why?", [reply], reply);
     expect(sent).toEqual({ text: `${reference} why?`, records: [reply] });
+    expect(withLeadingReply(sent.text, sent.records, reply)).toEqual(sent);
     expect(splitLeadingReply(sent.text, sent.records)).toEqual({ replyTo: reply, text: "why?" });
     expect(splitLeadingReply(`${reference}     run()\nas ${reference} said`, [reply])).toEqual({
       replyTo: reply,

@@ -76,7 +76,7 @@ export function resolveThreadMessageJump(
   return unloaded && input.historyError === null ? step : ({ _tag: "hidden" } as const);
 }
 
-export type ThreadMessageJumpStep = ReturnType<typeof resolveThreadMessageJump>;
+type ThreadMessageJumpStep = ReturnType<typeof resolveThreadMessageJump>;
 
 /** The row the timeline's native list holds in view. */
 export interface TimelineAnchor {
