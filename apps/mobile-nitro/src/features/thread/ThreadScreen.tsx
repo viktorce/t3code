@@ -1669,7 +1669,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       }),
   );
 
-  const pendingMessage = useAtomValue(threadPendingMessageAtom(threadKey));
+  const pendingMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
   const outboxEntry = useMemo(
     () => (pendingMessage === null ? null : pendingMessageEntry(pendingMessage)),
     [pendingMessage],
@@ -1895,7 +1895,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         jumpMessageId === null
           ? null
           : resolveThreadMessageJump({
-              messageId: jumpMessageId,
+              sourceId: jumpMessageId,
               items,
               feed,
               presented,
@@ -1914,11 +1914,12 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     });
     // oxlint-disable-next-line react/set-state-in-effect -- The feed is built here for the native List; its rows decide the anchor.
     if (next.anchor !== anchor) setAnchor(next.anchor);
-    if (next.jumpAction?.type === "finish") finishThreadMessageJump(threadKey);
-    else if (next.jumpAction?.type === "scroll-to-end") keyboardInsetRef.current?.scrollToEnd();
-    else if (next.jumpAction?.type === "expand") {
-      foldExpansion.toggle(next.jumpAction.runId, next.jumpAction.deferredWorkItemIds);
-    } else if (next.jumpAction?.type === "load" && jumpMessageId !== null) {
+    if (next.jumpAction?._tag === "finish") finishThreadMessageJump(threadKey);
+    else if (next.jumpAction?._tag === "scroll-to-end") keyboardInsetRef.current?.scrollToEnd();
+    else if (next.jumpAction?._tag === "unfold") {
+      const { runId, deferredWorkItemIds } = next.jumpAction.fold;
+      foldExpansion.toggle(runId, deferredWorkItemIds);
+    } else if (next.jumpAction?._tag === "load" && jumpMessageId !== null) {
       void runAtomCommand(
         appAtomRegistry,
         threadEnvironment.loadEarlierHistory,

@@ -4,10 +4,7 @@ import {
   requestThreadMessageJump,
   threadMessageJumpStep,
 } from "@t3tools/client-runtime/thread-message-jump";
-import type {
-  ThreadFeedEntry,
-  ThreadFeedLatestRun,
-} from "@t3tools/client-runtime/work-log/thread-feed";
+import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -36,9 +33,9 @@ export function goToCitedMessage(
   current: ScopedThreadRef,
   citation: AssistantCitation,
 ): void {
-  requestThreadMessageJump(scopedThreadKey(citation), citation.messageId);
-  if (citation.environmentId === current.environmentId && citation.threadId === current.threadId)
-    return;
+  const key = scopedThreadKey(citation);
+  requestThreadMessageJump(key, citation.messageId);
+  if (key === scopedThreadKey(current)) return;
   const { routes, index } = navigation.getState();
   const step = threadLinkStep(routes, index, citation);
   if (step === "stay") return;
@@ -55,43 +52,31 @@ export function goToCitedMessage(
   });
 }
 
-export type ThreadMessageJumpStep =
-  | { readonly type: "row"; readonly entry: ThreadFeedEntry; readonly messageId: MessageId }
-  | {
-      readonly type: "expand";
-      readonly runId: RunId;
-      readonly deferredWorkItemIds: ReadonlyArray<string> | undefined;
-    }
-  | { readonly type: "load" | "wait" | "missing" };
-
 /** What the timeline does next to bring a requested message into view. */
-export function resolveThreadMessageJump(input: {
-  readonly messageId: MessageId;
-  readonly items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
-  readonly feed: ReadonlyArray<ThreadFeedEntry>;
-  readonly presented: ReadonlyArray<ThreadFeedEntry>;
-  readonly latestRun: ThreadFeedLatestRun | null;
-  readonly expandedRuns: ReadonlySet<RunId>;
-  readonly hasMoreHistory: boolean;
-  readonly historyLoading: boolean;
-  readonly historyError: unknown;
-}): ThreadMessageJumpStep {
-  const { messageId, feed, presented, latestRun } = input;
-  const step = threadMessageJumpStep({ sourceId: messageId, feed, presented, latestRun });
-  if (step._tag === "show") return { type: "row", entry: step.entry, messageId };
-  if (step._tag === "hidden") return { type: "missing" };
-  if (step._tag === "unfold") {
-    const { runId, deferredWorkItemIds } = step.fold;
-    // A live run's fold can stay closed once toggled, and would toggle until the jump lapses.
-    if (input.expandedRuns.has(runId)) return { type: "missing" };
-    return { type: "expand", runId, deferredWorkItemIds };
-  }
-  if (input.historyLoading) return { type: "wait" };
+export function resolveThreadMessageJump(
+  input: Parameters<typeof threadMessageJumpStep>[0] & {
+    readonly sourceId: MessageId;
+    readonly items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+    readonly expandedRuns: ReadonlySet<RunId>;
+    readonly hasMoreHistory: boolean;
+    readonly historyLoading: boolean;
+    readonly historyError: unknown;
+  },
+) {
+  const step = threadMessageJumpStep(input);
+  if (step._tag === "show") return { ...step, messageId: input.sourceId };
+  // A live run's fold can stay closed once toggled, and would toggle until the jump lapses.
+  if (step._tag === "unfold" && input.expandedRuns.has(step.fold.runId))
+    return { _tag: "hidden" } as const;
+  if (step._tag !== "load") return step;
+  if (input.historyLoading) return { _tag: "wait" } as const;
   // A message the feed lacks is above its top or inside a deferred turn.
   const unloaded =
     input.hasMoreHistory || input.items.some((row) => row.item.deferredWork?.deferredTurn === true);
-  return unloaded && input.historyError === null ? { type: "load" } : { type: "missing" };
+  return unloaded && input.historyError === null ? step : ({ _tag: "hidden" } as const);
 }
+
+export type ThreadMessageJumpStep = ReturnType<typeof resolveThreadMessageJump>;
 
 /** The row the timeline's native list holds in view. */
 export interface TimelineAnchor {
@@ -131,8 +116,8 @@ export function nextTimelineAnchor(
   readonly anchor: TimelineAnchor;
   readonly deferRows: boolean;
   readonly jumpAction:
-    | Extract<ThreadMessageJumpStep, { readonly type: "expand" }>
-    | { readonly type: "load" | "finish" | "scroll-to-end" }
+    | Extract<ThreadMessageJumpStep, { readonly _tag: "unfold" | "load" }>
+    | { readonly _tag: "finish" | "scroll-to-end" }
     | null;
 } {
   const { step, lastUserKey, localSends, hasRows } = input;
@@ -146,7 +131,7 @@ export function nextTimelineAnchor(
         anchor: { openAnchorKey: null, jumpRow: null },
         deferRows: true,
         // Letting go of the row leaves the list where it is, and it follows its end only from there.
-        jumpAction: { type: "scroll-to-end" },
+        jumpAction: { _tag: "scroll-to-end" },
       };
     }
     // The send counts before its row arrives, so the jump holds until there is one to move to.
@@ -175,24 +160,24 @@ export function nextTimelineAnchor(
     openAnchorKey === anchor.openAnchorKey && jumpRow === anchor.jumpRow
       ? anchor
       : { openAnchorKey, jumpRow };
-  switch (step?.type) {
-    case "row": {
+  switch (step?._tag) {
+    case "show": {
       const { entry, messageId } = step;
       const rearm = jumpRow?.entry.id === entry.id && !jumpRow.rearm;
       return {
         anchor: { openAnchorKey, jumpRow: { entry, messageId, rearm, localSends, lastUserKey } },
         deferRows: !hasRows,
-        jumpAction: { type: "finish" },
+        jumpAction: { _tag: "finish" },
       };
     }
-    case "expand":
+    case "unfold":
       return { anchor: next, deferRows: !hasRows, jumpAction: step };
     case "load":
-      return { anchor: next, deferRows: false, jumpAction: { type: "load" } };
-    case "missing":
+      return { anchor: next, deferRows: false, jumpAction: step };
+    case "hidden":
       // The opening anchor waited for the jump, so it still has to reach the list first.
       if (input.hasFeed)
-        return { anchor: next, deferRows: !hasRows, jumpAction: { type: "finish" } };
+        return { anchor: next, deferRows: !hasRows, jumpAction: { _tag: "finish" } };
   }
   return { anchor: next, deferRows: false, jumpAction: null };
 }

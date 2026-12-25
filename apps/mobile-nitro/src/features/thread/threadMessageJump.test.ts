@@ -99,7 +99,7 @@ const items: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = [
 ];
 
 function resolve(
-  messageId: string,
+  sourceId: string,
   history: Partial<Parameters<typeof resolveThreadMessageJump>[0]>,
 ) {
   const cache = createThreadFeedCache();
@@ -114,7 +114,7 @@ function resolve(
     cache,
   );
   return resolveThreadMessageJump({
-    messageId: MessageId.make(messageId),
+    sourceId: MessageId.make(sourceId),
     items,
     feed,
     presented,
@@ -129,21 +129,21 @@ function resolve(
 
 describe("resolveThreadMessageJump", () => {
   it("lands on a shown message and opens the fold that hides one", () => {
-    expect(resolve("final", {})).toMatchObject({ type: "row", entry: { id: "final" } });
-    expect(resolve("progress", {})).toMatchObject({ type: "expand", runId });
+    expect(resolve("final", {})).toMatchObject({ _tag: "show", entry: { id: "final" } });
+    expect(resolve("progress", {})).toMatchObject({ _tag: "unfold", fold: { runId } });
     // An open fold without the message would otherwise hold the jump until it lapses.
-    expect(resolve("progress", { expandedRuns: new Set([runId]) })).toEqual({ type: "missing" });
+    expect(resolve("progress", { expandedRuns: new Set([runId]) })).toEqual({ _tag: "hidden" });
   });
 
   it("loads earlier history for a message above the feed, then gives up", () => {
-    expect(resolve("older", { hasMoreHistory: true })).toEqual({ type: "load" });
+    expect(resolve("older", { hasMoreHistory: true })).toEqual({ _tag: "load" });
     expect(resolve("older", { hasMoreHistory: true, historyLoading: true })).toEqual({
-      type: "wait",
+      _tag: "wait",
     });
     expect(resolve("older", { hasMoreHistory: true, historyError: new Error("offline") })).toEqual({
-      type: "missing",
+      _tag: "hidden",
     });
-    expect(resolve("older", {})).toEqual({ type: "missing" });
+    expect(resolve("older", {})).toEqual({ _tag: "hidden" });
   });
 
   it("loads a message inside a deferred turn when no earlier history is left", () => {
@@ -163,7 +163,7 @@ describe("resolveThreadMessageJump", () => {
           }
         : entry,
     );
-    expect(resolve("older", { items: deferred })).toEqual({ type: "load" });
+    expect(resolve("older", { items: deferred })).toEqual({ _tag: "load" });
   });
 });
 
@@ -204,7 +204,7 @@ describe("nextTimelineAnchor", () => {
     expect(landed).toMatchObject({
       anchor: { jumpRow: { entry: { id: "final" } } },
       deferRows: false,
-      jumpAction: { type: "finish" },
+      jumpAction: { _tag: "finish" },
     });
     const synced = next(landed.anchor, { openAtLastUserMessage, lastUserKey: "u2" });
     expect(synced).toMatchObject({ deferRows: false, jumpAction: null });
@@ -221,7 +221,7 @@ describe("nextTimelineAnchor", () => {
     expect(sent).toEqual({
       anchor: atEnd,
       deferRows: true,
-      jumpAction: { type: "scroll-to-end" },
+      jumpAction: { _tag: "scroll-to-end" },
     });
     // The sent message arrives on a list that holds no row.
     expect(next(sent.anchor, { localSends: 2, lastUserKey: "u2" })).toEqual({
@@ -273,7 +273,7 @@ describe("nextTimelineAnchor", () => {
 
   it("gives a pushed thread its jump before its first rows and its opening anchor", () => {
     const pushed = { openAtLastUserMessage: true, hasRows: false };
-    const step = (type: "load" | "wait" | "missing"): ThreadMessageJumpStep => ({ type });
+    const step = (_tag: "load" | "hidden"): ThreadMessageJumpStep => ({ _tag });
     expect(next(undecided, { ...pushed, step: land("final") })).toMatchObject({
       anchor: { openAnchorKey: undefined, jumpRow: { entry: { id: "final" } } },
       deferRows: true,
@@ -281,22 +281,22 @@ describe("nextTimelineAnchor", () => {
     expect(next(undecided, { ...pushed, step: land("progress") })).toMatchObject({
       anchor: undecided,
       deferRows: true,
-      jumpAction: { type: "expand", runId },
+      jumpAction: { _tag: "unfold", fold: { runId } },
     });
     expect(next(undecided, { ...pushed, step: step("load") })).toEqual({
       anchor: undecided,
       deferRows: false,
-      jumpAction: { type: "load" },
+      jumpAction: { _tag: "load" },
     });
     // A thread still loading its feed can yet show the message.
-    expect(next(undecided, { ...pushed, hasFeed: false, step: step("missing") })).toMatchObject({
+    expect(next(undecided, { ...pushed, hasFeed: false, step: step("hidden") })).toMatchObject({
       anchor: undecided,
       jumpAction: null,
     });
-    expect(next(undecided, { ...pushed, step: step("missing") })).toEqual({
+    expect(next(undecided, { ...pushed, step: step("hidden") })).toEqual({
       anchor: undecided,
       deferRows: true,
-      jumpAction: { type: "finish" },
+      jumpAction: { _tag: "finish" },
     });
   });
 });

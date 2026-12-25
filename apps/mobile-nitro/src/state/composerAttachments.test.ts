@@ -12,6 +12,7 @@ import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   ComposerContextId,
+  type ComposerContextRecord,
 } from "@t3tools/contracts/composerContext";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
@@ -529,26 +530,38 @@ it("keeps a reply out of a queued edit that is full or already saving", async ()
   const threads = Array.from({ length: COMPOSER_CONTEXT_MAX_RECORDS }, (_, index) =>
     threadContextRecord({ environmentId, threadId: ThreadId.make(`t${index}`) }, "Thread"),
   );
-  beginQueuedRunEdit(ref, {
-    runId,
-    messageId: MessageId.make("message"),
-    originalText: threads.map(formatComposerContextReference).join(" "),
-    existingAttachments: [],
-    context: { version: 1, records: threads },
-    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-    followsThreadSelection: true,
-  });
+  const begin = (records: ReadonlyArray<ComposerContextRecord>) =>
+    beginQueuedRunEdit(ref, {
+      runId,
+      messageId: MessageId.make("message"),
+      originalText: `${records.map(formatComposerContextReference).join(" ")} why?`,
+      existingAttachments: [],
+      context: { version: 1, records },
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      followsThreadSelection: true,
+    });
+  begin(threads);
   const key = composerDraftKey(ref);
-  const { text } = readComposerDraft(key);
 
   // The reply is one record more than the message can carry, so the edit stays open.
+  const { text } = readComposerDraft(key);
   expect(await saveQueuedRunEdit(ref, text, [], [], reply)).not.toBeNull();
   expect(composerDraftKey(ref)).toBe(key);
 
-  const saving = saveQueuedRunEdit(ref, text, [], [], undefined);
+  // Deleting a mention makes room for it.
+  const kept = threads.slice(1);
+  const body = kept.map(formatComposerContextReference).join(" ");
+  const saving = saveQueuedRunEdit(ref, body, [], [], reply);
   expect(setComposerReply(ref, reply)).toBe(false);
   expect(readComposerDraft(key).replyTo).toBeUndefined();
   expect(await saving).toBeNull();
+  expect(saved?.text).toBe(`${formatComposerContextReference(reply)} ${body}`);
+  expect(saved?.edit?.context?.records).toEqual([reply, ...kept]);
+
+  // A cancelled reply leaves the message, so the emptied context is still sent.
+  begin([reply]);
+  expect(await saveQueuedRunEdit(ref, "why?", [], [], undefined)).toBeNull();
+  expect(saved).toMatchObject({ text: "why?", edit: { context: { records: [] } } });
 
   const threadKey = composerDraftKey(ref);
   voice.pendingSend = { ownerKey: threadKey };

@@ -159,13 +159,7 @@ function load() {
           const newChat = existing?.newChat ?? draft.newChat;
           const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, draft.newChatPicks);
           saved[key] = {
-            ...(existing
-              ? mergeUnsent(existing, draft.text, records, draft.replyTo)
-              : {
-                  text: draft.text,
-                  records,
-                  ...(draft.replyTo ? { replyTo: draft.replyTo } : {}),
-                }),
+            ...mergeUnsent(existing ?? EMPTY_DRAFT, draft.text, records, draft.replyTo),
             ...(newChat ? { newChat, newChatFromCache: true } : {}),
             ...(newChatPicks ? { newChatPicks } : {}),
           };
@@ -301,10 +295,7 @@ export function setNewChatTarget(
 export function forgetNewChatTarget(key: string): void {
   const { newChat, newChatPicks } = readComposerDraft(key);
   if (newChat === undefined && newChatPicks === undefined) return;
-  update(
-    key,
-    ({ newChat: _newChat, newChatFromCache: _fromCache, newChatPicks: _picks, ...draft }) => draft,
-  );
+  update(key, ({ text, records, replyTo }) => ({ text, records, replyTo }));
 }
 
 export function setComposerDraftText(key: string, text: string): void {

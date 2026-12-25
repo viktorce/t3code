@@ -37,8 +37,11 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
+  restoreAttachmentOnlyBootstrapPrompt,
   splitLeadingReply,
+  withLeadingReply,
 } from "@t3tools/shared/composerContextReferences";
+import { trimMessageText } from "@t3tools/shared/model";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -75,7 +78,6 @@ import {
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { environmentCatalog } from "./environments.ts";
-import { queuedEditPayload } from "./queuedEditReply.ts";
 import { appAtomRegistry } from "./registry.ts";
 import {
   moveReviewComments,
@@ -572,14 +574,19 @@ export async function saveQueuedRunEdit(
       msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
     );
   }
-  const payload = queuedEditPayload({
-    text,
-    attachments: [...keptAttachments, ...added],
-    records: edit.context?.records ?? [],
-    addedRecords,
-    replyTo,
-  });
-  if (payload.context.records.length > COMPOSER_CONTEXT_MAX_RECORDS) {
+  const body = trimMessageText(text);
+  const referenced = new Set(collectComposerContextReferences(body).map((ref) => ref.contextId));
+  // The composer draft holds the mentions; the message's own records stay on edit.context.
+  const keptRecords = (edit.context?.records ?? []).filter((record) =>
+    "attachmentId" in record
+      ? keptAttachments.some((attachment) => attachment.id === record.attachmentId)
+      : referenced.has(record.contextId),
+  );
+  const records = new Map(
+    [...keptRecords, ...addedRecords].map((record) => [record.contextId, record] as const),
+  );
+  const outgoing = withLeadingReply(body, [...records.values()], replyTo);
+  if (outgoing.records.length > COMPOSER_CONTEXT_MAX_RECORDS) {
     return mNow(
       msg`Remove context items until there are at most ${{ max: COMPOSER_CONTEXT_MAX_RECORDS }}.`,
     );
@@ -599,12 +606,13 @@ export async function saveQueuedRunEdit(
     input: {
       threadId: ref.threadId,
       runId: edit.runId,
-      text: payload.text,
+      text: restoreAttachmentOnlyBootstrapPrompt(outgoing.text, count > 0),
       ...(edit.followsThreadSelection ? {} : { modelSelection: edit.modelSelection }),
       edit: {
         messageId: edit.messageId,
         attachments: [...keptAttachments, ...uploaded.references],
-        context: payload.context,
+        // Always sent, so a removed reply leaves the message.
+        context: { version: 1, records: outgoing.records },
       },
     },
   });

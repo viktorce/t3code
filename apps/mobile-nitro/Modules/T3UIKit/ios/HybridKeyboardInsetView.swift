@@ -67,7 +67,7 @@ final class KeyboardInsetHostView: UIView {
     scrollToEnd.alpha = 0
     scrollToEnd.isHidden = true
     scrollToEnd.addAction(
-      UIAction { [weak self] _ in self?.scrollToNewest(animated: true) }, for: .primaryActionTriggered)
+      UIAction { [weak self] _ in self?.scrollToNewest() }, for: .primaryActionTriggered)
     addSubview(scrollToEnd)
     keyboardLayoutGuide.usesBottomSafeArea = false
     NSLayoutConstraint.activate([
@@ -328,7 +328,7 @@ final class KeyboardInsetHostView: UIView {
     }
   }
 
-  func scrollToNewest(animated: Bool) {
+  func scrollToNewest(animated: Bool = true) {
     (insetScrollView as? EndAnchoredList)?.scrollToEnd(animated: animated)
   }
 

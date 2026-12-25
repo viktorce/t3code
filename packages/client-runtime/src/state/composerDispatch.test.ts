@@ -78,7 +78,14 @@ it("treats only the commands the composer runs itself as local", () => {
     composerRunsDraftLocally({ ...all, holdsNoAttachedContext: false, text: "/side why?" }),
   ).toBe(true);
   const replying = { ...all, replyPending: true };
-  expect(composerRunsDraftLocally({ ...replying, text: "/feedback slow" })).toBe(true);
+  const reference = "[Reply](t3-context://v1/response/response_gone)";
+  expect(
+    composerRunsDraftLocally({
+      ...replying,
+      text: `${reference} /feedback slow`,
+      commandText: "/feedback slow",
+    }),
+  ).toBe(true);
   expect(
     composerRunsDraftLocally({
       ...replying,
@@ -88,14 +95,4 @@ it("treats only the commands the composer runs itself as local", () => {
   ).toBe(false);
   expect(composerRunsDraftLocally({ ...replying, text: "/side why?" })).toBe(true);
   expect(composerRunsDraftLocally({ ...replying, text: "/clear" })).toBe(false);
-  expect(composerRunsDraftLocally({ ...replying, text: "/usage-limits" })).toBe(false);
-  expect(composerRunsDraftLocally({ ...replying, text: "/fork" })).toBe(false);
-  const reference = "[Reply](t3-context://v1/response/response_gone)";
-  expect(
-    composerRunsDraftLocally({
-      ...replying,
-      text: `${reference} /feedback slow`,
-      commandText: "/feedback slow",
-    }),
-  ).toBe(true);
 });

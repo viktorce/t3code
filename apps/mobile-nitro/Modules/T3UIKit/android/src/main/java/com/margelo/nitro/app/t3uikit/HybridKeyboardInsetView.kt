@@ -41,7 +41,7 @@ private constructor(
 
   override fun scrollToEnd() {
     // An animated scroll unpins the list on its way, so a row arriving meanwhile would leave it short.
-    host.scrollToNewest(animated = false)
+    host.boundList?.scrollToEnd(animated = false)
   }
 
   init {
@@ -68,7 +68,8 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
   private var navWindowPx = 0
   // How far the riding children currently lift for the keyboard.
   private var imeBottomPx = 0
-  private var boundList: EndAnchoredList? = null
+  var boundList: EndAnchoredList? = null
+    private set
 
   var anchorsToEnd: Boolean = false
     set(value) {
@@ -89,7 +90,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
   init {
     addView(scrollToEndButton)
     scrollToEndButton.setOnClickListener {
-      scrollToNewest(animated = true)
+      boundList?.scrollToEnd(animated = true)
     }
 
     ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
@@ -109,10 +110,6 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
         }
       },
     )
-  }
-
-  fun scrollToNewest(animated: Boolean) {
-    boundList?.scrollToEnd(animated)
   }
 
   private fun makeScrollToEndButton(context: Context): ImageButton {
