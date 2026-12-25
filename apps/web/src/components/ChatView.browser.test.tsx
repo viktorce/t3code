@@ -11,7 +11,6 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { ComposerContextId, type ResponseContextRecord } from "@t3tools/contracts/composerContext";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ProviderThread,
@@ -24,7 +23,10 @@ import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  responseContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -251,11 +253,7 @@ it.each(["image only", "text with an image", "reply with an image"] as const)(
         new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
       );
     await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
-    const reply: ResponseContextRecord = {
-      version: 1,
-      kind: "response",
-      contextId: ComposerContextId.make("response_answer"),
-      label: "First answer",
+    const reply = responseContextRecord({
       citation: {
         version: 1,
         environmentId: ENVIRONMENT_ID,
@@ -268,7 +266,8 @@ it.each(["image only", "text with an image", "reply with an image"] as const)(
         suffix: "",
       },
       itemId: TurnItemId.make("answer"),
-    };
+      subagents: [],
+    });
     if (kind === "reply with an image") {
       act(() => useComposerDraftStore.getState().setReplyTo(draftId, reply));
     }

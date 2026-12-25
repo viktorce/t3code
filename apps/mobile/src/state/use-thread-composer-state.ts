@@ -682,7 +682,7 @@ export function useThreadComposerState(input: {
         edit: {
           messageId: edit.messageId,
           attachments: payload.attachments,
-          context: payload.context,
+          ...(payload.context ? { context: payload.context } : {}),
         },
       },
     });

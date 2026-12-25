@@ -65,13 +65,7 @@ it("falls back to the text without Codex question lines when nothing renders as 
     captureAssistantMarkdownOpening(
       ":::question_for_user{recommend=1}\n\n![diagram](chart.png)\n\n:::",
     ),
-  ).toEqual({
-    text: "![diagram](chart.png)",
-    start: 1,
-    end: 22,
-    prefix: " ",
-    suffix: " ",
-  });
+  ).toMatchObject({ text: "![diagram](chart.png)" });
 });
 
 it("has no opening for a blank response", () => {

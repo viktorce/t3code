@@ -221,15 +221,8 @@ describe("beginQueuedRunEdit", () => {
       { id: runId, status: "queued" },
     ]);
     const sent = withReplyMessage("Follow up", undefined, reply);
-    beginQueuedRunEdit(
-      threadKey,
-      {
-        ...edit([]),
-        originalText: sent.text,
-        context: sent.context,
-      },
-      runs,
-    );
+    const replied = { ...edit([]), originalText: sent.text, context: sent.context };
+    beginQueuedRunEdit(threadKey, replied, runs);
 
     const editKey = queuedEditDraftKey(threadKey, runId);
     expect(getComposerDraftSnapshot(editKey)).toMatchObject({
@@ -244,11 +237,7 @@ describe("beginQueuedRunEdit", () => {
 
     // Clearing the text leaves the reply with the started message.
     appAtomRegistry.set(runs, [{ id: runId, status: "queued" }]);
-    beginQueuedRunEdit(
-      threadKey,
-      { ...edit([]), originalText: sent.text, context: sent.context },
-      runs,
-    );
+    beginQueuedRunEdit(threadKey, replied, runs);
     setComposerDraftText(editKey, "");
     appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
     expect(getComposerDraftSnapshot(threadKey).replyTo).toBeUndefined();
@@ -257,12 +246,10 @@ describe("beginQueuedRunEdit", () => {
     );
 
     // Adding a reply to a queued edit counts as a change and recovers into an empty thread draft.
-    const runs2 = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
-      { id: runId, status: "queued" },
-    ]);
-    beginQueuedRunEdit(threadKey, edit([]), runs2);
+    appAtomRegistry.set(runs, [{ id: runId, status: "queued" }]);
+    beginQueuedRunEdit(threadKey, edit([]), runs);
     setComposerDraftReplyTo(editKey, reply);
-    appAtomRegistry.set(runs2, [{ id: runId, status: "running" }]);
+    appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
     await flushComposerDrafts();
 
     expect(getComposerDraftSnapshot(threadKey)).toMatchObject({

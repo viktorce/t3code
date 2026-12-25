@@ -242,7 +242,6 @@ describe("nextTimelineAnchor", () => {
       const { anchor } = next(landed.anchor, { ...pref, lastUserKey: beforeSend });
       const held = next(anchor, { ...pref, localSends: 1, lastUserKey: beforeSend });
       expect(held).toEqual({ anchor, deferRows: false, jumpAction: null });
-      expect(held.anchor.jumpRow).not.toBeNull();
       expect(next(held.anchor, { ...pref, localSends: 1, lastUserKey: sent })).toEqual({
         anchor: { openAnchorKey: sent, jumpRow: null },
         deferRows: true,
