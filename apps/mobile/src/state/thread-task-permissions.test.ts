@@ -239,6 +239,7 @@ vi.mock("./use-composer-drafts", async () => {
     clearComposerDraftContent: state.clearDraft,
     clearComposerDraft: state.clearDraft,
     setComposerDraftReplyTo: state.setReplyTo,
+    flushComposerDrafts: async () => {},
     setComposerDraftText: (_key: string, text: string) => {
       state.draft.text = text;
     },
