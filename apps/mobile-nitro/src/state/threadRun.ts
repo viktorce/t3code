@@ -5,6 +5,7 @@ import {
   makeQueuedRunsAtom,
   resolveQueuedEditExit,
 } from "@t3tools/client-runtime/queued-run-edit";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
@@ -44,6 +45,7 @@ import { msg } from "gt-i18n";
 import { useMemo } from "react";
 
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
+import { noteThreadLocalSend } from "../features/thread/threadMessageJump.ts";
 import { inlineReferencedAttachmentIds } from "../features/thread/userMessageText.ts";
 import { globalVoiceSession } from "../features/voice/voiceSession.ts";
 import { m as mNow } from "../i18n/messages.ts";
@@ -212,13 +214,17 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
     setRuntimeMode: command(threadEnvironment.setRuntimeMode),
     setInteractionMode: command(threadEnvironment.setInteractionMode),
     startTurn: command(threadEnvironment.startTurn),
-    resumeQueue: command(threadEnvironment.resumeThreadQueue),
+    resumeQueue: (request) => {
+      noteThreadLocalSend(scopedThreadKey(ref));
+      return command(threadEnvironment.resumeThreadQueue)(request);
+    },
   });
   if (result._tag === "Success") armLiveActivityForThread(ref);
   return result;
 }
 
 export async function resumeQueue(ref: ThreadRef) {
+  noteThreadLocalSend(scopedThreadKey(ref));
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.resumeThreadQueue, {
     environmentId: ref.environmentId,
     input: { threadId: ref.threadId },
@@ -231,12 +237,15 @@ export async function resumeQueue(ref: ThreadRef) {
 export function sendQueuedRunNow(ref: ThreadRef, runId: RunId) {
   const workflow = appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(ref));
   if (workflow?.canSendNow) {
+    // Counted before the command, since the message's row can arrive before the reply to it.
+    noteThreadLocalSend(scopedThreadKey(ref));
     return runAtomCommand(appAtomRegistry, threadEnvironment.resumeThreadQueue, {
       environmentId: ref.environmentId,
       input: { threadId: ref.threadId, runId },
     });
   }
   if (workflow?.activeRun && workflow.canPromoteToSteer) {
+    noteThreadLocalSend(scopedThreadKey(ref));
     return runAtomCommand(appAtomRegistry, threadEnvironment.promoteQueuedRun, {
       environmentId: ref.environmentId,
       input: { threadId: ref.threadId, queuedRunId: runId, targetRunId: workflow.activeRun.id },

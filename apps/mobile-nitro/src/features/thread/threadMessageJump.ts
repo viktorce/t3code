@@ -19,7 +19,7 @@ import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { threadLinkStep } from "./messageLinks.ts";
 
-/** Counts the messages this device's composer sent to a thread; one synced in does not count. */
+/** Counts the messages this device sent to a thread or let out of its queue, not those synced in. */
 export const threadLocalSendsAtom = Atom.family((_threadKey: string) =>
   Atom.make(0).pipe(Atom.keepAlive),
 );

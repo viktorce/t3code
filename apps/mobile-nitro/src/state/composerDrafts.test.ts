@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
   MessageId,
@@ -12,6 +13,7 @@ import {
   responseContextRecord,
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
+import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
@@ -383,8 +385,13 @@ vi.mock("./threads.ts", () => ({
     threadRefsAtom: Atom.make([ref]),
     quietThreadShellAtom: () => shell,
   },
-  threadEnvironment: { snapshotAtom: () => Atom.make(null) },
+  threadEnvironment: {
+    snapshotAtom: () => Atom.make(null),
+    resumeThreadQueue: queueCommand("resume"),
+    promoteQueuedRun: queueCommand("promote"),
+  },
   environmentThreadDetails: {
+    queueWorkflowAtom: () => queueWorkflow,
     statusAtom: () => Atom.make("live"),
     quietThreadAtom: () => detail,
   },
@@ -395,16 +402,54 @@ const detail = Atom.make({ projection: { runs: [{ id: runId, status: "queued" }]
   Atom.keepAlive,
 );
 
+const queueWorkflow = Atom.make<object>({}).pipe(Atom.keepAlive);
+const queueSends: Array<readonly [string, number]> = [];
+/** Records this device's send count at the time the command goes out. */
+function queueCommand(label: string) {
+  return {
+    label,
+    run: (_registry: unknown, { input }: { input: { threadId: ThreadId } }) => {
+      const key = scopedThreadKey({ ...ref, threadId: input.threadId });
+      queueSends.push([label, appAtomRegistry.get(threadLocalSendsAtom(key))]);
+      return Effect.interrupt;
+    },
+  };
+}
+
 // Loading these inside a test would count their whole module graph against its timeout.
 const { appAtomRegistry } = await import("./registry.ts");
-const { beginQueuedRunEdit, composerDraftKey, installMovedThreadDrafts } =
-  await import("./threadRun.ts");
+const {
+  beginQueuedRunEdit,
+  composerDraftKey,
+  installMovedThreadDrafts,
+  resumeQueue,
+  sendQueuedRunNow,
+} = await import("./threadRun.ts");
+const { threadLocalSendsAtom } = await import("../features/thread/threadMessageJump.ts");
 const {
   addReviewComment,
   pendingReviewCommentsAtom,
   takeReviewComments,
   waitForReviewCommentsLoaded,
 } = await import("./reviewComments.ts");
+
+it("counts a send from the queue before its command, as the sent row can arrive first", async () => {
+  const target = { ...ref, threadId: ThreadId.make("queue-sends") };
+  appAtomRegistry.set(queueWorkflow, { canSendNow: true });
+  await sendQueuedRunNow(target, runId);
+  appAtomRegistry.set(queueWorkflow, { canPromoteToSteer: true, activeRun: { id: "active" } });
+  await sendQueuedRunNow(target, runId);
+  await resumeQueue(target);
+  expect(queueSends).toEqual([
+    ["resume", 1],
+    ["promote", 2],
+    ["resume", 3],
+  ]);
+  // Nothing goes out, so a jump keeps holding.
+  appAtomRegistry.set(queueWorkflow, {});
+  await sendQueuedRunNow(target, runId);
+  expect(appAtomRegistry.get(threadLocalSendsAtom(scopedThreadKey(target)))).toBe(3);
+});
 
 it("keeps a queued message's existing mention when the run starts during the edit", () => {
   const record = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Release");
