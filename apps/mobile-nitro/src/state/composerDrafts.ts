@@ -449,6 +449,7 @@ export function setComposerDraftReplyTo(
   key: string,
   replyTo: ResponseContextRecord | undefined,
 ): void {
+  if (readComposerDraft(key).replyTo === replyTo) return;
   update(key, ({ replyTo: _replyTo, ...draft }) => (replyTo ? { ...draft, replyTo } : draft));
 }
 

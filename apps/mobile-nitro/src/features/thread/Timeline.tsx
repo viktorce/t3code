@@ -824,22 +824,21 @@ const UserMessage = memo(function UserMessage(props: {
     );
   }
   const presentation = resolveUserMessagePresentation(message);
-  const sent = splitLeadingReply(
-    withSecretNames(
-      withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
-    ),
-    message.context?.records,
+  const source = withSecretNames(
+    withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
   );
+  const sent = splitLeadingReply(source, message.context?.records);
   const { replyTo } = sent;
   const body = splitUserMessageFileQuotes(sent.text, message.context?.records);
   const citations = collectAssistantCitations(body.text);
   // Context chips, such as review comments, read as their labels.
-  const withoutRefs = replaceComposerContextReferences(
-    body.text,
-    (reference) => reference.label || reference.kind,
-  );
-  // Copy takes the quoted text along; the bubble shows it as a chip instead.
-  const copied = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
+  const withLabels = (value: string) =>
+    replaceComposerContextReferences(value, (reference) => reference.label || reference.kind);
+  const withoutRefs = withLabels(body.text);
+  // Copy takes the reply's label and quoted text along; the bubble shows them apart instead.
+  const copied =
+    withLabels(source.slice(0, source.length - sent.text.length)) +
+    (citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs);
   const shown = citations.length > 0 ? withoutAssistantCitations(withoutRefs) : withoutRefs;
   const text = shown.trim();
   // Null for text that markdown would draw the same, which keeps its plain text node.
