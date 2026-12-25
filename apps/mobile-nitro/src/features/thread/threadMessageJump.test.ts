@@ -288,12 +288,8 @@ describe("nextTimelineAnchor", () => {
       deferRows: false,
       jumpAction: { _tag: "load" },
     });
-    // A thread still loading its feed can yet show the message.
-    expect(next(undecided, { ...pushed, hasFeed: false, step: step("hidden") })).toMatchObject({
-      anchor: undecided,
-      jumpAction: null,
-    });
-    expect(next(undecided, { ...pushed, step: step("hidden") })).toEqual({
+    // A loaded thread without a feed has no message to wait for either.
+    expect(next(undecided, { ...pushed, hasFeed: false, step: step("hidden") })).toEqual({
       anchor: undecided,
       deferRows: true,
       jumpAction: { _tag: "finish" },

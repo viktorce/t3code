@@ -176,8 +176,7 @@ export function nextTimelineAnchor(
       return { anchor: next, deferRows: false, jumpAction: step };
     case "hidden":
       // The opening anchor waited for the jump, so it still has to reach the list first.
-      if (input.hasFeed)
-        return { anchor: next, deferRows: !hasRows, jumpAction: { _tag: "finish" } };
+      return { anchor: next, deferRows: !hasRows, jumpAction: { _tag: "finish" } };
   }
   return { anchor: next, deferRows: false, jumpAction: null };
 }
