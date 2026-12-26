@@ -316,6 +316,9 @@ vi.mock("../native/useEnrichedLinkVariants", () => ({
 vi.mock("../native/NativeScrollViewMarker", () => ({
   NativeScrollViewMarker: ({ children }: { children?: ReactNode }) => children,
 }));
+vi.mock("../native/HighlightedCodeBlock", () => ({
+  CodeBlockReplyContext: ({ children }: { children?: ReactNode }) => children,
+}));
 vi.mock("../native/NativeWorkspaceColumns", () => ({
   useNativeWorkspaceColumnsSupported: () => false,
 }));

@@ -944,7 +944,7 @@ export function useComposerCommandMenu({
       return;
     }
     if (item.type === "slash-command" && item.command === "fork" && onForkLatest) {
-      // Sending /fork refuses a draft with attachments or context; the menu matches it.
+      // Sending /fork refuses a draft with attachments, context or a reply; the menu matches it.
       void onForkLatest(() => {
         if (!ownerKey) return false;
         const draft = getComposerDraftSnapshot(ownerKey);
@@ -952,6 +952,7 @@ export function useComposerCommandMenu({
           draft.text === text &&
           draft.attachments.length === 0 &&
           draft.context === undefined &&
+          draft.replyTo === undefined &&
           clearTrigger()
         );
       });

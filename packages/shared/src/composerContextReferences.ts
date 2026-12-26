@@ -6,6 +6,7 @@ import {
   type ComposerContextRecord,
   type ElementContextDetails,
   type KnownComposerContextRecord,
+  type ResponseContextRecord,
   type EnvironmentContextRecord,
   type ThreadContextRecord,
 } from "@t3tools/contracts/composerContext";
@@ -90,6 +91,86 @@ export function sanitizeComposerContextLabel(label: string, kind: ComposerContex
   end = graphemeCutIndex(characters, end);
   const cleaned = trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "");
   return cleaned.length > 0 ? cleaned : kind;
+}
+
+const RESPONSE_LABEL_MAX_CHARS = 64;
+
+export function isResponseContextRecord(
+  record: ComposerContextRecord,
+): record is ResponseContextRecord {
+  return record.kind === "response" && "citation" in record;
+}
+
+function responseContextLabel(text: string): string {
+  const last = text.charCodeAt(RESPONSE_LABEL_MAX_CHARS - 1);
+  const end =
+    last >= 0xd800 && last <= 0xdbff ? RESPONSE_LABEL_MAX_CHARS - 1 : RESPONSE_LABEL_MAX_CHARS;
+  return sanitizeComposerContextLabel(text.slice(0, end), "response");
+}
+
+/** One record per response, so replying to it again reuses the same reference. */
+export function responseContextRecord(
+  input: Pick<ResponseContextRecord, "citation" | "itemId"> & {
+    readonly subagents: NonNullable<ResponseContextRecord["subagents"]>;
+  },
+): ResponseContextRecord {
+  return {
+    version: 1,
+    kind: "response",
+    contextId: toKindScopedComposerContextId("response", input.citation.messageId),
+    label: responseContextLabel(input.citation.text),
+    citation: input.citation,
+    itemId: input.itemId,
+    ...(input.subagents.length > 0
+      ? {
+          subagents: input.subagents.slice(0, 20).map(({ title, ...subagent }) => ({
+            ...subagent,
+            title: sanitizeComposerContextLabel(title, "response"),
+          })),
+        }
+      : {}),
+  };
+}
+
+// The reply leads the message, so its card sits above the text it is about. Text that
+// already points at that response, from a pasted card, keeps its one reference.
+export function withReplyReference(prompt: string, replyTo: ResponseContextRecord | null): string {
+  return replyTo &&
+    !collectComposerContextReferences(prompt).some(
+      (occurrence) => occurrence.contextId === replyTo.contextId,
+    )
+    ? `${formatComposerContextReference(replyTo)} ${prompt}`
+    : prompt;
+}
+
+/** A send's text and records with the reply leading them, its record carried once. */
+export function withLeadingReply(
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord>,
+  replyTo: ResponseContextRecord | undefined,
+) {
+  if (!replyTo) return { text, records };
+  return {
+    text: withReplyReference(text, replyTo).trim(),
+    // A pasted reply chip already brought this record, and the agent gets neither of two copies.
+    records: [replyTo, ...records.filter((record) => record.contextId !== replyTo.contextId)],
+  };
+}
+
+/** A reply reference that opens a sent message, taken out so it can show above the text. */
+export function splitLeadingReply(
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord> | undefined,
+): { readonly replyTo?: ResponseContextRecord; readonly text: string } {
+  const first = collectComposerContextReferences(text)[0];
+  if (first?.start !== 0) return { text };
+  const replyTo = records
+    ?.filter(isResponseContextRecord)
+    .find((record) => record.contextId === first.contextId);
+  if (!replyTo) return { text };
+  // `withReplyReference` joins the reference to the text with one space.
+  const rest = text.slice(first.end);
+  return { replyTo, text: rest.startsWith(" ") ? rest.slice(1) : rest };
 }
 
 /** One record per thread, so re-attaching a renamed thread reuses its chip. */

@@ -2,6 +2,7 @@ import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
   isClearComposerCommand,
   isForkComposerCommand,
@@ -30,7 +31,6 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   ComposerContextRecord,
-  ResponseContextRecord,
   ThreadContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -108,7 +108,6 @@ import {
   buildMessageContext,
   copyableAttachmentContextRecord,
   previewAnnotationContextReference,
-  responseContextReference,
 } from "../../lib/composerContextRecords";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -158,6 +157,7 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   threadContextsOutsideEnvironment,
+  withReplyReference,
 } from "@t3tools/shared/composerContextReferences";
 import {
   draftFanoutSelectionsAtom,
@@ -213,14 +213,6 @@ function liveAttachmentCapabilities(
       m,
     ),
   };
-}
-
-// The reply leads the message, so its card sits above the text it is about. Text that
-// already points at that response, from a pasted card, keeps its one reference.
-function withReplyReference(prompt: string, replyTo: ResponseContextRecord | null) {
-  return replyTo && !collectInlineContextIds(prompt).includes(replyTo.contextId)
-    ? `${formatInlineContextReference(responseContextReference(replyTo))} ${prompt}`
-    : prompt;
 }
 
 function draftHasNonPromptContent(target: ComposerThreadTarget) {
@@ -1432,7 +1424,11 @@ export function useComposerSend(input: ComposerSendInput) {
         if (composerAttachmentsSnapshot.length > 0 || outgoingMessageContext !== undefined) {
           setThreadError(
             threadIdForSend,
-            m(msg("Send approval feedback without attachments or added context.")),
+            m(
+              msg(
+                "Approval feedback can only be sent as plain text. Remove any replies, attachments, or other context and try again.",
+              ),
+            ),
           );
           sendInFlightRef.current = false;
           return;
@@ -1870,9 +1866,13 @@ export function useComposerSend(input: ComposerSendInput) {
         )
       ) {
         // A draft typed meanwhile keeps the composer, so the failed text stays reachable here.
-        const hasText = sendSnapshot.draftText.trim().length > 0;
+        // Its reply travels as a quote, since a draft holds one reply and may have another by then.
+        const failedPrompt = replyTo
+          ? `${serializeAssistantCitation(replyTo.citation)} ${sendSnapshot.draftText}`
+          : sendSnapshot.draftText;
+        const hasText = failedPrompt.trim().length > 0;
         // Its attachments copy as context records, so pasting the message brings them back.
-        const inlineContextIds = new Set(collectInlineContextIds(sendSnapshot.draftText));
+        const inlineContextIds = new Set(collectInlineContextIds(failedPrompt));
         const failedRecords: ComposerContextRecord[] = [];
         const screenshotContextIds = new Set<string>();
         for (const candidate of outgoingMessageContext?.records ?? []) {
@@ -1910,8 +1910,8 @@ export function useComposerSend(input: ComposerSendInput) {
         // Attachments sent beside the text get a chip, so the copy carries every one of them.
         const failedText =
           standaloneReferences.length === 0
-            ? sendSnapshot.draftText
-            : `${sendSnapshot.draftText}\n${standaloneReferences.join(" ")}`;
+            ? failedPrompt
+            : `${failedPrompt}\n${standaloneReferences.join(" ")}`;
         const failedFragment =
           failedRecords.length === 0
             ? null

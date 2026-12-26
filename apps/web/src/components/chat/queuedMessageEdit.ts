@@ -25,6 +25,7 @@ import {
   type ComposerContextReference,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
+  isResponseContextRecord,
   replaceComposerContextReferences,
   toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
@@ -51,7 +52,6 @@ import {
   asKnownContextRecord,
   attachmentContextRecord,
   buildMessageContext,
-  isResponseContextRecord,
   isSameComposerContextPayload,
   previewAnnotationContextId,
   previewAnnotationContextRecord,

@@ -1,4 +1,4 @@
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId, type ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -7,16 +7,20 @@ import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
   formatComposerContextHref,
+  formatComposerContextReference,
   isImageReferencesOnly,
   parseComposerContextHref,
   projectComposerContextForProvider,
+  responseContextRecord,
   restoreAttachmentOnlyBootstrapPrompt,
   sanitizeComposerContextLabel,
+  splitLeadingReply,
   stripAttachmentOnlyBootstrapPrompt,
   threadContextRecord,
   threadContextsOutsideEnvironment,
   threadLinkContextReferences,
   toComposerContextId,
+  withLeadingReply,
 } from "./composerContextReferences.ts";
 
 const ctx = (value: string) => value as ComposerContextId;
@@ -547,5 +551,37 @@ describe("threadLinkContextReferences", () => {
       threadContextRecord(thread("env-1", "t1"), "snake_case *notes*"),
       threadContextRecord(thread("env-1", "t2"), "first second"),
     ]);
+  });
+});
+
+describe("leading reply", () => {
+  it("leads a send with the reply once and takes only that leading reply back out", () => {
+    const reply = responseContextRecord({
+      citation: {
+        version: 1,
+        environmentId: EnvironmentId.make("env"),
+        threadId: ThreadId.make("thread"),
+        messageId: MessageId.make("message"),
+        text: "The build fails because the cache is stale.",
+        start: 0,
+        end: 43,
+        prefix: "",
+        suffix: "",
+      },
+      itemId: TurnItemId.make("item"),
+      subagents: [],
+    });
+    const reference = formatComposerContextReference(reply);
+    const sent = withLeadingReply("why?", [reply], reply);
+    expect(sent).toEqual({ text: `${reference} why?`, records: [reply] });
+    expect(withLeadingReply(sent.text, sent.records, reply)).toEqual(sent);
+    expect(splitLeadingReply(sent.text, sent.records)).toEqual({ replyTo: reply, text: "why?" });
+    expect(splitLeadingReply(`${reference}     run()\nas ${reference} said`, [reply])).toEqual({
+      replyTo: reply,
+      text: `    run()\nas ${reference} said`,
+    });
+    expect(splitLeadingReply(`why ${reference}?`, [reply])).toEqual({
+      text: `why ${reference}?`,
+    });
   });
 });

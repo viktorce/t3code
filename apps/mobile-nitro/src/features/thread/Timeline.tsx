@@ -11,6 +11,7 @@ import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
+  deriveResponseSubagents,
   type SubagentThreadTarget,
   subagentThreadTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
@@ -50,7 +51,10 @@ import {
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { type EnvironmentId, type RunId, MessageId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import type { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
+import type {
+  ResponseContextRecord,
+  ReviewCommentContextRecord,
+} from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
@@ -60,7 +64,12 @@ import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  replaceComposerContextReferences,
+  responseContextRecord,
+  splitLeadingReply,
+} from "@t3tools/shared/composerContextReferences";
+import { captureAssistantMarkdownOpening } from "@t3tools/shared/markdownRenderedText";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
@@ -95,9 +104,9 @@ import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCar
 import { VoiceMessage } from "./AttachmentStrip.tsx";
 import {
   FileQuoteCard,
-  goToCitedMessage,
   openAssistantCitationSheet,
   citeSelection,
+  openResponseReplySheet,
   openQuoteAssistantMessageSheet,
 } from "./AssistantCitationSheet.tsx";
 import { ForkButton } from "./ForkButton.tsx";
@@ -134,6 +143,7 @@ import {
 import { SubagentProviderMark, useSubagentProvider, SubagentStatusDot } from "./SubagentMeta.tsx";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
+import { goToCitedMessage } from "./threadMessageJump.ts";
 import { type WorktreeSetupCardProps, WorktreeSetupFoldChip } from "./WorktreeSetupCard.tsx";
 
 /** What a row needs from the screen besides its own entry: toggles, copy and history. */
@@ -143,6 +153,7 @@ export interface TimelineActions {
   readonly canQuote: boolean;
   readonly canQuoteBase: boolean;
   readonly onQuote: (citation: AssistantCitation) => void;
+  readonly onReply: (response: ResponseContextRecord) => void;
   readonly copyWorkRow: (
     request: Omit<WorkRowCopyRequest, "fetchTurnItem">,
     onCopied?: (rowId: string) => void,
@@ -814,20 +825,21 @@ const UserMessage = memo(function UserMessage(props: {
     );
   }
   const presentation = resolveUserMessagePresentation(message);
-  const body = splitUserMessageFileQuotes(
-    withSecretNames(
-      withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
-    ),
-    message.context?.records,
+  const source = withSecretNames(
+    withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
   );
+  const sent = splitLeadingReply(source, message.context?.records);
+  const { replyTo } = sent;
+  const body = splitUserMessageFileQuotes(sent.text, message.context?.records);
   const citations = collectAssistantCitations(body.text);
   // Context chips, such as review comments, read as their labels.
-  const withoutRefs = replaceComposerContextReferences(
-    body.text,
-    (reference) => reference.label || reference.kind,
-  );
-  // Copy takes the quoted text along; the bubble shows it as a chip instead.
-  const copied = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
+  const withLabels = (value: string) =>
+    replaceComposerContextReferences(value, (reference) => reference.label || reference.kind);
+  const withoutRefs = withLabels(body.text);
+  // Copy takes the reply's label and quoted text along; the bubble shows them apart instead.
+  const copied =
+    withLabels(source.slice(0, source.length - sent.text.length)) +
+    (citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs);
   const shown = citations.length > 0 ? withoutAssistantCitations(withoutRefs) : withoutRefs;
   const text = shown.trim();
   // Null for text that markdown would draw the same, which keeps its plain text node.
@@ -852,8 +864,10 @@ const UserMessage = memo(function UserMessage(props: {
         attachments.filter((attachment) => !(standaloneMedia && isMediaAttachment(attachment)));
   const recordings = props.entry.pendingRecordings ?? [];
   const hasAttachments = recordings.length > 0 || bubbleAttachments.length > 0;
+  // A reply header needs the bubble chrome it sits in.
   const voiceOnly =
     standaloneMedia &&
+    replyTo === undefined &&
     !props.entry.pendingFileLabel &&
     !body.text.trim() &&
     body.quotes.length === 0 &&
@@ -892,12 +906,37 @@ const UserMessage = memo(function UserMessage(props: {
           />
         ))}
         {fileCards === null &&
-        (text.length > 0 || hasAttachments || citations.length > 0 || body.quotes.length > 0) ? (
+        (text.length > 0 ||
+          hasAttachments ||
+          citations.length > 0 ||
+          replyTo !== undefined ||
+          body.quotes.length > 0) ? (
           <View
             layout={voiceOnly ? { gap: 8 } : USER_BUBBLE_LAYOUT}
             style={voiceOnly ? undefined : styles.userBubble}
           >
             {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
+            {replyTo ? (
+              <Pressable
+                onPress={() =>
+                  openResponseReplySheet({
+                    record: replyTo,
+                    onGoToMessage: (citation) => goToCitedMessage(navigation, threadRef, citation),
+                  })
+                }
+                layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+              >
+                <Icon name="arrowshape.turn.up.left" size={11} color={theme.userBubbleForeground} />
+                <Text
+                  fontSize={12}
+                  color={theme.userBubbleForeground}
+                  numberOfLines={2}
+                  layout={FLEX_SHRINK}
+                >
+                  {assistantCitationLabel(replyTo.citation)}
+                </Text>
+              </Pressable>
+            ) : null}
             {props.entry.pendingFileLabel ? (
               <Text
                 layout={{ width: Math.min(FILE_CARD_WIDTH, mediaWidth - 28) }}
@@ -969,7 +1008,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
+  const { threadRef, workspaceRoot, canQuote, onQuote, onReply } = useActions();
   const { message } = props.entry;
   const embedWidth = useTimelineEmbedWidth();
   const views = useState(() => new Map<string, NativeView>())[0];
@@ -1041,6 +1080,36 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           ) : null}
           {message.projectedItem ? (
             <ForkButton threadRef={threadRef} projectedItem={message.projectedItem} />
+          ) : null}
+          {canQuote && hasText && message.projectedItem ? (
+            <Pressable
+              onPress={() => {
+                const opening = captureAssistantMarkdownOpening(text);
+                const replyItemId = message.projectedItem?.sourceItemId;
+                if (!opening || replyItemId === undefined) return;
+                onReply(
+                  responseContextRecord({
+                    citation: { version: 1, ...threadRef, messageId: message.id, ...opening },
+                    itemId: replyItemId,
+                    subagents: deriveResponseSubagents(
+                      appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))
+                        ?.projection,
+                      threadRef.environmentId,
+                      replyItemId,
+                      (ref) =>
+                        appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(ref))
+                          ?.title,
+                    ),
+                  }),
+                );
+              }}
+              accessibilityTitle={m(
+                msg({ context: "verb, reply to an assistant response" })`Reply`,
+              )}
+              layout={COPY_LAYOUT_30}
+            >
+              <Icon name="arrowshape.turn.up.left" size={13} color={theme.iconSubtle} />
+            </Pressable>
           ) : null}
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
             {formatMessageTime(message.updatedAt)}

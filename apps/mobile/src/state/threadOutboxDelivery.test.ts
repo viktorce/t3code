@@ -11,6 +11,8 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { withReplyMessage } from "../lib/composerContext";
+import { makeReplyFixture } from "../test-fixtures";
 import { describe, expect, it } from "@effect/vitest";
 import { afterEach, beforeEach, vi } from "vite-plus/test";
 
@@ -411,8 +413,10 @@ describe("thread outbox recovery rollback", () => {
 
   it.effect("restores a rejected new task as its own draft for the project", () =>
     Effect.gen(function* () {
+      const pasted = withReplyMessage("new task text", undefined, makeReplyFixture());
       const message: QueuedThreadMessage = {
-        ...queuedMessage({ messageId: "message-creation-restore", text: "new task text" }),
+        ...queuedMessage({ messageId: "message-creation-restore", text: pasted.text }),
+        context: pasted.context,
         modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.6-sol" },
         creation: {
           projectId: ProjectId.make("project-1"),
@@ -429,6 +433,7 @@ describe("thread outbox recovery rollback", () => {
         composerDrafts.getComposerDraftSnapshot(`new-task:restored-${message.messageId}`),
       ).toMatchObject({
         text: message.text,
+        context: pasted.context,
         attachments: message.attachments,
         modelSelection: message.modelSelection,
         project: {
@@ -444,6 +449,26 @@ describe("thread outbox recovery rollback", () => {
           `${message.environmentId}:${message.threadId}`
         ],
       ).toEqual({ kind: "failed", message, reason: "rejected by server" });
+    }),
+  );
+
+  it.effect("restores a rejected reply into draft.replyTo", () =>
+    Effect.gen(function* () {
+      const reply = makeReplyFixture();
+      const sent = withReplyMessage("Follow up", undefined, reply);
+      const message = {
+        ...queuedMessage({ messageId: "message-reply-restore", text: sent.text }),
+        context: sent.context,
+      };
+      const threadKey = `${message.environmentId}:${message.threadId}`;
+      yield* Effect.promise(() => harness.manager.enqueue(message));
+
+      expect(yield* restoreRejectedQueuedMessage(message, "rejected")).toBe("restored");
+
+      const restored = composerDrafts.getComposerDraftSnapshot(threadKey);
+      expect(restored.text).toBe("Follow up");
+      expect(restored.replyTo).toEqual(reply);
+      expect(restored.context).toBeUndefined();
     }),
   );
 

@@ -9,6 +9,7 @@ import {
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   OrchestrationMessageContext,
+  ResponseContextRecord,
   type ComposerContextRecord,
 } from "@t3tools/contracts/composerContext";
 import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
@@ -22,7 +23,9 @@ import {
 import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
+  withLeadingReply,
 } from "@t3tools/shared/composerContextReferences";
+import { parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
@@ -67,6 +70,7 @@ export interface ComposerDraft {
   readonly newChatPicks?: typeof NewChatPicks.Type;
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
+  readonly replyTo?: ResponseContextRecord;
 }
 
 const EMPTY_DRAFT: ComposerDraft = { text: "", records: [] };
@@ -80,7 +84,7 @@ export function queuedEditDraftKey(threadKey: string, runId: string): string {
 
 /** Records only back mention chips inside `text`, so whitespace-only text has no live draft. */
 export function isEmptyComposerDraft(draft: ComposerDraft | undefined): boolean {
-  return draft === undefined || draft.text.trim() === "";
+  return draft === undefined || (draft.text.trim() === "" && draft.replyTo === undefined);
 }
 
 const SavedDraft = Schema.Struct({
@@ -88,6 +92,7 @@ const SavedDraft = Schema.Struct({
   context: Schema.optional(OrchestrationMessageContext),
   newChat: Schema.optionalKey(NewChat),
   newChatPicks: Schema.optionalKey(NewChatPicks),
+  replyTo: Schema.optional(ResponseContextRecord),
 });
 const draftsDocument = <Draft extends Schema.Top>(draft: Draft) =>
   Schema.fromJsonString(
@@ -119,6 +124,7 @@ const unsentMessages = new Set<{
   readonly key: string;
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
+  readonly replyTo: ResponseContextRecord | undefined;
 }>();
 
 // Drafts no composer can show. They are written back as they were read.
@@ -155,7 +161,7 @@ function load() {
           const newChat = existing?.newChat ?? draft.newChat;
           const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, draft.newChatPicks);
           saved[key] = {
-            ...(existing ? putAhead(existing, draft.text, records) : { text: draft.text, records }),
+            ...mergeUnsent(existing ?? EMPTY_DRAFT, draft.text, records, draft.replyTo),
             ...(newChat ? { newChat, newChatFromCache: true } : {}),
             ...(newChatPicks ? { newChatPicks } : {}),
           };
@@ -165,7 +171,8 @@ function load() {
       const current = appAtomRegistry.get(state).drafts;
       const drafts = { ...saved, ...current };
       // An edit of a queued message ends with the app, so the draft it left goes back to its
-      // thread's composer when that is empty and is dropped otherwise.
+      // thread's composer when that is empty and is dropped otherwise. A cleared edit has nothing
+      // to put back: the queued message keeps its reply.
       for (const [key, draft] of Object.entries(saved)) {
         const marker = key.indexOf(QUEUED_EDIT_MARKER);
         if (marker === -1 || key in current) continue;
@@ -179,7 +186,8 @@ function load() {
             ? ""
             : reference.source,
         );
-        if (isEmptyComposerDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
+        if (text.trim() !== "" && isEmptyComposerDraft(drafts[threadKey]))
+          drafts[threadKey] = { ...draft, text };
       }
       appAtomRegistry.set(state, { drafts, ready: true });
     });
@@ -193,8 +201,8 @@ function save() {
     .then(() => {
       const current = { ...appAtomRegistry.get(state).drafts };
       // Newest first, because each goes on top of the one before.
-      for (const { key, text, records } of [...unsentMessages].reverse()) {
-        current[key] = putAhead(current[key] ?? EMPTY_DRAFT, text, records);
+      for (const { key, text, records, replyTo } of [...unsentMessages].reverse()) {
+        current[key] = mergeUnsent(current[key] ?? EMPTY_DRAFT, text, records, replyTo);
       }
       const drafts = Object.fromEntries(
         Object.entries(current).flatMap(([key, draft]) =>
@@ -216,6 +224,7 @@ function save() {
                           },
                         }
                       : {}),
+                    ...(draft.replyTo ? { replyTo: draft.replyTo } : {}),
                   },
                 ] as const,
               ],
@@ -288,7 +297,7 @@ export function setNewChatTarget(
 export function forgetNewChatTarget(key: string): void {
   const { newChat, newChatPicks } = readComposerDraft(key);
   if (newChat === undefined && newChatPicks === undefined) return;
-  update(key, ({ text, records }) => ({ text, records }));
+  update(key, ({ text, records, replyTo }) => ({ text, records, replyTo }));
 }
 
 export function setComposerDraftText(key: string, text: string): void {
@@ -324,6 +333,7 @@ export function composerDraftContext(
   return readComposerDraft(key).records.filter((record) => named.has(record.contextId));
 }
 
+/** Empties the text and records; a pending reply stays for the next message. */
 export function clearComposerDraft(key: string): void {
   const draft = readComposerDraft(key);
   if (draft.text === "" && draft.records.length === 0) return;
@@ -335,8 +345,9 @@ export function keepUnsentMessage(
   key: string,
   text: string,
   records: ReadonlyArray<ComposerContextRecord>,
+  replyTo?: ResponseContextRecord,
 ): () => void {
-  const message = { key, text, records };
+  const message = { key, text, records, replyTo };
   unsentMessages.add(message);
   scheduleSave();
   return () => {
@@ -344,11 +355,12 @@ export function keepUnsentMessage(
   };
 }
 
-/** Moves `from`'s text and records over `to`'s, e.g. an edit whose queued message started. */
+/** Moves `from`'s draft over `to`'s, e.g. an edit whose queued message started. */
 export function moveComposerDraft(from: string, to: string): void {
   const draft = readComposerDraft(from);
   update(to, () => draft);
-  clearComposerDraft(from);
+  // Its reply too, or the left-behind draft would bring it back on the next launch.
+  update(from, () => EMPTY_DRAFT);
 }
 
 // A removed environment's drafts go with it, its threads' and their queued edits'.
@@ -375,19 +387,43 @@ clearWhenEnvironmentRemoved(async (environmentId) => {
   scheduleSave();
 });
 
-function putAhead(
+/**
+ * Joins an unsent message to the draft, ahead of its text unless `below`. As apps/mobile's
+ * `mergeIncomingReply`, its reply takes an empty reply bar and otherwise leads its text, so neither
+ * reply is lost.
+ */
+function mergeUnsent(
   draft: ComposerDraft,
-  text: string,
-  records: ReadonlyArray<ComposerContextRecord>,
+  unsentText: string,
+  unsentRecords: ReadonlyArray<ComposerContextRecord>,
+  sent: ResponseContextRecord | undefined,
+  below = false,
 ): ComposerDraft {
+  const replyTo = draft.replyTo ?? sent;
+  const inlined = sent?.contextId === replyTo?.contextId ? undefined : sent;
+  // A reply on its own joins the side chat being typed, whose command must stay first.
+  if (inlined && unsentText.trim() === "" && parseSideChatCommand(draft.text)) {
+    return mergeUnsent({ ...draft, text: "" }, draft.text, unsentRecords, sent);
+  }
+  // A side chat's command stays first, or sending it again would message the thread.
+  const sideChat = inlined && parseSideChatCommand(unsentText);
+  const unsent = sideChat ? unsentText.trim() : unsentText;
+  const prompt = sideChat ? sideChat.prompt : unsent;
+  const command = unsent.slice(0, unsent.length - prompt.length).trimEnd();
+  const led = withLeadingReply(prompt, unsentRecords, inlined);
+  const text = command === "" ? led.text : `${command} ${led.text}`;
+  const { records } = led;
   return {
     ...draft,
+    ...(replyTo ? { replyTo } : {}),
     text:
       text === "" || draft.text === text
         ? draft.text
         : draft.text === ""
           ? text
-          : `${text}\n\n${draft.text}`,
+          : below
+            ? `${draft.text}\n\n${text}`
+            : `${text}\n\n${draft.text}`,
     records: [
       ...records,
       ...draft.records.filter(
@@ -397,13 +433,35 @@ function putAhead(
   };
 }
 
-/** Puts a failed send's text and records back ahead of any text and records added since. */
+/**
+ * Puts a failed send's text, records and reply back below any text typed since, as apps/mobile. A
+ * side chat goes on top, or sending it again would message the thread.
+ */
 export function restoreComposerDraft(
   key: string,
   text: string,
   records: ReadonlyArray<ComposerContextRecord>,
+  replyTo?: ResponseContextRecord,
 ): void {
-  update(key, (draft) => putAhead(draft, text, records));
+  const below = parseSideChatCommand(text) === null;
+  update(key, (draft) => mergeUnsent(draft, text, records, replyTo, below));
+}
+
+export function setComposerDraftReplyTo(
+  key: string,
+  replyTo: ResponseContextRecord | undefined,
+): void {
+  if (readComposerDraft(key).replyTo === replyTo) return;
+  update(key, ({ replyTo: _replyTo, ...draft }) => (replyTo ? { ...draft, replyTo } : draft));
+}
+
+export function useComposerDraftReplyTo(key: string) {
+  return useAtomValue(state, (value) => value.drafts[key]?.replyTo);
+}
+
+/** Takes the reply a send carries off the draft; one chosen while the send was set up stays. */
+export function finishComposerDraftReply(key: string, sent: ResponseContextRecord): void {
+  if (readComposerDraft(key).replyTo === sent) setComposerDraftReplyTo(key, undefined);
 }
 
 const freshSessionFamily = Atom.family((_key: string) => Atom.make(false).pipe(Atom.keepAlive));

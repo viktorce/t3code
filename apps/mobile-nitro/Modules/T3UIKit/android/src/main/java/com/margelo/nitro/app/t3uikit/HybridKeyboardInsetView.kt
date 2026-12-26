@@ -39,6 +39,11 @@ private constructor(
       host.contentRise = value.toFloat()
     }
 
+  override fun scrollToEnd() {
+    // An animated scroll unpins the list on its way, so a row arriving meanwhile would leave it short.
+    host.boundList?.scrollToEnd(animated = false)
+  }
+
   init {
     nativeState.bind(this)
   }
@@ -63,7 +68,8 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
   private var navWindowPx = 0
   // How far the riding children currently lift for the keyboard.
   private var imeBottomPx = 0
-  private var boundList: EndAnchoredList? = null
+  var boundList: EndAnchoredList? = null
+    private set
 
   var anchorsToEnd: Boolean = false
     set(value) {

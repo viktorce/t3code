@@ -182,6 +182,7 @@ vi.mock("../features/sharing/incoming-share-storage", () => ({
 
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { makeReplyFixture } from "../test-fixtures";
 import { appAtomRegistry } from "./atom-registry";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import {
@@ -205,6 +206,7 @@ import {
   createComposerDraftContextHistory,
   findLocalComposerClipboardAttachment,
   setComposerDraftContext,
+  setComposerDraftReplyTo,
   decodePersistedComposerState,
   ensureComposerDraftsLoaded,
   type ComposerDraft,
@@ -213,6 +215,7 @@ import {
   getComposerCloudAccountId,
   getComposerDraftSnapshot,
   mergeComposerDraftContentState,
+  moveComposerDraftContent,
   migrateLegacyNewTaskDraft,
   modelOptionMemoryAtom,
   releaseUnusedComposerAttachmentFiles,
@@ -230,6 +233,7 @@ import {
   stickyComposerModelSelectionAtom,
   undoComposerDraftMergeState,
   updateComposerDraftSettings,
+  unsentComposerDraftKeysAtom,
 } from "./use-composer-drafts";
 
 const DRAFT: ComposerDraft = {
@@ -2020,5 +2024,124 @@ describe("mobile composer drafts", () => {
       },
     });
     expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
+  });
+
+  it("moves a pending reply with its draft and leaves a destination's own reply alone", () => {
+    const from = "reply-environment:moved-from";
+    const to = "reply-environment:moved-to";
+    const first = makeReplyFixture();
+    const second = makeReplyFixture("assistant-2", "Second answer");
+    setComposerDraftReplyTo(from, first);
+    expect(appAtomRegistry.get(unsentComposerDraftKeysAtom)).toContain(from);
+    moveComposerDraftContent(from, to);
+    expect(getComposerDraftSnapshot(to).replyTo).toEqual(first);
+    expect(getComposerDraftSnapshot(from).replyTo).toBeUndefined();
+    expect(appAtomRegistry.get(unsentComposerDraftKeysAtom)).not.toContain(from);
+
+    setComposerDraftReplyTo(from, second);
+    const image = startComposerDraftOperation(from);
+    image.startAttachmentImport();
+    moveComposerDraftContent(from, to);
+    expect(getComposerDraftSnapshot(to).replyTo).toEqual(first);
+    expect(getComposerDraftSnapshot(from).replyTo).toEqual(second);
+    expect(image.draftKey()).toBe(from);
+    image.finish();
+  });
+
+  it("preserves a conflicting incoming reply inline on merge and rolls it back on undo", () => {
+    const draftKey = "reply-environment:reply-merge-thread";
+    const first = makeReplyFixture();
+    const second = makeReplyFixture("assistant-2", "Second answer");
+
+    const snapshot: ComposerDraft = { text: "", attachments: [] };
+    const merged = mergeComposerDraftContentState({ [draftKey]: snapshot }, draftKey, {
+      text: "Follow up",
+      attachments: [],
+      replyTo: first,
+    });
+    expect(merged[draftKey]?.replyTo).toEqual(first);
+
+    const conflictMerged = mergeComposerDraftContentState(merged, draftKey, {
+      text: "More",
+      attachments: [],
+      replyTo: second,
+    });
+    expect(conflictMerged[draftKey]?.replyTo).toEqual(first);
+    expect(conflictMerged[draftKey]?.text).toBe(
+      `Follow up\n\n[Second answer](t3-context://v1/response/${second.contextId}) More`,
+    );
+    expect(conflictMerged[draftKey]?.context?.records).toEqual([second]);
+
+    const conflictUndone = undoComposerDraftMergeState(
+      {
+        [draftKey]: {
+          ...conflictMerged[draftKey]!,
+          text: `${conflictMerged[draftKey]!.text} tail`,
+        },
+      },
+      draftKey,
+      merged[draftKey]!,
+      conflictMerged[draftKey]!,
+    );
+    expect(conflictUndone[draftKey]?.text).toBe("Follow up tail");
+    expect(conflictUndone[draftKey]?.replyTo).toEqual(first);
+    expect(conflictUndone[draftKey]?.context).toBeUndefined();
+
+    const undone = undoComposerDraftMergeState(
+      { [draftKey]: { ...merged[draftKey]!, text: `${merged[draftKey]!.text} extra` } },
+      draftKey,
+      snapshot,
+      merged[draftKey]!,
+    );
+    expect(undone[draftKey]?.text).toBe(" extra");
+    expect(undone[draftKey]?.replyTo).toBeUndefined();
+  });
+
+  it.each([
+    ["/btw why?", (chip: string) => `/btw ${chip} why?`],
+    ["/side", (chip: string) => `/side ${chip}`],
+    ["/side\nwhy?", (chip: string) => `/side ${chip} why?`],
+  ])("keeps a side chat's command ahead of an inlined reply: %j", (text, restored) => {
+    const draftKey = "reply-environment:side-chat";
+    const sent = makeReplyFixture();
+    const chosen = makeReplyFixture("assistant-2", "Second answer");
+    const merged = mergeComposerDraftContentState(
+      { [draftKey]: { text: "", attachments: [], replyTo: chosen } },
+      draftKey,
+      { text, attachments: [], replyTo: sent },
+    );
+    expect(merged[draftKey]).toMatchObject({
+      text: restored(formatComposerContextReference(sent)),
+      context: { records: [sent] },
+      replyTo: chosen,
+    });
+  });
+
+  it("keeps both replies when a draft it can read again joins the one typed since", () => {
+    const sent = makeReplyFixture();
+    const chosen = makeReplyFixture("assistant-2", "Second answer");
+    const saved = (text: string, replyTo?: typeof sent) => ({ text, attachments: [], replyTo });
+    const { drafts } = decodePersistedComposerState({
+      schemaVersion: 1,
+      drafts: {
+        "reply-environment:replied": saved("and this?", chosen),
+        "reply-environment:plain": saved("and this?"),
+      },
+      unreadableDrafts: [
+        { key: "reply-environment:replied", draft: saved("why?", sent) },
+        { key: "reply-environment:plain", draft: saved("why?", sent) },
+      ],
+    });
+    const chip = formatComposerContextReference(sent);
+
+    expect(drafts["reply-environment:replied"]).toMatchObject({
+      text: `and this?\n\n${chip} why?`,
+      context: { records: [sent] },
+      replyTo: chosen,
+    });
+    expect(drafts["reply-environment:plain"]).toMatchObject({
+      text: "and this?\n\nwhy?",
+      replyTo: sent,
+    });
   });
 });

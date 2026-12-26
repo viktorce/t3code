@@ -5189,7 +5189,7 @@
   "6526628c1a28d2a6": "Draft changed while preparing this message. Review it and send again.",
   "513b28420718a6d7": "Select a base branch before sending in New worktree mode.",
   "6a9c2e98a1163321": "Retry or remove failed uploads before sending.",
-  "95954cda3130bded": "Send approval feedback without attachments or added context.",
+  "f94c5215e15b5e81": "Approval feedback can only be sent as plain text. Remove any replies, attachments, or other context and try again.",
   "71ee8b6390cd3633": "Send again when it's ready.",
   "a5437760533707ed": "Could not open a fresh composer",
   "27b3fb9f9f6222c1": "Started in background",

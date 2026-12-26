@@ -72,6 +72,7 @@ import type {
   RuntimeRequestId,
   RunId,
 } from "@t3tools/contracts/baseSchemas";
+import type { ResponseContextRecord } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   isProviderNativeSubagentThread,
@@ -166,6 +167,7 @@ import type { ComposerEditorHandle } from "../../components/ComposerEditor";
 import type { StatusTone } from "../../components/StatusPill";
 import {
   getComposerDraftSnapshot,
+  setComposerDraftReplyTo,
   setFreshSessionPending,
   insertComposerCitation,
 } from "../../state/use-composer-drafts";
@@ -263,6 +265,7 @@ import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadHasSubagents, useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
+import { ComposerReplyBanner } from "./ComposerReplyBanner";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
@@ -1624,7 +1627,7 @@ function ThreadDetailBody(
               if (hasAttachmentsOrContext) {
                 Dialog.alert(
                   gt`Approval feedback`,
-                  gt`Send approval feedback without attachments or added context.`,
+                  gt`Approval feedback can only be sent as plain text. Remove any replies, attachments, or other context and try again.`,
                 );
                 return false;
               }
@@ -1740,6 +1743,11 @@ function ThreadDetailBody(
     }
     composerEditorRef.current?.focus();
     return true;
+  });
+  const handleReplyToResponse = useStableCallback((response: ResponseContextRecord) => {
+    if (!canCiteAssistantText || props.composerDraftKey === null) return;
+    setComposerDraftReplyTo(props.composerDraftKey, response);
+    composerEditorRef.current?.focus();
   });
 
   const handleUseArtifactTemplate = useStableCallback((template: CodexArtifactTemplate) => {
@@ -1900,6 +1908,7 @@ function ThreadDetailBody(
     skills: selectedProviderSkills,
     canCiteInThread,
     onCiteAssistantText: canCiteAssistantText ? handleCiteAssistantText : undefined,
+    onReplyToResponse: canCiteAssistantText ? handleReplyToResponse : undefined,
     onAttachPreviewFile:
       props.canOperateThread &&
       !isProviderSubagent &&
@@ -2272,6 +2281,15 @@ function ThreadDetailBody(
                           />
                         ) : null}
                       </Animated.View>
+                    ) : null}
+                    {!composerSlotHidden && props.composerDraftKey !== null ? (
+                      <ComposerReplyBanner
+                        draftKey={props.composerDraftKey}
+                        threadKey={selectedThreadKey}
+                        disabled={
+                          props.isSavingQueuedEdit || pendingSendOwnerKey === props.composerDraftKey
+                        }
+                      />
                     ) : null}
                   </ComposerPanels>
                 </View>

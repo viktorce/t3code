@@ -1,15 +1,19 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
   MessageId,
   ProjectId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   formatComposerContextReference,
+  responseContextRecord,
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
+import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
@@ -32,7 +36,11 @@ vi.mock("../platform/native.ts", () => ({
     readCacheFile: async () =>
       JSON.stringify({
         version: 1,
-        unreadableDrafts: [{ key: "recovered:chat", draft: savedNewChat("Recovered", "old") }],
+        unreadableDrafts: [
+          { key: "recovered:chat", draft: savedNewChat("Recovered", "old") },
+          { key: "env:replied", draft: { text: "why?", replyTo: sent } },
+          { key: "env:plain", draft: { text: "why?", replyTo: sent } },
+        ],
         drafts: {
           "recovered:chat": savedNewChat("Typed since", "new"),
           "env:idle~queued-edit~run-1": {
@@ -46,6 +54,12 @@ vi.mock("../platform/native.ts", () => ({
           "env:typing": { text: "Unsent draft" },
           "unread:thread": unreadableDraft,
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
+          "env:replied": { text: "and this?", replyTo: chosen },
+          "env:plain": { text: "and this?" },
+          "env:quit~queued-edit~run-4": { text: "why?", replyTo: sent },
+          "env:cleared~queued-edit~run-5": { text: "", replyTo: sent },
+          "env:reply-only": { text: "", replyTo: chosen },
+          "env:reply-only~queued-edit~run-6": { text: "Unsaved edit" },
         },
       }),
     writeCacheFile,
@@ -73,16 +87,38 @@ const savedNewChat = (text: string, id: string) => ({
     ],
   },
 });
+const reply = (messageId: string) =>
+  responseContextRecord({
+    citation: {
+      version: 1,
+      environmentId: EnvironmentId.make("env"),
+      threadId: ThreadId.make("thread"),
+      messageId: MessageId.make(messageId),
+      text: "The build fails because the cache is stale.",
+      start: 0,
+      end: 43,
+      prefix: "",
+      suffix: "",
+    },
+    itemId: TurnItemId.make(`item-${messageId}`),
+    subagents: [],
+  });
+
+const sent = reply("sent");
+const chosen = reply("chosen");
 const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
 const {
   addComposerDraftRecord,
   clearComposerDraft,
   composerDraftContext,
+  finishComposerDraftReply,
   flushComposerDrafts,
+  forgetNewChatTarget,
   keepUnsentMessage,
   readComposerDraft,
   restoreComposerDraft,
+  setComposerDraftReplyTo,
   setComposerDraftText,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
@@ -107,6 +143,28 @@ it("does not send a record whose chip sits inside a fenced code block", () => {
   expect(composerDraftContext("fenced", text)).toEqual([]);
 });
 
+it("keeps a pending reply through a cleared draft and puts back one a failed send carried", () => {
+  setComposerDraftText("keeps", "why?");
+  setComposerDraftReplyTo("keeps", sent);
+  clearComposerDraft("keeps");
+  expect(readComposerDraft("keeps")).toEqual({ text: "", records: [], replyTo: sent });
+
+  finishComposerDraftReply("keeps", sent);
+  expect(readComposerDraft("keeps").replyTo).toBeUndefined();
+  restoreComposerDraft("keeps", "why?", [], sent);
+  expect(readComposerDraft("keeps")).toEqual({ text: "why?", records: [], replyTo: sent });
+
+  setComposerDraftText("keeps", "and this?");
+  setComposerDraftReplyTo("keeps", chosen);
+  finishComposerDraftReply("keeps", sent);
+  restoreComposerDraft("keeps", "why?", [], sent);
+  expect(readComposerDraft("keeps")).toEqual({
+    text: `and this?\n\n${formatComposerContextReference(sent)} why?`,
+    records: [sent],
+    replyTo: chosen,
+  });
+});
+
 it("keeps the follow-up typed while a failed send was pending", () => {
   setComposerDraftText("pending", "Check the build");
   clearComposerDraft("pending");
@@ -114,7 +172,32 @@ it("keeps the follow-up typed while a failed send was pending", () => {
 
   restoreComposerDraft("pending", "Check the build", []);
 
-  expect(readComposerDraft("pending").text).toBe("Check the build\n\nAlso check the logs");
+  expect(readComposerDraft("pending").text).toBe("Also check the logs\n\nCheck the build");
+
+  setComposerDraftText("pending", "Also check the logs");
+  restoreComposerDraft("pending", "/side why?", []);
+  expect(readComposerDraft("pending").text).toBe("/side why?\n\nAlso check the logs");
+});
+
+it.each([
+  ["/side", (chip: string) => `/side ${chip}`],
+  ["/side\nwhy?", (chip: string) => `/side ${chip} why?`],
+  ["  /btw why?  ", (chip: string) => `/btw ${chip} why?`],
+])("keeps a side chat's command ahead of an inlined reply: %j", (text, restored) => {
+  const expected = {
+    text: restored(formatComposerContextReference(sent)),
+    records: [sent],
+    replyTo: chosen,
+  };
+  setComposerDraftReplyTo(`side:${text}`, chosen);
+  restoreComposerDraft(`side:${text}`, text, [], sent);
+  expect(readComposerDraft(`side:${text}`)).toEqual(expected);
+
+  // An empty send returns only its reply.
+  setComposerDraftText(`typed:${text}`, text);
+  setComposerDraftReplyTo(`typed:${text}`, chosen);
+  restoreComposerDraft(`typed:${text}`, "", [], sent);
+  expect(readComposerDraft(`typed:${text}`)).toEqual(expected);
 });
 
 it("returns an edit left open at quit to its thread's composer only when that is empty", async () => {
@@ -126,6 +209,34 @@ it("returns an edit left open at quit to its thread's composer only when that is
   expect(readComposerDraft("env:stale").text).toBe("Recovered over a deleted mention");
   expect(readComposerDraft("env:typing").text).toBe("Unsent draft");
   expect(readComposerDraft("env:typing~queued-edit~run-2").text).toBe("");
+  expect(readComposerDraft("env:quit")).toEqual({ text: "why?", records: [], replyTo: sent });
+  // The queued message still has the reply of an edit that was cleared.
+  expect(readComposerDraft("env:cleared")).toEqual({ text: "", records: [] });
+  expect(readComposerDraft("env:reply-only")).toEqual({ text: "", records: [], replyTo: chosen });
+});
+
+it("keeps a new chat's target under a reply and a reply under a forgotten target", () => {
+  const target = {
+    environmentId: EnvironmentId.make("env"),
+    threadId: ThreadId.make("new-chat"),
+    projectId: ProjectId.make("project"),
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  setNewChatTarget(target, { attachments: [] });
+  setComposerDraftReplyTo("env:new-chat", sent);
+  expect(readComposerDraft("env:new-chat")).toEqual({
+    text: "",
+    records: [],
+    newChat: target,
+    newChatPicks: { attachments: [] },
+    replyTo: sent,
+  });
+
+  forgetNewChatTarget("env:new-chat");
+  expect(readComposerDraft("env:new-chat")).toEqual({ text: "", records: [], replyTo: sent });
 });
 
 it("writes an edit at once when the app leaves the foreground", async () => {
@@ -142,6 +253,20 @@ it("merges a draft it can read again into the new chat typed since, files includ
       modelSelection: { model: "new" },
       attachments: [{ id: "new" }, { id: "old" }],
     },
+  });
+});
+
+it("keeps both replies when a draft it can read again joins the one typed since", async () => {
+  await waitForComposerDraftsLoaded();
+  expect(readComposerDraft("env:replied")).toEqual({
+    text: `${formatComposerContextReference(sent)} why?\n\nand this?`,
+    records: [sent],
+    replyTo: chosen,
+  });
+  expect(readComposerDraft("env:plain")).toEqual({
+    text: "why?\n\nand this?",
+    records: [],
+    replyTo: sent,
   });
 });
 
@@ -177,6 +302,21 @@ it("keeps sent messages in the file, ahead of the next text, until they have lef
   firstSent();
   secondSent();
   expect(await savedText()).toBe("Update the docs");
+});
+
+it("saves a draft that holds only a reply, and a sent message's reply until it has left", async () => {
+  const saved = async () => {
+    await flushComposerDrafts();
+    return JSON.parse(writeCacheFile.mock.lastCall![1]).drafts;
+  };
+  setComposerDraftReplyTo("env:replying", chosen);
+  const release = keepUnsentMessage("env:asking", "why?", [], sent);
+  expect(await saved()).toMatchObject({
+    "env:replying": { text: "", replyTo: chosen },
+    "env:asking": { text: "why?", replyTo: sent },
+  });
+  release();
+  expect(await saved()).not.toHaveProperty("env:asking");
 });
 
 it("drops a removed environment's unsent new chat, picks and files included", async () => {
@@ -236,8 +376,13 @@ vi.mock("./threads.ts", () => ({
     threadRefsAtom: Atom.make([ref]),
     quietThreadShellAtom: () => shell,
   },
-  threadEnvironment: { snapshotAtom: () => Atom.make(null) },
+  threadEnvironment: {
+    snapshotAtom: () => Atom.make(null),
+    resumeThreadQueue: queueCommand("resume"),
+    promoteQueuedRun: queueCommand("promote"),
+  },
   environmentThreadDetails: {
+    queueWorkflowAtom: () => queueWorkflow,
     statusAtom: () => Atom.make("live"),
     quietThreadAtom: () => detail,
   },
@@ -248,16 +393,54 @@ const detail = Atom.make({ projection: { runs: [{ id: runId, status: "queued" }]
   Atom.keepAlive,
 );
 
+const queueWorkflow = Atom.make<object>({}).pipe(Atom.keepAlive);
+const queueSends: Array<readonly [string, number]> = [];
+/** Records this device's send count at the time the command goes out. */
+function queueCommand(label: string) {
+  return {
+    label,
+    run: (_registry: unknown, { input }: { input: { threadId: ThreadId } }) => {
+      const key = scopedThreadKey({ ...ref, threadId: input.threadId });
+      queueSends.push([label, appAtomRegistry.get(threadLocalSendsAtom(key))]);
+      return Effect.interrupt;
+    },
+  };
+}
+
 // Loading these inside a test would count their whole module graph against its timeout.
 const { appAtomRegistry } = await import("./registry.ts");
-const { beginQueuedRunEdit, composerDraftKey, installMovedThreadDrafts } =
-  await import("./threadRun.ts");
+const {
+  beginQueuedRunEdit,
+  composerDraftKey,
+  installMovedThreadDrafts,
+  resumeQueue,
+  sendQueuedRunNow,
+} = await import("./threadRun.ts");
+const { threadLocalSendsAtom } = await import("../features/thread/threadMessageJump.ts");
 const {
   addReviewComment,
   pendingReviewCommentsAtom,
   takeReviewComments,
   waitForReviewCommentsLoaded,
 } = await import("./reviewComments.ts");
+
+it("counts a send from the queue before its command, as the sent row can arrive first", async () => {
+  const target = { ...ref, threadId: ThreadId.make("queue-sends") };
+  appAtomRegistry.set(queueWorkflow, { canSendNow: true });
+  await sendQueuedRunNow(target, runId);
+  appAtomRegistry.set(queueWorkflow, { canPromoteToSteer: true, activeRun: { id: "active" } });
+  await sendQueuedRunNow(target, runId);
+  await resumeQueue(target);
+  expect(queueSends).toEqual([
+    ["resume", 1],
+    ["promote", 2],
+    ["resume", 3],
+  ]);
+  // Nothing goes out, so a jump keeps holding.
+  appAtomRegistry.set(queueWorkflow, {});
+  await sendQueuedRunNow(target, runId);
+  expect(appAtomRegistry.get(threadLocalSendsAtom(scopedThreadKey(target)))).toBe(3);
+});
 
 it("keeps a queued message's existing mention when the run starts during the edit", () => {
   const record = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Release");
@@ -282,16 +465,65 @@ it("keeps a queued message's existing mention when the run starts during the edi
   expect(composerDraftContext(threadKey, revised)).toEqual([record]);
 });
 
+it("edits a queued message's reply apart from its text and recovers a cancelled one", () => {
+  const target = { ...ref, threadId: ThreadId.make("queued-reply") };
+  const threadKey = composerDraftKey(target);
+  const begin = () => {
+    appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "queued" }] } });
+    beginQueuedRunEdit(target, {
+      runId,
+      messageId: MessageId.make("message"),
+      originalText: `${formatComposerContextReference(sent)} why?`,
+      existingAttachments: [],
+      context: { version: 1, records: [sent] },
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      followsThreadSelection: true,
+    });
+    expect(readComposerDraft(composerDraftKey(target))).toEqual({
+      text: "why?",
+      records: [],
+      replyTo: sent,
+    });
+  };
+  const start = () =>
+    appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "running" }] } });
+
+  begin();
+  start();
+  expect(readComposerDraft(threadKey)).toEqual({ text: "", records: [] });
+
+  // A reply pending on the thread is unsent work, so the changed edit is dropped.
+  setComposerDraftReplyTo(threadKey, chosen);
+  begin();
+  setComposerDraftReplyTo(composerDraftKey(target), undefined);
+  start();
+  expect(readComposerDraft(threadKey)).toEqual({ text: "", records: [], replyTo: chosen });
+
+  setComposerDraftReplyTo(threadKey, undefined);
+  begin();
+  setComposerDraftReplyTo(composerDraftKey(target), undefined);
+  start();
+  expect(readComposerDraft(threadKey)).toEqual({ text: "why?", records: [] });
+
+  // The started message keeps its reply, so a cleared edit leaves nothing for the thread's draft.
+  clearComposerDraft(threadKey);
+  begin();
+  setComposerDraftText(composerDraftKey(target), "");
+  start();
+  expect(readComposerDraft(threadKey)).toEqual({ text: "", records: [] });
+});
+
 const shell = Atom.make<{ handoff: (typeof ref & { state: "departed" }) | null }>({
   handoff: null,
 });
 
-it("moves the unsent review note with the draft to the other machine", async () => {
+it("moves the unsent review note and reply with the draft to the other machine", async () => {
   await Promise.all([waitForComposerDraftsLoaded(), waitForReviewCommentsLoaded()]);
   const to = { environmentId: EnvironmentId.make("destination"), threadId: ThreadId.make("moved") };
   const stop = installMovedThreadDrafts();
   try {
     setComposerDraftText("env:thread", "Please fix this");
+    setComposerDraftReplyTo("env:thread", sent);
     const target = {
       sectionId: "git:working-tree",
       sectionTitle: "Working tree",
@@ -315,8 +547,10 @@ it("moves the unsent review note with the draft to the other machine", async () 
     expect(appAtomRegistry.get(pendingReviewCommentsAtom(to))).toEqual([]);
 
     appAtomRegistry.set(shell, { handoff: { state: "departed", ...to } });
-    const text = readComposerDraft("destination:moved").text;
+    const { text, replyTo } = readComposerDraft("destination:moved");
     expect(text).toBe("Please fix this");
+    expect(replyTo).toBe(sent);
+    expect(readComposerDraft("env:thread")).toEqual({ text: "", records: [] });
     const message = takeReviewComments(to, text);
     expect(message.context?.records).toEqual([note!.record]);
     expect(message.text).toContain(note!.reference);

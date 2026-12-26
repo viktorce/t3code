@@ -198,6 +198,7 @@
     "./mcpResponsePayloads": "./src/mcpResponsePayloads.ts",
     "./PtyAdapter": "./src/PtyAdapter.ts",
     "./markdownMath": "./src/markdownMath.ts",
+    "./markdownRenderedText": "./src/markdownRenderedText.ts",
     "./url": "./src/url.ts",
     "./cloneUrl": "./src/cloneUrl.ts",
     "./m4a": "./src/m4a.ts",

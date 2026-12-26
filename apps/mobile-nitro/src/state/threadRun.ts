@@ -27,15 +27,19 @@ import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
 } from "@t3tools/contracts/chatAttachment";
-import type {
-  ComposerContextRecord,
-  OrchestrationMessageContext,
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  type ComposerContextRecord,
+  type OrchestrationMessageContext,
+  type ResponseContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
   restoreAttachmentOnlyBootstrapPrompt,
+  splitLeadingReply,
+  withLeadingReply,
 } from "@t3tools/shared/composerContextReferences";
 import { trimMessageText } from "@t3tools/shared/model";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
@@ -44,6 +48,7 @@ import { msg } from "gt-i18n";
 import { useMemo } from "react";
 
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
+import { noteThreadLocalSend } from "../features/thread/threadMessageJump.ts";
 import { inlineReferencedAttachmentIds } from "../features/thread/userMessageText.ts";
 import { globalVoiceSession } from "../features/voice/voiceSession.ts";
 import { m as mNow } from "../i18n/messages.ts";
@@ -68,6 +73,7 @@ import {
   queuedEditDraftKey,
   readComposerDraft,
   restoreComposerDraft,
+  setComposerDraftReplyTo,
   setComposerDraftText,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
@@ -210,13 +216,17 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
     setRuntimeMode: command(threadEnvironment.setRuntimeMode),
     setInteractionMode: command(threadEnvironment.setInteractionMode),
     startTurn: command(threadEnvironment.startTurn),
-    resumeQueue: command(threadEnvironment.resumeThreadQueue),
+    resumeQueue: (request) => {
+      noteThreadLocalSend(threadKey(ref));
+      return command(threadEnvironment.resumeThreadQueue)(request);
+    },
   });
   if (result._tag === "Success") armLiveActivityForThread(ref);
   return result;
 }
 
 export async function resumeQueue(ref: ThreadRef) {
+  noteThreadLocalSend(threadKey(ref));
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.resumeThreadQueue, {
     environmentId: ref.environmentId,
     input: { threadId: ref.threadId },
@@ -229,12 +239,15 @@ export async function resumeQueue(ref: ThreadRef) {
 export function sendQueuedRunNow(ref: ThreadRef, runId: RunId) {
   const workflow = appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(ref));
   if (workflow?.canSendNow) {
+    // Counted before the command, since the message's row can arrive before the reply to it.
+    noteThreadLocalSend(threadKey(ref));
     return runAtomCommand(appAtomRegistry, threadEnvironment.resumeThreadQueue, {
       environmentId: ref.environmentId,
       input: { threadId: ref.threadId, runId },
     });
   }
   if (workflow?.activeRun && workflow.canPromoteToSteer) {
+    noteThreadLocalSend(threadKey(ref));
     return runAtomCommand(appAtomRegistry, threadEnvironment.promoteQueuedRun, {
       environmentId: ref.environmentId,
       input: { threadId: ref.threadId, queuedRunId: runId, targetRunId: workflow.activeRun.id },
@@ -260,7 +273,9 @@ export function reorderQueuedRun(ref: ThreadRef, runId: RunId, beforeRunId: RunI
 export interface QueuedRunEdit {
   readonly runId: RunId;
   readonly messageId: MessageId;
+  /** Without the reply it opened with, which the edit's draft holds as its own. */
   readonly originalText: string;
+  readonly originalReplyTo?: ResponseContextRecord | undefined;
   /** Includes files whose chips the user deleted; read `keptQueuedEditAttachments` instead. */
   readonly existingAttachments: ReadonlyArray<ChatAttachment>;
   readonly context?: OrchestrationMessageContext | undefined;
@@ -302,6 +317,21 @@ export function composerDraftKey(ref: ThreadRef): string {
   const key = threadKey(ref);
   const edit = queuedRunEdits.get(key);
   return edit === null ? key : queuedEditDraftKey(key, edit.runId);
+}
+
+/** Whether the thread's dictation sends its composer once the transcript lands. */
+export function hasQueuedDictationSend(ref: ThreadRef): boolean {
+  return globalVoiceSession.getSnapshot().pendingSend?.ownerKey === threadKey(ref);
+}
+
+/**
+ * Sets the response the thread's composer, or its open queued edit, replies to; false while that
+ * draft is already leaving, which would take the reply with it.
+ */
+export function setComposerReply(ref: ThreadRef, replyTo: ResponseContextRecord): boolean {
+  if (isQueuedRunEditSaving(ref) || hasQueuedDictationSend(ref)) return false;
+  setComposerDraftReplyTo(composerDraftKey(ref), replyTo);
+  return true;
 }
 
 /** `text` without the chips of the queued message's attachments that `dropped` picks. */
@@ -356,6 +386,7 @@ export function readQueuedEditAttachmentCount(ref: ThreadRef, draftKey: string):
 function discardEditDraft(ref: ThreadRef, runId: RunId) {
   const editKey = queuedEditDraftKey(threadKey(ref), runId);
   clearComposerDraft(editKey);
+  setComposerDraftReplyTo(editKey, undefined);
   clearDraftAttachments(editKey, ref.environmentId);
 }
 
@@ -373,16 +404,23 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const threadDraft = readComposerDraft(key);
   // The started message keeps its own attachments, so their chips must not follow the edit back.
   const recoveredText = withoutAttachmentChips(draft.text, edit);
+  const replyChanged = draft.replyTo?.contextId !== edit.originalReplyTo?.contextId;
   const pasting = draftPastePending(editKey);
   const threadDraftEmpty =
     isEmptyComposerDraft(threadDraft) &&
     readDraftAttachments(key).length === 0 &&
     !draftImportsPending(key);
   const exit = resolveQueuedEditExit({
-    editChanged: draft.text !== edit.originalText || attachments.length > 0 || pasting,
-    // A cleared edit has nothing to put back, so it can only be discarded.
+    editChanged:
+      draft.text !== edit.originalText || attachments.length > 0 || pasting || replyChanged,
+    // A cleared edit has nothing to put back, so it can only be discarded. The started message
+    // keeps the reply it had.
     threadDraftEmpty:
-      (recoveredText.trim() !== "" || attachments.length > 0 || pasting) && threadDraftEmpty,
+      (recoveredText.trim() !== "" ||
+        attachments.length > 0 ||
+        pasting ||
+        (replyChanged && draft.replyTo !== undefined)) &&
+      threadDraftEmpty,
   });
   if (exit !== "kept") {
     // An open picker is no change yet, but what the user picks in it should still arrive.
@@ -428,7 +466,7 @@ export function installMovedThreadDrafts(): () => void {
       }
       const source = readComposerDraft(fromKey);
       Atom.batch(() => {
-        if (source.text !== "" || source.records.length > 0) {
+        if (source.text !== "" || source.records.length > 0 || source.replyTo) {
           moveComposerDraft(fromKey, toKey);
         }
         moveDraftAttachments(fromKey, toKey, to.environmentId);
@@ -451,28 +489,35 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   globalVoiceSession.cancel(key);
   if (previous !== null) discardEditDraft(ref, previous.runId);
   discardEditDraft(ref, edit.runId);
+  const { replyTo, text } = splitLeadingReply(edit.originalText, edit.context?.records);
   const referenced = new Set(
-    collectComposerContextReferences(edit.originalText).map((reference) => reference.contextId),
+    collectComposerContextReferences(text).map((reference) => reference.contextId),
   );
-  // The message keeps its own attachments; its mentions travel with the edit draft.
+  const editKey = queuedEditDraftKey(key, edit.runId);
+  // The message keeps its own attachments; its mentions and reply travel with the edit draft.
   restoreComposerDraft(
-    queuedEditDraftKey(key, edit.runId),
-    edit.originalText,
+    editKey,
+    text,
     (edit.context?.records ?? []).filter(
       (record) => !("attachmentId" in record) && referenced.has(record.contextId),
     ),
+    replyTo,
   );
-  queuedRunEdits.begin(key, edit, {
-    runs: makeQueuedRunsAtom({
-      threadId: ref.threadId,
-      snapshot: threadEnvironment.snapshotAtom(ref.environmentId),
-      detailStatus: environmentThreadDetails.statusAtom(ref),
-      runs: Atom.make(
-        (get) => get(environmentThreadDetails.quietThreadAtom(ref))?.projection.runs ?? null,
-      ),
-    }),
-    onRunLeftQueue: (_key, left) => exitQueuedRunEdit(ref, left),
-  });
+  queuedRunEdits.begin(
+    key,
+    { ...edit, originalText: text, originalReplyTo: replyTo },
+    {
+      runs: makeQueuedRunsAtom({
+        threadId: ref.threadId,
+        snapshot: threadEnvironment.snapshotAtom(ref.environmentId),
+        detailStatus: environmentThreadDetails.statusAtom(ref),
+        runs: Atom.make(
+          (get) => get(environmentThreadDetails.quietThreadAtom(ref))?.projection.runs ?? null,
+        ),
+      }),
+      onRunLeftQueue: (_key, left) => exitQueuedRunEdit(ref, left),
+    },
+  );
 }
 
 /** Cancels the edit: its draft goes, and the composer is back on the thread's own. */
@@ -506,14 +551,15 @@ export function removeQueuedRunEditAttachment(ref: ThreadRef, attachmentId: stri
 
 /**
  * Saves the composer's text over the queued message, its kept attachments followed by `added`,
- * with the mentions the composer sent, then drops the edit's draft; resolves an error to show, or
- * null.
+ * with the mentions the composer sent and the reply it leads with, then drops the edit's draft;
+ * resolves an error to show, or null.
  */
 export async function saveQueuedRunEdit(
   ref: ThreadRef,
   text: string,
   added: ReadonlyArray<DraftAttachment>,
   addedRecords: ReadonlyArray<ComposerContextRecord>,
+  replyTo: ResponseContextRecord | undefined,
 ): Promise<string | null> {
   const key = threadKey(ref);
   const edit = queuedRunEdits.get(key);
@@ -528,6 +574,23 @@ export async function saveQueuedRunEdit(
       msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
     );
   }
+  const body = trimMessageText(text);
+  const referenced = new Set(collectComposerContextReferences(body).map((ref) => ref.contextId));
+  // The composer draft holds the mentions; the message's own records stay on edit.context.
+  const keptRecords = (edit.context?.records ?? []).filter((record) =>
+    "attachmentId" in record
+      ? keptAttachments.some((attachment) => attachment.id === record.attachmentId)
+      : referenced.has(record.contextId),
+  );
+  const records = new Map(
+    [...keptRecords, ...addedRecords].map((record) => [record.contextId, record] as const),
+  );
+  const outgoing = withLeadingReply(body, [...records.values()], replyTo);
+  if (outgoing.records.length > COMPOSER_CONTEXT_MAX_RECORDS) {
+    return mNow(
+      msg`Remove context items until there are at most ${{ max: COMPOSER_CONTEXT_MAX_RECORDS }}.`,
+    );
+  }
   // Switching edits would discard the draft and its files while the upload is in flight.
   const finish = queuedRunEdits.startSave(key);
   if (finish === null) return null;
@@ -538,39 +601,18 @@ export async function saveQueuedRunEdit(
     },
   );
   if (uploaded._tag === "Failed") return finish(false) ? uploaded.message : null;
-  const attachments = [...keptAttachments, ...uploaded.references];
-  // The composer sends the mentions its text still names, so only attachment records come from here.
-  const keptRecords = (edit.context?.records ?? []).filter(
-    (record) =>
-      "attachmentId" in record &&
-      attachments.some((attachment) => attachment.id === record.attachmentId),
-  );
-  const recordsChanged =
-    addedRecords.length > 0 || keptRecords.length !== (edit.context?.records.length ?? 0);
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.editQueuedRun, {
     environmentId: ref.environmentId,
     input: {
       threadId: ref.threadId,
       runId: edit.runId,
-      text: restoreAttachmentOnlyBootstrapPrompt(trimMessageText(text), attachments.length > 0),
+      text: restoreAttachmentOnlyBootstrapPrompt(outgoing.text, count > 0),
       ...(edit.followsThreadSelection ? {} : { modelSelection: edit.modelSelection }),
       edit: {
         messageId: edit.messageId,
-        attachments,
-        ...(recordsChanged
-          ? {
-              context: {
-                version: 1,
-                records: withoutRemovedScreenshots([
-                  ...new Map(
-                    [...keptRecords, ...addedRecords].map(
-                      (record) => [record.contextId, record] as const,
-                    ),
-                  ).values(),
-                ]),
-              },
-            }
-          : {}),
+        attachments: [...keptAttachments, ...uploaded.references],
+        // Always sent, so a removed reply leaves the message.
+        context: { version: 1, records: withoutRemovedScreenshots(outgoing.records) },
       },
     },
   });

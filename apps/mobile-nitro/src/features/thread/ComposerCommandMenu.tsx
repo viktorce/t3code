@@ -987,13 +987,14 @@ function MenuPopover(props: {
         break;
     }
     if (item.type === "command" && item.command === "fork") {
-      // Sending /fork refuses a draft with attachments or context; the menu matches it.
+      // Sending /fork refuses a draft with attachments, context or a reply; the menu matches it.
       const draftKey = props.draftKey;
       void props.local.forkLatest?.(
         () =>
           readDraftAttachments(draftKey).length === 0 &&
           !draftImportsPending(draftKey) &&
           composerDraftContext(draftKey, readComposerDraft(draftKey).text).length === 0 &&
+          readComposerDraft(draftKey).replyTo === undefined &&
           props.onEdit(trigger, "", draftKey),
       );
       return;

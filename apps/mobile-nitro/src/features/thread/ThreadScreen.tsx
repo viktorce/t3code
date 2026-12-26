@@ -17,7 +17,6 @@ import {
   finishThreadMessageJump,
   pendingThreadMessageJump,
   subscribeThreadMessageJump,
-  threadMessageJumpStep,
 } from "@t3tools/client-runtime/thread-message-jump";
 import { iosThreadMenuTitle } from "@t3tools/client-runtime/mobile-thread-title";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
@@ -65,7 +64,7 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
 import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
@@ -73,12 +72,14 @@ import { imageMimeType } from "@t3tools/shared/image";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
+import type { KeyboardInsetView } from "app-t3uikit";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
 import {
   memo,
+  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -123,7 +124,12 @@ import {
   useEnvironmentScope,
 } from "../../state/server.ts";
 import { shellEnvironment } from "../../state/shell.ts";
-import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
+import {
+  resumeThreadRun,
+  stopThread,
+  useQueuedRunEditSaving,
+  useThreadRunControls,
+} from "../../state/threadRun.ts";
 import { type PendingThreadMessage, threadPendingMessageAtom } from "../../state/threadOutbox.ts";
 import {
   composerSettingsAtom,
@@ -167,8 +173,19 @@ import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { ThreadTerminalScreen } from "../terminal/ThreadTerminalScreen.tsx";
 import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
 import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
-import { Composer, insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
+import {
+  Composer,
+  insertComposerCitation,
+  startComposerReply,
+  useComposerQuoteLocked,
+} from "./Composer.tsx";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
+import {
+  nextTimelineAnchor,
+  resolveThreadMessageJump,
+  threadLocalSendsAtom,
+  type TimelineAnchor,
+} from "./threadMessageJump.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
 import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
@@ -246,14 +263,6 @@ const ENTRY_CELL_TYPES = [
   "entry",
 ] as const;
 type EntryCellType = (typeof ENTRY_CELL_TYPES)[number];
-
-interface JumpAnchor {
-  readonly type: EntryCellType;
-  readonly key: string;
-  readonly alignment: number;
-  readonly sourceId: MessageId;
-  readonly lastUserMessageKey: string | undefined;
-}
 
 function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
   switch (entry.type) {
@@ -568,6 +577,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   useEffect(() => {
     void visitThread(threadRef);
   }, [threadRef]);
+  // A jump that has not landed ends when its screen is left, but not on a remount. An inspector's
+  // thread closes with the screen around it, also when a jump goes back to that same thread.
+  useEffect(() => {
+    if (inspectorPreview !== undefined) return;
+    return navigation.addListener("beforeRemove", () =>
+      finishThreadMessageJump(scopedThreadKey(threadRef)),
+    );
+  }, [inspectorPreview, navigation, threadRef]);
 
   const focused = useIsFocused();
   const shellRun = shell?.latestRun ?? null;
@@ -1275,6 +1292,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   useLayoutEffect(() => {
     runHandlersRef.current = { stop, resume };
   });
+  const keyboardInsetRef = useRef<KeyboardInsetView | null>(null);
   const stableStop = useCallback(() => runHandlersRef.current.stop(), []);
   const stableResume = useCallback(() => runHandlersRef.current.resume(), []);
   const composerApprovals =
@@ -1376,7 +1394,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     >
       {shouldMountInspector ? <SplitInspector config={inspectorConfig} /> : null}
       {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
-      <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <KeyboardInset
+        ref={keyboardInsetRef}
+        anchorsToEnd
+        layout={{ flex: 1 }}
+        style={{ background: theme.screen }}
+      >
         <NavigationBar
           minimization="automatic"
           title={{
@@ -1440,6 +1463,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         />
         <ThreadTimelinePane
           threadRef={threadRef}
+          keyboardInsetRef={keyboardInsetRef}
           guestShare={guestShare}
           shellPreparing={shell?.runtime?.status === "preparing"}
           hasWorktree={shell?.worktreePath != null}
@@ -1536,6 +1560,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
 interface ThreadTimelinePaneProps {
   readonly threadRef: ScopedThreadRef;
+  readonly keyboardInsetRef: RefObject<KeyboardInsetView | null>;
   readonly guestShare: ReturnType<typeof useThreadGuestShare>;
   readonly shellPreparing: boolean;
   readonly hasWorktree: boolean;
@@ -1560,6 +1585,7 @@ interface ThreadTimelinePaneProps {
 const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelinePaneProps) {
   const {
     threadRef,
+    keyboardInsetRef,
     guestShare,
     shellPreparing,
     hasWorktree,
@@ -1645,17 +1671,18 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   }
   const { expandedRuns, failedAnchorsByRun } = foldExpansionState;
   const threadKey = scopedThreadKey(threadRef);
-  const jumpId = useSyncExternalStore(subscribeThreadMessageJump, () =>
+  const pendingJump = useSyncExternalStore(subscribeThreadMessageJump, () =>
     pendingThreadMessageJump(threadKey),
   );
-  const [jumpAnchor, setJumpAnchor] = useState<JumpAnchor | null>(null);
-  const revealedMessageId = jumpId ?? jumpAnchor?.sourceId ?? null;
+  // A covered screen of the same thread must leave a jump to the one pushed over it.
+  const jumpMessageId = useIsFocused() ? pendingJump : null;
+  const localSends = useAtomValue(threadLocalSendsAtom(threadKey));
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set());
   const [expandedRows, setExpandedRows] = useState<ReadonlySet<string>>(new Set());
-  // Latched from the first rows: the user message the thread opens at, or null for its end.
-  const [openAnchorKey, setOpenAnchorKey] = useState<string | null | undefined>(() =>
-    openAtLastUserMessage ? undefined : null,
-  );
+  const [anchor, setAnchor] = useState<TimelineAnchor>(() => ({
+    openAnchorKey: openAtLastUserMessage ? undefined : null,
+    jumpRow: null,
+  }));
   const [rows] = useState(
     () =>
       new ListDataSource<Rows>({
@@ -1772,7 +1799,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       feedCache,
       {
         toolCallVisibility,
-        revealedMessageId,
+        revealedMessageId: jumpMessageId ?? anchor.jumpRow?.messageId ?? null,
         windowsHost,
         cutOffRun: cutOffRun(hasMoreHistory ? items[0]?.item : undefined, projection?.runs ?? []),
         hasSubagents,
@@ -1914,57 +1941,44 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       });
     }
 
-    const lastUserMessage = listed.findLast((item) => item.type === "user-message");
-    // Setup and pending rows can arrive before the feed; only its own rows decide the anchor.
-    if (openAnchorKey === undefined && presented.length > 0) {
-      const anchor = openAtLastUserMessage ? lastUserMessage : undefined;
-      // oxlint-disable-next-line react/set-state-in-effect -- The feed is built here for the native List; its first rows decide the opening anchor once.
-      setOpenAnchorKey(anchor?.key ?? null);
-      // The anchor reaches the list before its first rows, so it never paints the end first.
-      if (anchor) return;
-    } else if (
-      typeof openAnchorKey === "string" &&
-      lastUserMessage !== undefined &&
-      lastUserMessage.key !== openAnchorKey
-    ) {
-      // A message sent after opening takes the anchor, so its turn comes into view.
-      setOpenAnchorKey(lastUserMessage.key);
+    const next = nextTimelineAnchor(anchor, {
+      step:
+        jumpMessageId === null
+          ? null
+          : resolveThreadMessageJump({
+              sourceId: jumpMessageId,
+              items,
+              feed,
+              presented,
+              latestRun,
+              expandedRuns,
+              hasMoreHistory,
+              // A running thread shows its live row before its messages arrive.
+              historyLoading: projection === null || historyLoading,
+              historyError,
+            }),
+      lastUserKey: listed.findLast((item) => item.type === "user-message")?.key,
+      localSends,
+      openAtLastUserMessage,
+      hasFeed: presented.length > 0,
+      hasRows: rows.itemCount > 0,
+    });
+    // oxlint-disable-next-line react/set-state-in-effect -- The feed is built here for the native List; its rows decide the anchor.
+    if (next.anchor !== anchor) setAnchor(next.anchor);
+    if (next.jumpAction?._tag === "finish") finishThreadMessageJump(threadKey);
+    else if (next.jumpAction?._tag === "scroll-to-end") keyboardInsetRef.current?.scrollToEnd();
+    else if (next.jumpAction?._tag === "unfold") {
+      const { runId, deferredWorkItemIds } = next.jumpAction.fold;
+      foldExpansion.toggle(runId, deferredWorkItemIds);
+    } else if (next.jumpAction?._tag === "load" && jumpMessageId !== null) {
+      void runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.loadEarlierHistory,
+        { environmentId, input: { threadId, throughEntryId: jumpMessageId } },
+        { reportFailure: false },
+      );
     }
-    if (jumpId !== null) {
-      const step = threadMessageJumpStep({ sourceId: jumpId, feed, presented, latestRun });
-      if (step._tag === "show") {
-        const { id: key } = step.entry;
-        setOpenAnchorKey(null);
-        setJumpAnchor((previous) => ({
-          type: entryCellType(step.entry),
-          key,
-          // The list only moves for a changed anchor, so a repeated jump to one row must differ.
-          alignment: previous?.key === key && previous.alignment === 0 ? 0.001 : 0,
-          sourceId: jumpId,
-          lastUserMessageKey: lastUserMessage?.key,
-        }));
-        finishThreadMessageJump(threadKey);
-      } else if (step._tag === "unfold") {
-        foldExpansion.toggle(step.fold.runId, step.fold.deferredWorkItemIds);
-      } else if (step._tag === "load" && (projection === null || historyLoading)) {
-        // The rows that arrive run this again.
-      } else if (
-        step._tag === "load" &&
-        historyError === null &&
-        (hasMoreHistory || items.some((row) => row.item.deferredWork?.deferredTurn === true))
-      ) {
-        void runAtomCommand(appAtomRegistry, threadEnvironment.loadEarlierHistory, {
-          environmentId,
-          input: { threadId, throughEntryId: jumpId },
-        });
-      } else {
-        finishThreadMessageJump(threadKey);
-      }
-    } else if (jumpAnchor !== null && lastUserMessage?.key !== jumpAnchor.lastUserMessageKey) {
-      // A sent message takes the view back from the jump.
-      setJumpAnchor(null);
-      if (openAtLastUserMessage && lastUserMessage) setOpenAnchorKey(lastUserMessage.key);
-    }
+    if (next.deferRows) return;
     // Retaining row versions alone still queues a UIKit snapshot.
     let cancelled = false;
     let prewarmTimer: ReturnType<typeof setTimeout> | undefined;
@@ -2079,6 +2093,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     };
   }, [
     activeWorkStartedAt,
+    anchor,
     embedWidth,
     environmentId,
     expandedGroups,
@@ -2094,13 +2109,13 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     historyError,
     historyLoading,
     items,
-    jumpAnchor,
-    jumpId,
-    openAnchorKey,
+    jumpMessageId,
+    keyboardInsetRef,
     openAtLastUserMessage,
     latestRun,
     lifecycle,
     loadError,
+    localSends,
     locale,
     m,
     mergeBackPending,
@@ -2108,7 +2123,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     pendingGuestMessages,
     preparingWorktree,
     projection,
-    revealedMessageId,
     rows,
     runlessWorkStartedAt,
     setupTurnStarted,
@@ -2132,7 +2146,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   useEffect(() => subscribeClipboardWriteStart(() => workRowCopyRef.current?.cancel()), []);
 
   const quoteLocked = useComposerQuoteLocked(threadRef);
-  const canQuote = canQuoteBase && !quoteLocked;
+  const savingEdit = useQueuedRunEditSaving(threadRef);
+  const canQuote = canQuoteBase && !quoteLocked && !savingEdit;
 
   const actions = useMemo<TimelineActions>(
     () => ({
@@ -2141,6 +2156,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       canQuote,
       canQuoteBase,
       onQuote: (citation) => insertComposerCitation(threadRef, citation),
+      onReply: (response) => startComposerReply(threadRef, response),
       copyWorkRow: (request, onCopied) => {
         let coordinator = workRowCopyRef.current;
         if (coordinator === null) {
@@ -2182,17 +2198,24 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     [canQuote, canQuoteBase, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
   );
 
-  const timeline = useMemo(
-    () => (
+  const timeline = useMemo(() => {
+    const { jumpRow, openAnchorKey } = anchor;
+    const anchorItem = jumpRow
+      ? // ListHost re-anchors only on a changed key, type or alignment; a sub-pixel change re-arms it.
+        {
+          type: entryCellType(jumpRow.entry),
+          key: jumpRow.entry.id,
+          alignment: jumpRow.rearm ? Number.EPSILON : 0,
+        }
+      : openAnchorKey
+        ? { type: "user-message" as const, key: openAnchorKey }
+        : undefined;
+    return (
       <List
         dataSource={rows}
         renderers={renderers}
         estimatedItemSize={140}
-        {...(jumpAnchor
-          ? { anchorItem: jumpAnchor }
-          : openAnchorKey
-            ? { anchorItem: { type: "user-message" as const, key: openAnchorKey } }
-            : {})}
+        {...(anchorItem ? { anchorItem } : {})}
         // UIKit insets top/bottom safe area; KeyboardInset covers the composer up to its top edge.
         contentPadding={{
           left: contentSidesLeft,
@@ -2202,9 +2225,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         }}
         layout={{ flex: 1 }}
       />
-    ),
-    [rows, jumpAnchor, openAnchorKey, contentSidesLeft, contentSidesRight],
-  );
+    );
+  }, [rows, anchor, contentSidesLeft, contentSidesRight]);
 
   const showEmptyPlaceholder =
     projection !== null &&
