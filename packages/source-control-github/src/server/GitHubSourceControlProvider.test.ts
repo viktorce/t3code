@@ -564,6 +564,57 @@ describe("GitHubSourceControlProvider.getChangeRequest", () => {
   });
 });
 
+describe("GitHubSourceControlProvider.findChangeRequestNumberByHead", () => {
+  it.effect("finds the pull request headed by the commit in the context's remote", () => {
+    const commit = "a".repeat(40);
+    const row = (number: number, headRefOid: string) => ({
+      __typename: "PullRequest",
+      number,
+      headRefOid,
+    });
+    // A rollup holds the commit without being headed by it.
+    let rows = [row(5, "b".repeat(40))];
+    let issueCount = 1;
+    const { layer, graphqlCalls } = harness({
+      remotes: remotesOutput(
+        ["origin", "git@github.com:acme/web.git"],
+        ["upstream", "git@github.com:other/web.git"],
+      ),
+      graphql: ({ q }) => {
+        const renamed = String(q).startsWith("repo:acme/renamed ");
+        const search = renamed ? { issueCount, nodes: rows } : { issueCount: 0, nodes: [] };
+        return new Response(
+          encodeJson({ data: { repository: { nameWithOwner: "acme/renamed" }, search } }),
+          { headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      const find = gh.findChangeRequestNumberByHead!({
+        cwd: "/repo",
+        context: githubContext("github.com"),
+        commit,
+      });
+      assert.isNull(yield* find);
+      assert.deepStrictEqual(
+        graphqlCalls.flatMap((call) => call.lookups),
+        ["acme/web", "acme/renamed"].map((repository) => ({
+          owner: "acme",
+          name: "web",
+          q: `repo:${repository} is:pr ${commit}`,
+        })),
+      );
+      rows = [...rows, row(99, commit), row(100, commit)];
+      issueCount = 3;
+      assert.strictEqual(yield* find, 100);
+      // An answer missing rows cannot say that no pull request has this head.
+      issueCount = 4;
+      assert.strictEqual((yield* Effect.flip(find))._tag, "SourceControlProviderError");
+    }).pipe(Effect.provide(layer));
+  });
+});
+
 describe("GitHubSourceControlProvider writes", () => {
   it.effect("creates a cross-repository pull request with an owner:branch head", () => {
     const requests: Array<GitHubRest.GitHubRestInput> = [];

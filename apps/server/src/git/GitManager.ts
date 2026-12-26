@@ -246,8 +246,8 @@ export class GitManager extends Context.Service<
       },
     ) => Effect.Effect<GitBranchPullRequest | null, GitManagerServiceError>;
     /**
-     * The pull request whose head the primary remote publishes at this commit, for a checkout
-     * that is on no branch. Null when the host publishes no such ref or none is at the commit.
+     * The pull request in the primary remote's repository whose head is this commit, for a
+     * checkout that is on no branch. Null when the host publishes no head refs or none matches.
      */
     readonly commitPullRequest: (input: {
       readonly cwd: string;
@@ -4211,32 +4211,52 @@ export const make = Effect.gen(function* () {
     };
   }, withBranchPullRequestGitReads);
 
+  const listChangeRequestNumberByHead = Effect.fn("GitManager.listChangeRequestNumberByHead")(
+    function* (
+      cwd: string,
+      remoteName: string,
+      commit: string,
+      headRef: (number: number) => string,
+    ) {
+      let number: number | null = null;
+      // Git cannot ask a remote for the refs at a commit, so the listing is read line by line.
+      yield* gitCore.execute({
+        operation: "GitManager.commitPullRequest.remoteRefs",
+        cwd,
+        args: ["ls-remote", "--refs", "--", remoteName],
+        timeoutMs: 20_000,
+        maxOutputBytes: 64 * 1024,
+        appendTruncationMarker: true,
+        keepLineCallbacksAfterTruncation: true,
+        progress: {
+          onStdoutLine: (line) =>
+            Effect.sync(() => {
+              const [objectName, ref] = line.trim().split("\t");
+              if (number !== null || objectName !== commit || ref === undefined) return;
+              const candidate = Number(/\d+/.exec(ref)?.[0]);
+              if (Number.isSafeInteger(candidate) && headRef(candidate) === ref) number = candidate;
+            }),
+        },
+      });
+      return number;
+    },
+  );
+
   const commitPullRequest: GitManager["Service"]["commitPullRequest"] = Effect.fn(
     "GitManager.commitPullRequest",
   )(function* ({ cwd, commit }) {
-    const provider = yield* sourceControlProvider(cwd);
+    const { provider, context } = yield* sourceControlProviders.resolveHandle({ cwd });
     const headRef = sourceControlDefinitions.get(provider.kind).changeRequestHeadRef;
     if (headRef === undefined) return null;
-    let number: number | null = null;
-    // Git cannot ask a remote for the refs at a commit, so the listing is read line by line.
-    yield* gitCore.execute({
-      operation: "GitManager.commitPullRequest.remoteRefs",
-      cwd,
-      args: ["ls-remote", "--refs", "--", yield* gitCore.resolvePrimaryRemoteName(cwd)],
-      timeoutMs: 20_000,
-      maxOutputBytes: 64 * 1024,
-      appendTruncationMarker: true,
-      keepLineCallbacksAfterTruncation: true,
-      progress: {
-        onStdoutLine: (line) =>
-          Effect.sync(() => {
-            const [objectName, ref] = line.trim().split("\t");
-            if (number !== null || objectName !== commit || ref === undefined) return;
-            const candidate = Number(/\d+/.exec(ref)?.[0]);
-            if (Number.isSafeInteger(candidate) && headRef(candidate) === ref) number = candidate;
-          }),
-      },
-    });
+    const remoteName = yield* gitCore.resolvePrimaryRemoteName(cwd);
+    const listed = listChangeRequestNumberByHead(cwd, remoteName, commit, headRef);
+    // A busy repository's ref listing is megabytes, so a host that can look the commit up is
+    // asked first. The provider can be bound to another remote than the primary one.
+    const asked =
+      context?.remoteName === remoteName
+        ? provider.findChangeRequestNumberByHead?.({ cwd, commit })
+        : undefined;
+    const number = yield* asked?.pipe(Effect.catch(() => listed)) ?? listed;
     if (number === null) return null;
     const pullRequest = toPullRequestInfo(
       yield* provider.getChangeRequest({ cwd, reference: String(number) }),
