@@ -4,6 +4,7 @@ import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
   resolveQueuedEditExit,
+  withoutRemovedScreenshots,
 } from "@t3tools/client-runtime/queued-run-edit";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -611,7 +612,7 @@ export async function saveQueuedRunEdit(
         messageId: edit.messageId,
         attachments: [...keptAttachments, ...uploaded.references],
         // Always sent, so a removed reply leaves the message.
-        context: { version: 1, records: outgoing.records },
+        context: { version: 1, records: withoutRemovedScreenshots(outgoing.records) },
       },
     },
   });
