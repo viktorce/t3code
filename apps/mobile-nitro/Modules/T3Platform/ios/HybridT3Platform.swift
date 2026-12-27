@@ -189,7 +189,21 @@ final class HybridT3Platform: HybridT3PlatformSpec {
   }
 
   func writeDocumentFile(name: String, contents: String) throws -> any Promise<Void> {
-    return .async { try Data(contents.utf8).write(to: try Self.documentURL(name), options: .atomic) }
+    return .async {
+      let url = try Self.documentURL(name)
+      try Data(contents.utf8).write(to: url, options: .atomic)
+      // On every write, because an atomic write replaces the file and its flag.
+      Self.excludeFromBackup(url)
+    }
+  }
+
+  /// Pairing credentials do not move to another device, so a draft restored there would have no
+  /// environment to go to.
+  private static func excludeFromBackup(_ url: URL) {
+    var url = url
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try? url.setResourceValues(values)
   }
 
   private static func documentURL(_ name: String) throws -> URL {
@@ -211,8 +225,9 @@ final class HybridT3Platform: HybridT3PlatformSpec {
         !FileManager.default.fileExists(atPath: kept.path),
         FileManager.default.fileExists(atPath: url.path)
       else { return }
-      try FileManager.default.createDirectory(
-        at: kept.deletingLastPathComponent(), withIntermediateDirectories: true)
+      let folder = kept.deletingLastPathComponent()
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      Self.excludeFromBackup(folder)
       // A second name for the same file: an upload that was given the first one still opens it.
       try FileManager.default.linkItem(at: url, to: kept)
     }

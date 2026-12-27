@@ -26,7 +26,9 @@ Native modules in `Modules/`:
   under `Library/Caches`, on Android `cacheDir` (the RN app keeps them in SQLite), so a thread opened
   after a relaunch paints from its cached snapshot during the push. The OS can purge that directory,
   so what cannot be fetched again (unsent messages, drafts, preferences) goes in the documents
-  directory, on Android `filesDir`.
+  directory, on Android `filesDir`. Those files are excluded from backups, on Android from device
+  transfers too, because most of them depend on the pairing credentials, which do not move to
+  another device.
 - `T3Voice`: the composer's dictation, run by client-runtime's `VoiceInputController` like
   `apps/mobile`: an `AVAudioRecorder` (16 kHz mono AAC) and Apple's on-device `SpeechTranscriber`
   (iOS 26+), copied from `apps/mobile/modules/t3-voice-transcription`. There is no server
