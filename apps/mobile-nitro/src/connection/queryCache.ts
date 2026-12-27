@@ -86,11 +86,13 @@ export function createEnvironmentQueryStore(files: QueryStoreBackend) {
         // For what an earlier run or a build without limits left, which may never see a save.
         pruneSoon(environmentId);
       }
-      const raw = yield* Effect.promise(() =>
-        files
-          .readFile(queryCachePath(environmentId, key), QUERY_CACHE_LIMITS.ageMs)
-          .catch(() => undefined),
-      );
+      const raw = yield* Effect.promise(async () => {
+        try {
+          return await files.readFile(queryCachePath(environmentId, key), QUERY_CACHE_LIMITS.ageMs);
+        } catch {
+          return undefined;
+        }
+      });
       if (raw === undefined) return Option.none<string>();
       const decoded = decodeStoredQueryEntry(raw);
       return Option.isSome(decoded) && decoded.value.key === key

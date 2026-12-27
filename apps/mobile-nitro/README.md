@@ -49,7 +49,9 @@ Native modules in `Modules/`:
   `WebView` is a WKWebView for HTML renders, MCP apps and the legal pages. It has no API to run
   script on demand: `postToPage` delivers a JSON value as a `message` event, and only the top
   frame reaches the native bridge, so the MCP relay page (`features/thread/McpApp.tsx`) keeps
-  `apps/mobile`'s sandboxed-iframe and secret-envelope model unchanged. Android is a stub.
+  `apps/mobile`'s sandboxed-iframe and secret-envelope model unchanged. On Android it is an
+  `android.webkit.WebView`, whose bridge every frame can reach, so there only the envelope's secret
+  tells the relay page's messages from those of the MCP app inside it.
 - `T3Markdown`: the renderer from the enriched-markdown fork that `apps/mobile` uses, as a Nitro
   view. `scripts/vendor.sh` extracts the fork's iOS and C++ sources from
   `apps/mobile/deps/*.tgz` into the module's ignored `vendor/` (it is not a pnpm dependency
@@ -64,11 +66,13 @@ Native modules in `Modules/`:
   `flex: 1` rather than nesting it in a `List`; rows go through `setRowsJson`, not a prop. The
   PR "Files changed" screens and a thread's Review screen use it with `apps/mobile`'s row building
   (`src/features/review`), and its visible-range highlighting (`useNativeReviewDiffHighlighting`),
-  fed by `setOnVisibleRowRange`. Android is a stub.
+  fed by `setOnVisibleRowRange`. Android draws with that module's `android` sources, ported off
+  Expo and React Native.
 - `T3Highlights`: `apps/mobile`'s @pierre/highlights lexer as a C++ HybridObject. `lexer/` links
   `apps/mobile/modules/t3-highlights`' C sources instead of copying them, and builds them with its
-  podspec's flags (`-O2` in every configuration, gnu99, the `WASM_RT_*` defines). iOS only; on
-  Android code renders as plain text.
+  podspec's flags (`-O2` in every configuration, gnu99, the `WASM_RT_*` defines). iOS and
+  Android both run it. Its JNI bridge for Android's `T3Markdown` is not linked into the app, so code
+  blocks there use a regular-expression highlighter.
 - `T3Terminal`: `apps/mobile`'s libghostty-vt terminal (`modules/t3-terminal/ios` and `android`) as a HybridView.
   `Vendor` links that module's `ghostty-vt.xcframework` as a SwiftPM binary target, and `core/`
   holds the view, ported off Expo, in its own target without C++ interop. The xcframework has no
