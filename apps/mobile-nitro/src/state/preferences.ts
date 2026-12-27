@@ -4,6 +4,7 @@ import { Appearance } from "nitro-ui-renderer";
 
 import { applyLanguage } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
+import { whenLaunchSettled } from "../platform/startupTrace.ts";
 import { applyLoadedConnectionTraces, setConnectionTracesEnabled } from "./connectionTraces.ts";
 import {
   decodePreferences,
@@ -15,7 +16,7 @@ import { appAtomRegistry } from "./registry.ts";
 
 /**
  * The RN app keeps these in its own SQLite store, not in client-runtime, so the trial keeps them as
- * a file beside its environment caches. Clearing client storage leaves it alone.
+ * a documents file. Clearing client storage leaves it alone.
  */
 const PREFERENCES_FILE = "preferences.json";
 
@@ -45,6 +46,27 @@ function systemLocales(): ReadonlyArray<string> {
 let loaded = false;
 let writes: Promise<void> = Promise.resolve();
 
+/** Writes the current preferences after any earlier write. */
+function writePreferences(): Promise<void> {
+  writes = writes
+    .catch(() => undefined)
+    .then(() =>
+      t3Platform().writeDocumentFile(PREFERENCES_FILE, encodePreferences(readPreferences())),
+    );
+  return writes;
+}
+
+/** Moves the file once from the cache directory, where earlier builds kept it. */
+async function movePreferences(): Promise<void> {
+  await whenLaunchSettled();
+  try {
+    await writePreferences();
+    await t3Platform().removeCacheFiles(PREFERENCES_FILE);
+  } catch {
+    // The next launch still reads the old file, or the new one if only the removal failed.
+  }
+}
+
 /**
  * Reads the saved preferences and applies the theme, once, before the app module loads. The
  * file is small and read synchronously, so the first render already has the saved shelves,
@@ -55,7 +77,11 @@ export function loadPreferences(): void {
   loaded = true;
   let raw: string | undefined;
   try {
-    raw = t3Platform().readCacheFileSync(PREFERENCES_FILE);
+    raw = t3Platform().readDocumentFileSync(PREFERENCES_FILE);
+    if (raw === undefined) {
+      raw = t3Platform().readCacheFileSync(PREFERENCES_FILE);
+      if (raw !== undefined) void movePreferences();
+    }
   } catch {
     raw = undefined;
   }
@@ -73,15 +99,11 @@ export function readPreferences(): Preferences {
 
 /** Applies `patch` now and writes the file after any earlier save. */
 export function savePreferences(patch: Partial<Preferences>): Promise<void> {
-  const next = { ...readPreferences(), ...patch };
-  appAtomRegistry.set(preferencesAtom, next);
+  appAtomRegistry.set(preferencesAtom, { ...readPreferences(), ...patch });
   if (patch.theme !== undefined) Appearance.setColorScheme(patch.theme);
   if (patch.language !== undefined) void applyLanguage(patch.language, systemLocales());
   if (patch.connectionTracesEnabled !== undefined) {
     setConnectionTracesEnabled(patch.connectionTracesEnabled);
   }
-  writes = writes
-    .catch(() => undefined)
-    .then(() => t3Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(next)));
-  return writes;
+  return writePreferences();
 }

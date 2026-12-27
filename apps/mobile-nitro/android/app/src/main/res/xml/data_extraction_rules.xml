@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+. filesDir holds drafts, unsent chats and their attachments. They need the pairing
+     credentials, which never leave the device, and a large video could exceed the backup quota. -->
+<data-extraction-rules>
+  <cloud-backup>
+    <exclude domain="file" path="." />
+  </cloud-backup>
+  <device-transfer>
+    <exclude domain="file" path="." />
+  </device-transfer>
+</data-extraction-rules>

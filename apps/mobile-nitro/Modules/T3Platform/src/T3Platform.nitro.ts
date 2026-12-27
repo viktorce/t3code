@@ -92,9 +92,9 @@ export declare class T3Platform extends HybridObject {
 
   /**
    * The text of the cache file at `path` (relative to the app's cache directory), decompressed if
-   * needed, or `undefined`. Off the main thread.
+   * needed, or `undefined`, also when it was last written over `maxAgeMs` ago. Off the main thread.
    */
-  readCacheFile(path: string): Promise<string | undefined>;
+  readCacheFile(path: string, maxAgeMs?: number): Promise<string | undefined>;
 
   /**
    * The cache file at `path`, read on the calling thread. Only for a small file the launch
@@ -117,11 +117,21 @@ export declare class T3Platform extends HybridObject {
    */
   readDocumentFile(name: string): Promise<string | undefined>;
 
+  /** The same, read on the calling thread, or `undefined` when that fails. See {@linkcode readCacheFileSync}. */
+  readDocumentFileSync(name: string): string | undefined;
+
   /** Writes the documents file `name` atomically. Off the main thread. */
   writeDocumentFile(name: string, contents: string): Promise<void>;
 
   /** The bytes of the cache file at `path`. Off the main thread. */
   readCacheFileBytes(path: string): Promise<ArrayBuffer>;
+
+  /**
+   * Puts the `composer-attachments/` file at `path` in the documents directory, so the OS cannot
+   * purge it. The cache file functions still find it at `path`, and an upload of it that is
+   * already running goes on. Absent files are fine.
+   */
+  keepCacheFile(path: string): Promise<void>;
 
   /** Copy a cached file for preview and return its file URL. Remove the copy on dismissal. */
   copyCacheFile(path: string, destination: string): Promise<string>;
@@ -149,6 +159,17 @@ export declare class T3Platform extends HybridObject {
 
   /** Removes the cache file or directory at `path`; absent paths are fine. Off the main thread. */
   removeCacheFiles(path: string): Promise<void>;
+
+  /**
+   * Deletes the files directly in the cache directory `path` that were last written over `maxAgeMs`
+   * ago, then the oldest until `maxFiles` files of `maxBytes` in total are left.
+   */
+  pruneCacheFiles(
+    path: string,
+    maxFiles: number,
+    maxBytes: number,
+    maxAgeMs: number,
+  ): Promise<void>;
 
   /** The app's state: `active`, `inactive` or `background`. */
   getAppState(): string;

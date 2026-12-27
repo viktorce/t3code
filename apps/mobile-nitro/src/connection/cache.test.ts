@@ -1,6 +1,7 @@
-import { describe, expect, it } from "@effect/vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 
 import { createImageStore } from "./imageStore.ts";
@@ -10,64 +11,118 @@ describe("createEnvironmentQueryStore", () => {
   const envA = EnvironmentId.make("env-a");
   const envB = EnvironmentId.make("env-b");
 
-  it.effect("serves memory hits immediately and survives cold reloads from disk", () =>
-    Effect.gen(function* () {
-      const files = new Map<string, string>();
-      let reads = 0;
-      const backend = {
-        readFile: async (path: string) => {
-          reads += 1;
-          return files.get(path);
-        },
-        writeFile: async (path: string, contents: string) => {
-          files.set(path, contents);
-        },
-      };
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
-      const first = createEnvironmentQueryStore(backend);
-      yield* first.store.save(envA, '["pull-requests","list"]', '{"entries":[1]}');
-      const memoryHit = yield* first.store.load(envA, '["pull-requests","list"]');
-      expect(memoryHit).toEqual(Option.some('{"entries":[1]}'));
-      expect(reads).toBe(0);
+  function setup() {
+    const files = new Map<string, string>();
+    const ages = new Map<string, number>();
+    const backend = {
+      readFile: async (path: string, maxAgeMs: number) =>
+        (ages.get(path) ?? 0) > maxAgeMs ? undefined : files.get(path),
+      writeFile: async (path: string, contents: string) => {
+        files.set(path, contents);
+      },
+      removeFiles: async (path: string) => {
+        files.delete(path);
+      },
+      pruneFiles: async () => {},
+    };
+    return { files, ages, backend };
+  }
 
-      // Simulate a cold restart with a fresh in-memory cache over the same disk files.
-      const reopened = createEnvironmentQueryStore(backend);
-      const diskHit = yield* reopened.store.load(envA, '["pull-requests","list"]');
-      expect(diskHit).toEqual(Option.some('{"entries":[1]}'));
-      expect(reads).toBe(1);
-    }),
+  it.effect(
+    "reads answers after a restart, but none that is expired, corrupt, mismatched or too large",
+    () =>
+      Effect.gen(function* () {
+        const { files, ages, backend } = setup();
+        const list = '["pull-requests","list"]';
+        const first = createEnvironmentQueryStore(backend);
+        yield* first.store.save(envA, list, '{"entries":[1]}');
+        yield* first.store.save(envA, "grew", "{}");
+        yield* first.store.save(envA, "grew", "é".repeat(2 * 1024 * 1024 + 1));
+
+        const { store } = createEnvironmentQueryStore(backend);
+        expect(yield* store.load(envA, list)).toEqual(Option.some('{"entries":[1]}'));
+        expect(yield* store.load(envA, "grew")).toEqual(Option.none());
+
+        const path = `${encodeURIComponent(envA)}/queries/${hashQueryKey("key")}.json`;
+        files.set(path, "{bad json");
+        expect(yield* store.load(envA, "key")).toEqual(Option.none());
+        // Protects against hash collisions.
+        files.set(path, JSON.stringify({ key: "different-key", payload: "wrong" }));
+        expect(yield* store.load(envA, "key")).toEqual(Option.none());
+
+        ages.set(`env-a/queries/${hashQueryKey(list)}.json`, 31 * 24 * 60 * 60_000);
+        expect(yield* store.load(envA, list)).toEqual(Option.none());
+      }),
   );
 
-  it.effect("clears only the target environment and ignores corrupt or mismatched files", () =>
+  it.effect(
+    "prunes once after a burst of saves, without holding up a load, and not after a clear",
+    () =>
+      Effect.gen(function* () {
+        const { backend } = setup();
+        const pruning = Promise.withResolvers<void>();
+        const pruned = Promise.withResolvers<void>();
+        const prunes: Array<string> = [];
+        const { store, clearEnvironment } = createEnvironmentQueryStore({
+          ...backend,
+          pruneFiles: (folder) => {
+            prunes.push(folder);
+            pruning.resolve();
+            return pruned.promise;
+          },
+        });
+        for (let index = 0; index < 50; index++) yield* store.save(envA, `answer-${index}`, "{}");
+        expect(prunes).toEqual([]);
+        vi.runAllTimers();
+        yield* Effect.promise(() => pruning.promise);
+        expect(yield* store.load(envA, "answer-0")).toEqual(Option.some("{}"));
+
+        pruned.resolve();
+        yield* store.save(envA, "later", "{}");
+        yield* Effect.promise(() => clearEnvironment(envA));
+        expect(vi.getTimerCount()).toBe(0);
+        expect(prunes).toEqual(["env-a/queries"]);
+      }),
+  );
+
+  it.effect("clears after a running write, and drops saves from before the clear", () =>
     Effect.gen(function* () {
-      const files = new Map<string, string>();
-      const queryStore = createEnvironmentQueryStore({
-        readFile: async (path) => files.get(path),
+      const { files, backend } = setup();
+      const writing = Promise.withResolvers<void>();
+      const written = Promise.withResolvers<void>();
+      const idle = Promise.withResolvers<void>();
+      let scrolling = false;
+      const { store, clearEnvironment } = createEnvironmentQueryStore({
+        ...backend,
         writeFile: async (path, contents) => {
-          files.set(path, contents);
+          writing.resolve();
+          await written.promise;
+          await backend.writeFile(path, contents);
         },
+        waitUntilIdle: Effect.suspend(() =>
+          scrolling ? Effect.promise(() => idle.promise) : Effect.void,
+        ),
       });
+      const save = (environmentId: EnvironmentId, key: string) =>
+        store.save(environmentId, key, "{}").pipe(Effect.forkChild({ startImmediately: true }));
+      const running = yield* save(envA, "running");
+      yield* Effect.promise(() => writing.promise);
+      scrolling = true;
+      const waiting = [yield* save(envA, "waiting"), yield* save(envB, "waiting")];
 
-      yield* queryStore.store.save(envA, "key-1", "payload-a");
-      yield* queryStore.store.save(envB, "key-1", "payload-b");
-
-      queryStore.clearEnvironment(envA);
-      files.clear();
-
-      expect(yield* queryStore.store.load(envA, "key-1")).toEqual(Option.none());
-      expect(yield* queryStore.store.load(envB, "key-1")).toEqual(Option.some("payload-b"));
-
-      // Corrupt disk payload returns None safely.
-      const key = "corrupt-key";
-      files.set(`${encodeURIComponent(envA)}/queries/${hashQueryKey(key)}.json`, "{bad json");
-      expect(yield* queryStore.store.load(envA, key)).toEqual(Option.none());
-
-      // Mismatched envelope key returns None safely (protects against hash collisions).
-      files.set(
-        `${encodeURIComponent(envA)}/queries/${hashQueryKey(key)}.json`,
-        JSON.stringify({ key: "different-key", payload: "wrong" }),
-      );
-      expect(yield* queryStore.store.load(envA, key)).toEqual(Option.none());
+      const cleared = clearEnvironment(envA).then(() => files.clear());
+      written.resolve();
+      yield* Effect.promise(() => cleared);
+      idle.resolve();
+      yield* Fiber.joinAll([running, ...waiting]);
+      expect([...files.keys()]).toEqual([`env-b/queries/${hashQueryKey("waiting")}.json`]);
     }),
   );
 });

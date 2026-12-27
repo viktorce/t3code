@@ -277,8 +277,11 @@ const paths = {
 };
 
 const sharedQueryStore = createEnvironmentQueryStore({
-  readFile: (path) => t3Platform().readCacheFile(path),
+  readFile: (path, maxAgeMs) => t3Platform().readCacheFile(path, maxAgeMs),
   writeFile: (path, contents) => t3Platform().writeCacheFile(path, contents),
+  removeFiles: (path) => t3Platform().removeCacheFiles(path),
+  pruneFiles: (folder, maxFiles, maxBytes, maxAgeMs) =>
+    t3Platform().pruneCacheFiles(folder, maxFiles, maxBytes, maxAgeMs),
   waitUntilIdle: waitUntilScrollIdle,
 });
 
@@ -484,7 +487,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
     clearVcsRefs: Effect.fn("NitroCache.clearVcsRefs")(() => Effect.void),
     clear: Effect.fn("NitroCache.clear")(function* (environmentId) {
       threadWriteOrder.clearEnvironment(environmentId);
-      sharedQueryStore.clearEnvironment(environmentId);
+      yield* Effect.promise(() => sharedQueryStore.clearEnvironment(environmentId));
       serverConfigReuse.forget(environmentId);
       yield* Effect.promise(() => imageStore.clearEnvironment(environmentId));
       yield* remove(paths.environment(environmentId), "clear-environment");

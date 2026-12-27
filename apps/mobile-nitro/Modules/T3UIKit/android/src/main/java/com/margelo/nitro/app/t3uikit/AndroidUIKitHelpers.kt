@@ -468,9 +468,15 @@ internal object CacheFilePreviewer {
   fun show(activity: FragmentActivity, paths: Array<String>, names: Array<String>, startIndex: Int) {
     if (paths.isEmpty()) return
     val base = File(activity.cacheDir, "t3code")
-    val files = paths.map { rel -> File(base, rel.trimStart('/')) }
-    var currentIndex = startIndex.coerceIn(0, files.lastIndex)
-    val initialFile = files[currentIndex]
+    // Looked up at each use: T3Platform's keepCacheFile can move an attachment of a saved draft to
+    // filesDir at any time, also between the two checks.
+    fun fileAt(index: Int): File {
+      val kept = File(activity.filesDir, paths[index])
+      val cached = File(base, paths[index].trimStart('/'))
+      return if (!kept.isFile && cached.isFile) cached else kept
+    }
+    var currentIndex = startIndex.coerceIn(0, paths.lastIndex)
+    val initialFile = fileAt(currentIndex)
     val initialExt = initialFile.extension.lowercase(Locale.ROOT)
     val playable = setOf("mp4", "mov", "webm", "mkv", "wav")
     val isMedia = initialExt in playable || initialExt in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
@@ -517,7 +523,7 @@ internal object CacheFilePreviewer {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER
       setPadding(dp(12), dp(8), dp(12), dp(24))
-      visibility = if (files.size > 1) View.VISIBLE else View.GONE
+      visibility = if (paths.size > 1) View.VISIBLE else View.GONE
     }
     val prevBtn = MaterialButton(activity).apply { text = "Previous" }
     val counterView = TextView(activity).apply {
@@ -532,13 +538,13 @@ internal object CacheFilePreviewer {
 
     fun renderCurrent() {
       stage.removeAllViews()
-      val file = files[currentIndex]
+      val file = fileAt(currentIndex)
       val label = names.getOrNull(currentIndex)?.ifEmpty { file.name } ?: file.name
       titleView.text = label
-      counterView.text = "${currentIndex + 1} / ${files.size}"
+      counterView.text = "${currentIndex + 1} / ${paths.size}"
       prevBtn.isEnabled = currentIndex > 0
-      nextBtn.isEnabled = currentIndex < files.lastIndex
-      shareBtn.setOnClickListener { shareExistingFile(activity, file) }
+      nextBtn.isEnabled = currentIndex < paths.lastIndex
+      shareBtn.setOnClickListener { shareExistingFile(activity, fileAt(currentIndex)) }
 
       val ext = file.extension.lowercase(Locale.ROOT)
       if (ext in playable) {
@@ -584,7 +590,7 @@ internal object CacheFilePreviewer {
       }
     }
     nextBtn.setOnClickListener {
-      if (currentIndex < files.lastIndex) {
+      if (currentIndex < paths.lastIndex) {
         currentIndex++
         renderCurrent()
       }

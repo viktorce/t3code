@@ -12,19 +12,23 @@ comments; usage (cost, tokens and limits); agent notifications through T3 Connec
 (`t3nitro-dev://` for Debug) to the RN app's paths that have a screen here; and the RN app's Settings
 list, minus pages that need native work (keyboard, language). Layout follows `apps/mobile`, and the
 colors come from its generated theme. App preferences (theme, follow-up, project grouping) live in `preferences.json` in the
-cache directory, since the RN app keeps them outside client-runtime too.
+documents directory, since the RN app keeps them outside client-runtime too.
 
 Native modules in `Modules/`:
 
-- `T3Platform`: random bytes, digests, P-256 DPoP keys, Keychain storage, cache files, and the app
-  delegate's opened URLs, APNs token and notification taps (`ios/T3AppEvents.swift`, held until
-  JavaScript listens so a cold-start link or tap still lands). The relay uses the bundle id this app
+- `T3Platform`: random bytes, digests, P-256 DPoP keys, Keychain storage, cache and documents files,
+  and the app delegate's opened URLs, APNs token and notification taps (`ios/T3AppEvents.swift`, held
+  until JavaScript listens so a cold-start link or tap still lands). The relay uses the bundle id this app
   registers as the APNs topic, so pushes need the Push Notifications capability on the
   `com.t3tools.nitrotrial` App IDs and a relay APNs key from the same team. Universal links are not
   set up, since they need the `app.t3.codes` association file.
   `src/connection/cache.ts` keeps client-runtime's shell, thread and server-config records as files
-  under `Library/Caches` (the RN app keeps them in SQLite), so a thread opened after a relaunch
-  paints from its cached snapshot during the push. Android stubs the files as empty.
+  under `Library/Caches`, on Android `cacheDir` (the RN app keeps them in SQLite), so a thread opened
+  after a relaunch paints from its cached snapshot during the push. The OS can purge that directory,
+  so what cannot be fetched again (unsent messages, drafts, preferences) goes in the documents
+  directory, on Android `filesDir`. Those files are excluded from backups, on Android from device
+  transfers too, because most of them depend on the pairing credentials, which do not move to
+  another device.
 - `T3Voice`: the composer's dictation, run by client-runtime's `VoiceInputController` like
   `apps/mobile`: an `AVAudioRecorder` (16 kHz mono AAC) and Apple's on-device `SpeechTranscriber`
   (iOS 26+), copied from `apps/mobile/modules/t3-voice-transcription`. There is no server
@@ -47,7 +51,9 @@ Native modules in `Modules/`:
   `WebView` is a WKWebView for HTML renders, MCP apps and the legal pages. It has no API to run
   script on demand: `postToPage` delivers a JSON value as a `message` event, and only the top
   frame reaches the native bridge, so the MCP relay page (`features/thread/McpApp.tsx`) keeps
-  `apps/mobile`'s sandboxed-iframe and secret-envelope model unchanged. Android is a stub.
+  `apps/mobile`'s sandboxed-iframe and secret-envelope model unchanged. On Android it is an
+  `android.webkit.WebView`, whose bridge every frame can reach, so there only the envelope's secret
+  tells the relay page's messages from those of the MCP app inside it.
 - `T3Markdown`: the renderer from the enriched-markdown fork that `apps/mobile` uses, as a Nitro
   view. `scripts/vendor.sh` extracts the fork's iOS and C++ sources from
   `apps/mobile/deps/*.tgz` into the module's ignored `vendor/` (it is not a pnpm dependency
@@ -62,11 +68,13 @@ Native modules in `Modules/`:
   `flex: 1` rather than nesting it in a `List`; rows go through `setRowsJson`, not a prop. The
   PR "Files changed" screens and a thread's Review screen use it with `apps/mobile`'s row building
   (`src/features/review`), and its visible-range highlighting (`useNativeReviewDiffHighlighting`),
-  fed by `setOnVisibleRowRange`. Android is a stub.
+  fed by `setOnVisibleRowRange`. Android draws with that module's `android` sources, ported off
+  Expo and React Native.
 - `T3Highlights`: `apps/mobile`'s @pierre/highlights lexer as a C++ HybridObject. `lexer/` links
   `apps/mobile/modules/t3-highlights`' C sources instead of copying them, and builds them with its
-  podspec's flags (`-O2` in every configuration, gnu99, the `WASM_RT_*` defines). iOS only; on
-  Android code renders as plain text.
+  podspec's flags (`-O2` in every configuration, gnu99, the `WASM_RT_*` defines). iOS and
+  Android both run it. Its JNI bridge for Android's `T3Markdown` is not linked into the app, so code
+  blocks there use a regular-expression highlighter.
 - `T3Terminal`: `apps/mobile`'s libghostty-vt terminal (`modules/t3-terminal/ios` and `android`) as a HybridView.
   `Vendor` links that module's `ghostty-vt.xcframework` as a SwiftPM binary target, and `core/`
   holds the view, ported off Expo, in its own target without C++ interop. The xcframework has no
@@ -126,7 +134,8 @@ Release builds compile part of the JavaScript into the binary, so they are not s
     CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO build
   ```
 
-- Android: the modules have Kotlin implementations, but secure storage and Clerk are stubs.
+- Android: the modules have Kotlin implementations. Secure storage encrypts its values with an Android
+  Keystore key (AES-GCM), and `T3Clerk` runs clerk-android with its Compose `AuthView`.
 
 ## Running against a dev server on another machine
 

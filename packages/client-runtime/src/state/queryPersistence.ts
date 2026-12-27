@@ -18,6 +18,25 @@ export class EnvironmentQueryStore extends Context.Reference<{
   defaultValue: () => null,
 }) {}
 
+/**
+ * What one environment's saved answers may take on a device. The oldest go first. Each client's
+ * store applies these its own way (SQL, IndexedDB, files).
+ */
+export const QUERY_CACHE_LIMITS = {
+  answerBytes: 4 * 1024 * 1024,
+  totalBytes: 32 * 1024 * 1024,
+  answers: 256,
+  ageMs: 30 * 24 * 60 * 60_000,
+} as const;
+
+/** Whether an answer is small enough to save. Its bytes are only counted when its length can't tell. */
+export function fitsQueryCache(payload: string): boolean {
+  const { answerBytes } = QUERY_CACHE_LIMITS;
+  // UTF-8 takes one to three bytes for each UTF-16 unit.
+  if (payload.length * 3 <= answerBytes) return true;
+  return payload.length <= answerBytes && new TextEncoder().encode(payload).length <= answerBytes;
+}
+
 export interface QueryPersistence<A> {
   readonly load: (environmentId: EnvironmentId, key: string) => Effect.Effect<Option.Option<A>>;
   readonly save: (environmentId: EnvironmentId, key: string, value: A) => Effect.Effect<void>;

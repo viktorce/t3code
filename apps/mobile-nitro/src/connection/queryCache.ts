@@ -1,9 +1,11 @@
+import {
+  fitsQueryCache,
+  QUERY_CACHE_LIMITS,
+} from "@t3tools/client-runtime/state/query-persistence";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-
-const MAX_MEMORY_QUERY_ENTRIES = 400;
 
 /** Two independent 32-bit hashes so long JSON query keys map to short, safe filenames. */
 export function hashQueryKey(key: string): string {
@@ -17,8 +19,9 @@ export function hashQueryKey(key: string): string {
   return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
 }
 
-export const queryCachePath = (environmentId: EnvironmentId, key: string) =>
-  `${encodeURIComponent(environmentId)}/queries/${hashQueryKey(key)}.json`;
+const folderPath = (environmentId: EnvironmentId) => `${encodeURIComponent(environmentId)}/queries`;
+const queryCachePath = (environmentId: EnvironmentId, key: string) =>
+  `${folderPath(environmentId)}/${hashQueryKey(key)}.json`;
 
 const StoredQueryEntry = Schema.Struct({
   key: Schema.String,
@@ -27,83 +30,102 @@ const StoredQueryEntry = Schema.Struct({
 const decodeStoredQueryEntry = Schema.decodeUnknownOption(Schema.fromJsonString(StoredQueryEntry));
 const encodeStoredQueryEntry = Schema.encodeSync(Schema.fromJsonString(StoredQueryEntry));
 
+/** How long a prune waits for the other writes of a burst, such as a list's many small answers. */
+const PRUNE_DELAY_MS = 2_000;
+
 export interface QueryStoreBackend {
-  readonly readFile: (path: string) => Promise<string | undefined>;
+  /** The file's text, or `undefined` when it is absent or was last written over `maxAgeMs` ago. */
+  readonly readFile: (path: string, maxAgeMs: number) => Promise<string | undefined>;
   readonly writeFile: (path: string, contents: string) => Promise<void>;
+  readonly removeFiles: (path: string) => Promise<void>;
+  /** Deletes the folder's files past the limits, the oldest by modification date first. */
+  readonly pruneFiles: (
+    folder: string,
+    maxFiles: number,
+    maxBytes: number,
+    maxAgeMs: number,
+  ) => Promise<void>;
   readonly waitUntilIdle?: Effect.Effect<void>;
-  readonly maxEntries?: number;
 }
 
 /**
- * Memory + disk backing for client-runtime's `EnvironmentQueryStore` (PR lists, details, diffs,
- * stats, activity). Memory hits serve tab switches and back-navigation immediately while disk
- * files survive cold restarts.
+ * Files behind client-runtime's `EnvironmentQueryStore` (PR lists, details, diffs, stats,
+ * activity), so a screen paints before its query answers. The query atoms keep recent answers in
+ * memory and only read here without one, so this keeps none. A file's modification date is the
+ * answer's age, which leaves no index to keep in step with files the OS may purge.
  */
-export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
-  const maxEntries = backend.maxEntries ?? MAX_MEMORY_QUERY_ENTRIES;
-  const memory = new Map<string, string>();
-  const generations = new Map<EnvironmentId, number>();
+export function createEnvironmentQueryStore(files: QueryStoreBackend) {
+  const clears = new Map<EnvironmentId, number>();
+  const loaded = new Set<EnvironmentId>();
+  const pruneTimers = new Map<EnvironmentId, ReturnType<typeof setTimeout>>();
+  // An interrupted save's file write keeps running, so writes queue here rather than on the fiber.
+  let queue = Promise.resolve();
+  const enqueue = (write: () => Promise<void>) =>
+    (queue = queue.then(write).catch(() => undefined));
 
-  const cacheKey = (environmentId: EnvironmentId, key: string) => `${environmentId}\0${key}`;
-  const remember = (fullKey: string, payload: string) => {
-    memory.delete(fullKey);
-    memory.set(fullKey, payload);
-    if (memory.size > maxEntries) {
-      const oldest = memory.keys().next().value;
-      if (oldest !== undefined) memory.delete(oldest);
-    }
-  };
-
-  const clearEnvironment = (environmentId: EnvironmentId) => {
-    generations.set(environmentId, (generations.get(environmentId) ?? 0) + 1);
-    const prefix = `${environmentId}\0`;
-    for (const key of memory.keys()) {
-      if (key.startsWith(prefix)) memory.delete(key);
-    }
+  const pruneSoon = (environmentId: EnvironmentId) => {
+    if (pruneTimers.has(environmentId)) return;
+    const timer = setTimeout(() => {
+      pruneTimers.delete(environmentId);
+      void enqueue(() =>
+        files.pruneFiles(
+          folderPath(environmentId),
+          QUERY_CACHE_LIMITS.answers,
+          QUERY_CACHE_LIMITS.totalBytes,
+          QUERY_CACHE_LIMITS.ageMs,
+        ),
+      );
+    }, PRUNE_DELAY_MS);
+    pruneTimers.set(environmentId, timer);
   };
 
   const store = {
     load: Effect.fn("NitroQueryCache.load")(function* (environmentId: EnvironmentId, key: string) {
-      const fullKey = cacheKey(environmentId, key);
-      const cached = memory.get(fullKey);
-      if (cached !== undefined) {
-        remember(fullKey, cached);
-        return Option.some(cached);
+      if (!loaded.has(environmentId)) {
+        loaded.add(environmentId);
+        // For what an earlier run or a build without limits left, which may never see a save.
+        pruneSoon(environmentId);
       }
-      const generation = generations.get(environmentId) ?? 0;
-      const raw = yield* Effect.tryPromise({
-        try: () => backend.readFile(queryCachePath(environmentId, key)),
-        catch: () => undefined,
-      }).pipe(Effect.orElseSucceed(() => undefined));
+      const raw = yield* Effect.promise(async () => {
+        try {
+          return await files.readFile(queryCachePath(environmentId, key), QUERY_CACHE_LIMITS.ageMs);
+        } catch {
+          return undefined;
+        }
+      });
       if (raw === undefined) return Option.none<string>();
       const decoded = decodeStoredQueryEntry(raw);
-      if (Option.isNone(decoded) || decoded.value.key !== key) return Option.none<string>();
-      if ((generations.get(environmentId) ?? 0) === generation) {
-        remember(fullKey, decoded.value.payload);
-      }
-      return Option.some(decoded.value.payload);
+      return Option.isSome(decoded) && decoded.value.key === key
+        ? Option.some(decoded.value.payload)
+        : Option.none<string>();
     }),
     save: Effect.fn("NitroQueryCache.save")(function* (
       environmentId: EnvironmentId,
       key: string,
       payload: string,
     ) {
-      const fullKey = cacheKey(environmentId, key);
-      const generation = generations.get(environmentId) ?? 0;
-      remember(fullKey, payload);
-      if (backend.waitUntilIdle !== undefined) yield* backend.waitUntilIdle;
-      if ((generations.get(environmentId) ?? 0) !== generation || memory.get(fullKey) !== payload) {
-        return;
-      }
-      yield* Effect.tryPromise({
-        try: () =>
-          backend.writeFile(
-            queryCachePath(environmentId, key),
-            encodeStoredQueryEntry({ key, payload }),
-          ),
-        catch: () => undefined,
-      }).pipe(Effect.ignore);
+      const clear = clears.get(environmentId);
+      if (files.waitUntilIdle !== undefined) yield* files.waitUntilIdle;
+      yield* Effect.promise(() =>
+        enqueue(async () => {
+          if (clears.get(environmentId) !== clear) return;
+          const path = queryCachePath(environmentId, key);
+          // An answer too large to keep must not leave its older copy to paint on the next start.
+          if (!fitsQueryCache(payload)) return files.removeFiles(path);
+          // Before the write, so that a clear while it runs cancels this too.
+          pruneSoon(environmentId);
+          await files.writeFile(path, encodeStoredQueryEntry({ key, payload }));
+        }),
+      );
     }),
+  };
+
+  /** Resolves once every write before it is done, so that the files can be deleted. */
+  const clearEnvironment = (environmentId: EnvironmentId): Promise<void> => {
+    clears.set(environmentId, (clears.get(environmentId) ?? 0) + 1);
+    clearTimeout(pruneTimers.get(environmentId));
+    pruneTimers.delete(environmentId);
+    return enqueue(() => Promise.resolve());
   };
 
   return { store, clearEnvironment };
