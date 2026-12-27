@@ -128,7 +128,8 @@ Release builds compile part of the JavaScript into the binary, so they are not s
     CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO build
   ```
 
-- Android: the modules have Kotlin implementations, but secure storage and Clerk are stubs.
+- Android: the modules have Kotlin implementations. Secure storage encrypts its values with an Android
+  Keystore key (AES-GCM), and `T3Clerk` runs clerk-android with its Compose `AuthView`.
 
 ## Running against a dev server on another machine
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -11,10 +11,19 @@ describe("createEnvironmentQueryStore", () => {
   const envA = EnvironmentId.make("env-a");
   const envB = EnvironmentId.make("env-b");
 
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   function setup() {
     const files = new Map<string, string>();
+    const ages = new Map<string, number>();
     const backend = {
-      readFile: async (path: string) => files.get(path),
+      readFile: async (path: string, maxAgeMs: number) =>
+        (ages.get(path) ?? 0) > maxAgeMs ? undefined : files.get(path),
       writeFile: async (path: string, contents: string) => {
         files.set(path, contents);
       },
@@ -23,14 +32,14 @@ describe("createEnvironmentQueryStore", () => {
       },
       pruneFiles: async () => {},
     };
-    return { files, backend };
+    return { files, ages, backend };
   }
 
   it.effect(
-    "reads answers after a restart, but none that is corrupt, mismatched or too large",
+    "reads answers after a restart, but none that is expired, corrupt, mismatched or too large",
     () =>
       Effect.gen(function* () {
-        const { files, backend } = setup();
+        const { files, ages, backend } = setup();
         const list = '["pull-requests","list"]';
         const first = createEnvironmentQueryStore(backend);
         yield* first.store.save(envA, list, '{"entries":[1]}');
@@ -47,19 +56,40 @@ describe("createEnvironmentQueryStore", () => {
         // Protects against hash collisions.
         files.set(path, JSON.stringify({ key: "different-key", payload: "wrong" }));
         expect(yield* store.load(envA, "key")).toEqual(Option.none());
+
+        ages.set(`env-a/queries/${hashQueryKey(list)}.json`, 31 * 24 * 60 * 60_000);
+        expect(yield* store.load(envA, list)).toEqual(Option.none());
       }),
   );
 
-  it.effect("shows no expired answer: the first load waits until the limits are applied", () =>
-    Effect.gen(function* () {
-      const { files, backend } = setup();
-      yield* createEnvironmentQueryStore(backend).store.save(envA, "old", "{}");
-      const { store } = createEnvironmentQueryStore({
-        ...backend,
-        pruneFiles: async () => files.clear(),
-      });
-      expect(yield* store.load(envA, "old")).toEqual(Option.none());
-    }),
+  it.effect(
+    "prunes once after a burst of saves, without holding up a load, and not after a clear",
+    () =>
+      Effect.gen(function* () {
+        const { backend } = setup();
+        const pruning = Promise.withResolvers<void>();
+        const pruned = Promise.withResolvers<void>();
+        const prunes: Array<string> = [];
+        const { store, clearEnvironment } = createEnvironmentQueryStore({
+          ...backend,
+          pruneFiles: (folder) => {
+            prunes.push(folder);
+            pruning.resolve();
+            return pruned.promise;
+          },
+        });
+        for (let index = 0; index < 50; index++) yield* store.save(envA, `answer-${index}`, "{}");
+        expect(prunes).toEqual([]);
+        vi.runAllTimers();
+        yield* Effect.promise(() => pruning.promise);
+        expect(yield* store.load(envA, "answer-0")).toEqual(Option.some("{}"));
+
+        pruned.resolve();
+        yield* store.save(envA, "later", "{}");
+        yield* Effect.promise(() => clearEnvironment(envA));
+        expect(vi.getTimerCount()).toBe(0);
+        expect(prunes).toEqual(["env-a/queries"]);
+      }),
   );
 
   it.effect("clears after a running write, and drops saves from before the clear", () =>

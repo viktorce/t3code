@@ -129,10 +129,16 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     return try ArrayBuffer.copy(data: signature.rawRepresentation)
   }
 
-  func readCacheFile(path: String) throws -> any Promise<String?> {
+  func readCacheFile(path: String, maxAgeMs: Double?) throws -> any Promise<String?> {
     return .async {
       let url = try Self.cacheURL(path)
       guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+      if let maxAgeMs {
+        let values = try url.resourceValues(forKeys: [.contentModificationDateKey])
+        guard let date = values.contentModificationDate,
+          date >= Date(timeIntervalSinceNow: -maxAgeMs / 1000)
+        else { return nil }
+      }
       let data = try Data(contentsOf: url)
       // LZFSE data starts with "bvx". A damaged compressed copy counts as missing; damaged plain
       // text is an error, because it can hold drafts.
@@ -221,6 +227,8 @@ final class HybridT3Platform: HybridT3PlatformSpec {
   func copyCacheFile(path: String, destination: String) throws -> any Promise<String> {
     return .async {
       let copy = try Self.cacheURL(destination)
+      try FileManager.default.createDirectory(
+        at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
       try FileManager.default.copyItem(at: Self.cacheURL(path), to: copy)
       return copy.absoluteString
     }
@@ -278,7 +286,8 @@ final class HybridT3Platform: HybridT3PlatformSpec {
 
   func removeCacheFiles(path: String) throws -> any Promise<Void> {
     return .async {
-      for url in try [Self.keptURL(path), Self.purgeableURL(path)].compactMap({ $0 })
+      // The kept name last, so that a keepCacheFile running meanwhile leaves no file behind.
+      for url in try [Self.purgeableURL(path), Self.keptURL(path)].compactMap({ $0 })
       where FileManager.default.fileExists(atPath: url.path) {
         try FileManager.default.removeItem(at: url)
       }
@@ -289,7 +298,7 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     path: String, maxFiles: Double, maxBytes: Double, maxAgeMs: Double
   ) throws -> any Promise<Void> {
     return .async {
-      let folder = try Self.cacheURL(path)
+      let folder = try Self.purgeableURL(path)
       guard FileManager.default.fileExists(atPath: folder.path) else { return }
       let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
       let files = try FileManager.default
@@ -562,7 +571,7 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     }
   }
 
-  /// Caches/t3code/<path>. The system may purge it, which only costs a refetch.
+  /// The kept copy of the file at `path`, or else its place in the cache directory.
   private static func cacheURL(_ path: String) throws -> URL {
     if let kept = try keptURL(path), FileManager.default.fileExists(atPath: kept.path) {
       return kept
@@ -570,6 +579,7 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     return try purgeableURL(path)
   }
 
+  /// Caches/t3code/<path>, which the system may purge.
   private static func purgeableURL(_ path: String) throws -> URL {
     let components = path.split(separator: "/")
     guard !components.isEmpty, !components.contains(where: { $0 == ".." || $0 == "." }) else {
@@ -584,7 +594,8 @@ final class HybridT3Platform: HybridT3PlatformSpec {
   /// Where `keepCacheFile` puts an attachment. T3UIKit's CacheFilePreview looks there too.
   private static func keptURL(_ path: String) throws -> URL? {
     let components = path.split(separator: "/")
-    guard components.count == 2, components[0] == "composer-attachments", components[1] != ".."
+    guard components.count == 2, components[0] == "composer-attachments",
+      components[1] != ".", components[1] != ".."
     else { return nil }
     return try components.reduce(documentsRoot()) { $0.appendingPathComponent(String($1)) }
   }

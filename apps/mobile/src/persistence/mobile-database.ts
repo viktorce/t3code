@@ -250,9 +250,21 @@ const makeLazy = Effect.gen(function* () {
       saveCache: Effect.fn("MobileDatabase.saveCache")(
         (environmentId, kind, cacheKey, schemaVersion, payload) =>
           withDatabase("save-cache", async (database) => {
-            // Huge diffs would evict everything else.
-            if (kind === "pull-request" && typeof payload === "string" && !fitsQueryCache(payload))
+            // Huge diffs would evict everything else. The older copy must not paint on the next start.
+            if (
+              kind === "pull-request" &&
+              typeof payload === "string" &&
+              !fitsQueryCache(payload)
+            ) {
+              await database.runAsync(
+                `DELETE FROM client_cache
+                   WHERE environment_id = ? AND kind = ? AND cache_key = ?`,
+                environmentId,
+                kind,
+                cacheKey,
+              );
               return;
+            }
             const save = async (transaction: SQLiteDatabase) => {
               await transaction.runAsync(
                 `INSERT INTO client_cache

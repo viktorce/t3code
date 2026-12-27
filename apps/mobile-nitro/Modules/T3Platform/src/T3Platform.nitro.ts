@@ -92,9 +92,9 @@ export declare class T3Platform extends HybridObject {
 
   /**
    * The text of the cache file at `path` (relative to the app's cache directory), decompressed if
-   * needed, or `undefined`. Off the main thread.
+   * needed, or `undefined`, also when it was last written over `maxAgeMs` ago. Off the main thread.
    */
-  readCacheFile(path: string): Promise<string | undefined>;
+  readCacheFile(path: string, maxAgeMs?: number): Promise<string | undefined>;
 
   /**
    * The cache file at `path`, read on the calling thread. Only for a small file the launch

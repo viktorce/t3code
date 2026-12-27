@@ -51,6 +51,7 @@ import java.io.IOException
 import java.math.BigInteger
 import java.net.URI
 import java.nio.ByteBuffer
+import java.nio.file.Files
 import java.security.AlgorithmParameters
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
@@ -168,10 +169,11 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     return ArrayBuffer.copy(ByteBuffer.wrap(derToRaw(signer.sign())))
   }
 
-  override fun readCacheFile(path: String): Promise<String?> =
+  override fun readCacheFile(path: String, maxAgeMs: Double?): Promise<String?> =
     Promise.async {
       val file = cacheFile(path)
-      if (!file.isFile) null else readText(file)
+      val expired = maxAgeMs != null && file.lastModified() < System.currentTimeMillis() - maxAgeMs
+      if (expired || !file.isFile) null else readText(file)
     }
 
   override fun writeCacheFile(path: String, contents: String): Promise<Unit> =
@@ -209,10 +211,7 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       val temp = File(file.parentFile, "${file.name}.tmp.${System.nanoTime()}")
       try {
         write(temp)
-        if (!temp.renameTo(file)) {
-          temp.copyTo(file, overwrite = true)
-          temp.delete()
-        }
+        if (!temp.renameTo(file)) throw IOException("Could not write ${file.name}")
       } catch (error: Throwable) {
         temp.delete()
         throw error
@@ -221,17 +220,21 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
   override fun removeCacheFiles(path: String): Promise<Unit> =
     Promise.async {
-      val file = cacheFile(path)
-      if (file.exists()) file.deleteRecursively()
+      // The kept name last, so that a keepCacheFile running meanwhile leaves no file behind.
+      for (file in listOfNotNull(purgeableFile(path), keptFile(path))) {
+        if (file.exists()) file.deleteRecursively()
+      }
     }
 
   override fun keepCacheFile(path: String): Promise<Unit> =
     Promise.async {
-      val file = cacheFile(path)
-      val kept = keptFile(path)
-      if (kept == null || kept == file || !file.isFile) return@async
-      kept.parentFile?.mkdirs()
-      if (!file.renameTo(kept)) throw IOException("Could not keep $path")
+      val file = purgeableFile(path)
+      val kept = keptFile(path) ?: return@async
+      synchronized(keepLock) {
+        if (kept.isFile || !file.isFile) return@async
+        kept.parentFile?.mkdirs()
+        if (!file.renameTo(kept)) throw IOException("Could not keep $path")
+      }
     }
 
   override fun pruneCacheFiles(
@@ -244,7 +247,7 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       val oldest = System.currentTimeMillis() - maxAgeMs
       var total = 0L
       // The dates are read once, because a sort needs them to stay the same.
-      cacheFile(path).listFiles().orEmpty()
+      purgeableFile(path).listFiles().orEmpty()
         .filter(File::isFile)
         .map { it to it.lastModified() }
         .sortedByDescending { it.second }
@@ -259,13 +262,15 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
   override fun copyCacheFile(path: String, destination: String): Promise<String> =
     Promise.async {
-      val copy = cacheFile(path).copyTo(cacheFile(destination))
+      val copy = cacheFile(destination)
+      copy.parentFile?.mkdirs()
+      openCacheFile(path).use { Files.copy(it, copy.toPath()) }
       Uri.fromFile(copy).toString()
     }
 
   override fun readCacheFileBytes(path: String): Promise<ArrayBuffer> =
     Promise.async {
-      val bytes = cacheFile(path).readBytes()
+      val bytes = openCacheFile(path).use { it.readBytes() }
       ArrayBuffer.copy(ByteBuffer.wrap(bytes))
     }
 
@@ -283,7 +288,7 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     onProgress: Callback<(fraction: Double) -> Unit>,
   ): Promise<Double> =
     Promise.async {
-      val length = cacheFile(path).length()
+      val length = synchronized(keepLock) { cacheFile(path).length() }
       val total = length.coerceAtLeast(1L)
       val body = object : RequestBody() {
         override fun contentType() = contentType.toMediaTypeOrNull()
@@ -291,7 +296,7 @@ class HybridT3Platform : HybridT3PlatformSpec() {
         override fun writeTo(sink: BufferedSink) {
           var sent = 0L
           // Looked up again, because keepCacheFile can move it while the connection opens.
-          cacheFile(path).source().use { source ->
+          openCacheFile(path).source().use { source ->
             val buffer = okio.Buffer()
             while (true) {
               val read = source.read(buffer, 16_384L)
@@ -721,6 +726,8 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     private val uploadClient = OkHttpClient()
     private val activeUploads = ConcurrentHashMap<String, Call>()
     private val requestSeq = AtomicInteger(0)
+    /** Held while `keepCacheFile` moves a file, and while one it can move is looked up and opened. */
+    private val keepLock = Any()
     @Volatile private var cachedPushToken: String? = null
 
     private val P256: ECParameterSpec =
@@ -770,12 +777,18 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       return File(AndroidHost.context.filesDir, name)
     }
 
-    private fun cacheFile(path: String): File {
+    /** The kept copy of the file at `path`, or else its place in the cache directory. */
+    private fun cacheFile(path: String): File =
+      keptFile(path)?.takeIf(File::isFile) ?: purgeableFile(path)
+
+    private fun openCacheFile(path: String) = synchronized(keepLock) { cacheFile(path).inputStream() }
+
+    /** The place of `path` in the cache directory, which the system may purge. */
+    private fun purgeableFile(path: String): File {
       val parts = path.split('/').filter { it.isNotEmpty() }
       if (parts.isEmpty() || parts.any { it == "." || it == ".." }) {
         throw IllegalArgumentException("Invalid cache path $path")
       }
-      keptFile(path)?.takeIf(File::isFile)?.let { return it }
       val base = File(AndroidHost.context.cacheDir, "t3code")
       return parts.fold(base) { acc, segment -> File(acc, segment) }
     }
@@ -783,7 +796,8 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     /** Where `keepCacheFile` puts an attachment. T3UIKit's CacheFilePreviewer looks there too. */
     private fun keptFile(path: String): File? {
       val parts = path.split('/').filter { it.isNotEmpty() }
-      if (parts.size != 2 || parts[0] != "composer-attachments" || parts[1] == "..") return null
+      if (parts.size != 2 || parts[0] != "composer-attachments") return null
+      if (parts[1] == "." || parts[1] == "..") return null
       return File(File(AndroidHost.context.filesDir, parts[0]), parts[1])
     }
 
