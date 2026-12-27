@@ -118,6 +118,7 @@ function resolve(
     feed,
     presented,
     latestRun: null,
+    display: { toolCallVisibility: "showAll" },
     expandedRuns: new Set<RunId>(),
     hasMoreHistory: false,
     historyLoading: false,
