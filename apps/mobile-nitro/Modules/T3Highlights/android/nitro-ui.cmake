@@ -32,3 +32,9 @@ target_compile_definitions(T3HighlightsLexer PRIVATE
 target_compile_options(T3HighlightsLexer PRIVATE -O2)
 
 target_link_libraries(T3Highlights T3HighlightsLexer)
+
+# ART finds the Java_* export with dlsym, so nothing pulls it out of the static T3Highlights archive.
+target_sources(
+  NitroUIRuntime
+  PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src/main/cpp/T3HighlightsJni.cpp"
+)
