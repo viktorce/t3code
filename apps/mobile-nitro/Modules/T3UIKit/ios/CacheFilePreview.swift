@@ -21,7 +21,8 @@ private final class PreviewItem: NSObject, QLPreviewItem {
   }
 }
 
-/// Quick Look over draft attachments in Caches/t3code, the root T3Platform's cache APIs use.
+/// Quick Look over draft attachments in Caches/t3code, the root T3Platform's cache APIs use, or in
+/// the documents directory once `T3Platform.keepCacheFile` has put them there.
 private final class CacheFilePreview: NSObject, QLPreviewControllerDataSource,
   QLPreviewControllerDelegate
 {
@@ -39,11 +40,15 @@ private final class CacheFilePreview: NSObject, QLPreviewControllerDataSource,
       let root = try? FileManager.default
         .url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
         .appendingPathComponent("t3code", isDirectory: true),
+      let documents = try? FileManager.default
+        .url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: false),
       let presenter = topViewController()
     else { return }
     let items = paths.enumerated().map { offset, path in
-      PreviewItem(
-        url: root.appendingPathComponent(path),
+      let kept = documents.appendingPathComponent(path)
+      return PreviewItem(
+        url: FileManager.default.fileExists(atPath: kept.path)
+          ? kept : root.appendingPathComponent(path),
         title: offset < names.count ? names[offset] : (path as NSString).lastPathComponent)
     }
     guard !items.isEmpty else { return }

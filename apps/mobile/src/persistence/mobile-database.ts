@@ -1,3 +1,7 @@
+import {
+  fitsQueryCache,
+  QUERY_CACHE_LIMITS,
+} from "@t3tools/client-runtime/state/query-persistence";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -229,7 +233,7 @@ const makeLazy = Effect.gen(function* () {
             environmentId,
             kind,
             cacheKey,
-            now - 30 * 24 * 60 * 60_000,
+            now - QUERY_CACHE_LIMITS.ageMs,
           );
           return row?.payload instanceof Uint8Array ? decompressText(row.payload) : row?.payload;
         });
@@ -246,12 +250,8 @@ const makeLazy = Effect.gen(function* () {
       saveCache: Effect.fn("MobileDatabase.saveCache")(
         (environmentId, kind, cacheKey, schemaVersion, payload) =>
           withDatabase("save-cache", async (database) => {
-            // Bound offline PR caches to 32 MiB and 256 responses per environment; reject huge diffs that would evict everything.
-            if (
-              kind === "pull-request" &&
-              typeof payload === "string" &&
-              new TextEncoder().encode(payload).length > 4 * 1024 * 1024
-            )
+            // Huge diffs would evict everything else.
+            if (kind === "pull-request" && typeof payload === "string" && !fitsQueryCache(payload))
               return;
             const save = async (transaction: SQLiteDatabase) => {
               await transaction.runAsync(
@@ -281,11 +281,13 @@ const makeLazy = Effect.gen(function* () {
                          ORDER BY updated_at DESC, cache_key
                        ) AS total_bytes
                      FROM client_cache WHERE environment_id = ? AND kind = 'pull-request'
-                   ) WHERE position > 256 OR total_bytes > 33554432 OR updated_at < ?
+                   ) WHERE position > ? OR total_bytes > ? OR updated_at < ?
                  )`,
                   environmentId,
                   environmentId,
-                  Date.now() - 30 * 24 * 60 * 60_000,
+                  QUERY_CACHE_LIMITS.answers,
+                  QUERY_CACHE_LIMITS.totalBytes,
+                  Date.now() - QUERY_CACHE_LIMITS.ageMs,
                 );
               }
             };

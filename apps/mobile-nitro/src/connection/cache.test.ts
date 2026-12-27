@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 
 import { createImageStore } from "./imageStore.ts";
@@ -10,64 +11,88 @@ describe("createEnvironmentQueryStore", () => {
   const envA = EnvironmentId.make("env-a");
   const envB = EnvironmentId.make("env-b");
 
-  it.effect("serves memory hits immediately and survives cold reloads from disk", () =>
+  function setup() {
+    const files = new Map<string, string>();
+    const backend = {
+      readFile: async (path: string) => files.get(path),
+      writeFile: async (path: string, contents: string) => {
+        files.set(path, contents);
+      },
+      removeFiles: async (path: string) => {
+        files.delete(path);
+      },
+      pruneFiles: async () => {},
+    };
+    return { files, backend };
+  }
+
+  it.effect(
+    "reads answers after a restart, but none that is corrupt, mismatched or too large",
+    () =>
+      Effect.gen(function* () {
+        const { files, backend } = setup();
+        const list = '["pull-requests","list"]';
+        const first = createEnvironmentQueryStore(backend);
+        yield* first.store.save(envA, list, '{"entries":[1]}');
+        yield* first.store.save(envA, "grew", "{}");
+        yield* first.store.save(envA, "grew", "é".repeat(2 * 1024 * 1024 + 1));
+
+        const { store } = createEnvironmentQueryStore(backend);
+        expect(yield* store.load(envA, list)).toEqual(Option.some('{"entries":[1]}'));
+        expect(yield* store.load(envA, "grew")).toEqual(Option.none());
+
+        const path = `${encodeURIComponent(envA)}/queries/${hashQueryKey("key")}.json`;
+        files.set(path, "{bad json");
+        expect(yield* store.load(envA, "key")).toEqual(Option.none());
+        // Protects against hash collisions.
+        files.set(path, JSON.stringify({ key: "different-key", payload: "wrong" }));
+        expect(yield* store.load(envA, "key")).toEqual(Option.none());
+      }),
+  );
+
+  it.effect("shows no expired answer: the first load waits until the limits are applied", () =>
     Effect.gen(function* () {
-      const files = new Map<string, string>();
-      let reads = 0;
-      const backend = {
-        readFile: async (path: string) => {
-          reads += 1;
-          return files.get(path);
-        },
-        writeFile: async (path: string, contents: string) => {
-          files.set(path, contents);
-        },
-      };
-
-      const first = createEnvironmentQueryStore(backend);
-      yield* first.store.save(envA, '["pull-requests","list"]', '{"entries":[1]}');
-      const memoryHit = yield* first.store.load(envA, '["pull-requests","list"]');
-      expect(memoryHit).toEqual(Option.some('{"entries":[1]}'));
-      expect(reads).toBe(0);
-
-      // Simulate a cold restart with a fresh in-memory cache over the same disk files.
-      const reopened = createEnvironmentQueryStore(backend);
-      const diskHit = yield* reopened.store.load(envA, '["pull-requests","list"]');
-      expect(diskHit).toEqual(Option.some('{"entries":[1]}'));
-      expect(reads).toBe(1);
+      const { files, backend } = setup();
+      yield* createEnvironmentQueryStore(backend).store.save(envA, "old", "{}");
+      const { store } = createEnvironmentQueryStore({
+        ...backend,
+        pruneFiles: async () => files.clear(),
+      });
+      expect(yield* store.load(envA, "old")).toEqual(Option.none());
     }),
   );
 
-  it.effect("clears only the target environment and ignores corrupt or mismatched files", () =>
+  it.effect("clears after a running write, and drops saves from before the clear", () =>
     Effect.gen(function* () {
-      const files = new Map<string, string>();
-      const queryStore = createEnvironmentQueryStore({
-        readFile: async (path) => files.get(path),
+      const { files, backend } = setup();
+      const writing = Promise.withResolvers<void>();
+      const written = Promise.withResolvers<void>();
+      const idle = Promise.withResolvers<void>();
+      let scrolling = false;
+      const { store, clearEnvironment } = createEnvironmentQueryStore({
+        ...backend,
         writeFile: async (path, contents) => {
-          files.set(path, contents);
+          writing.resolve();
+          await written.promise;
+          await backend.writeFile(path, contents);
         },
+        waitUntilIdle: Effect.suspend(() =>
+          scrolling ? Effect.promise(() => idle.promise) : Effect.void,
+        ),
       });
+      const save = (environmentId: EnvironmentId, key: string) =>
+        store.save(environmentId, key, "{}").pipe(Effect.forkChild({ startImmediately: true }));
+      const running = yield* save(envA, "running");
+      yield* Effect.promise(() => writing.promise);
+      scrolling = true;
+      const waiting = [yield* save(envA, "waiting"), yield* save(envB, "waiting")];
 
-      yield* queryStore.store.save(envA, "key-1", "payload-a");
-      yield* queryStore.store.save(envB, "key-1", "payload-b");
-
-      queryStore.clearEnvironment(envA);
-      files.clear();
-
-      expect(yield* queryStore.store.load(envA, "key-1")).toEqual(Option.none());
-      expect(yield* queryStore.store.load(envB, "key-1")).toEqual(Option.some("payload-b"));
-
-      // Corrupt disk payload returns None safely.
-      const key = "corrupt-key";
-      files.set(`${encodeURIComponent(envA)}/queries/${hashQueryKey(key)}.json`, "{bad json");
-      expect(yield* queryStore.store.load(envA, key)).toEqual(Option.none());
-
-      // Mismatched envelope key returns None safely (protects against hash collisions).
-      files.set(
-        `${encodeURIComponent(envA)}/queries/${hashQueryKey(key)}.json`,
-        JSON.stringify({ key: "different-key", payload: "wrong" }),
-      );
-      expect(yield* queryStore.store.load(envA, key)).toEqual(Option.none());
+      const cleared = clearEnvironment(envA).then(() => files.clear());
+      written.resolve();
+      yield* Effect.promise(() => cleared);
+      idle.resolve();
+      yield* Fiber.joinAll([running, ...waiting]);
+      expect([...files.keys()]).toEqual([`env-b/queries/${hashQueryKey("waiting")}.json`]);
     }),
   );
 });

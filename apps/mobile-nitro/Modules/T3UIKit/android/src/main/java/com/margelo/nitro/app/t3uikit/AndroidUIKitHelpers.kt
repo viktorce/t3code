@@ -468,7 +468,10 @@ internal object CacheFilePreviewer {
   fun show(activity: FragmentActivity, paths: Array<String>, names: Array<String>, startIndex: Int) {
     if (paths.isEmpty()) return
     val base = File(activity.cacheDir, "t3code")
-    val files = paths.map { rel -> File(base, rel.trimStart('/')) }
+    val files = paths.map { rel ->
+      // T3Platform's keepCacheFile puts attachments of saved drafts here.
+      File(activity.filesDir, rel).takeIf(File::isFile) ?: File(base, rel.trimStart('/'))
+    }
     var currentIndex = startIndex.coerceIn(0, files.lastIndex)
     val initialFile = files[currentIndex]
     val initialExt = initialFile.extension.lowercase(Locale.ROOT)

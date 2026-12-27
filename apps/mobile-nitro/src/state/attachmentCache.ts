@@ -17,7 +17,21 @@ export const SavedDraftAttachment = Schema.Struct({
   source: Schema.optionalKey(PastedTextAttachmentSource),
 });
 
-/** Deletes the attachments' cached copies. */
+/**
+ * Puts the files of a saved message or draft where the OS cannot purge them.
+ * Other drafts end with the app, so theirs stay where the OS can reclaim them.
+ */
+export async function keepAttachmentFiles(
+  attachments: ReadonlyArray<PickedAttachment>,
+): Promise<void> {
+  const paths = attachments.flatMap(({ path, thumbnailPath }) =>
+    thumbnailPath === "" ? [path] : [path, thumbnailPath],
+  );
+  // One that could not be kept is still used from the cache directory.
+  await Promise.allSettled(paths.map(async (path) => t3Platform().keepCacheFile(path)));
+}
+
+/** Deletes the attachments' files. */
 export function discardAttachmentFiles(attachments: ReadonlyArray<PickedAttachment>): void {
   for (const attachment of attachments) {
     void t3Platform()

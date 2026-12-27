@@ -10,21 +10,29 @@ import { expect, it, vi } from "vite-plus/test";
 const storage = vi.hoisted(() => {
   let uuid = 0;
   let stored: string | undefined;
+  // Where earlier builds kept the file.
+  let cached: string | undefined;
   let pendingRead: Promise<string | undefined> | undefined;
   const writeWaiters: Array<PromiseWithResolvers<string>> = [];
   return {
     registry: { current: undefined as unknown },
     nextUuid: () => `00000000-0000-4000-8000-${String(++uuid).padStart(12, "0")}`,
-    readCacheFile: async () => (pendingRead ? pendingRead : stored),
-    writeCacheFile: async (_path: string, contents: string) => {
+    readDocumentFile: async () => (pendingRead ? pendingRead : stored),
+    readCacheFile: async () => cached,
+    removeCacheFiles: async () => {
+      cached = undefined;
+    },
+    writeDocumentFile: async (_path: string, contents: string) => {
       stored = contents;
       writeWaiters.shift()?.resolve(contents);
     },
-    reset: (raw: string | undefined, gate?: Promise<string | undefined>) => {
-      stored = raw;
+    reset: (raw: string | undefined, gate?: Promise<string | undefined>, earlierBuild = false) => {
+      stored = earlierBuild ? undefined : raw;
+      cached = earlierBuild ? raw : undefined;
       pendingRead = gate;
       writeWaiters.length = 0;
     },
+    files: () => ({ stored, cached }),
     nextWrite: () => {
       const waiter = Promise.withResolvers<string>();
       writeWaiters.push(waiter);
@@ -37,8 +45,10 @@ vi.mock("../connection/environmentOwnedData.ts", () => ({ clearWhenEnvironmentRe
 vi.mock("../platform/native.ts", () => ({
   randomUUID: storage.nextUuid,
   t3Platform: () => ({
+    readDocumentFile: storage.readDocumentFile,
     readCacheFile: storage.readCacheFile,
-    writeCacheFile: storage.writeCacheFile,
+    removeCacheFiles: storage.removeCacheFiles,
+    writeDocumentFile: storage.writeDocumentFile,
   }),
 }));
 vi.mock("./registry.ts", () => ({
@@ -48,10 +58,10 @@ vi.mock("./registry.ts", () => ({
 }));
 
 /** Imports the module as a fresh app launch would, over `raw` as the saved file. */
-async function launch(raw?: string, gate?: Promise<string | undefined>) {
+async function launch(raw?: string, gate?: Promise<string | undefined>, earlierBuild?: boolean) {
   vi.resetModules();
   storage.registry.current = AtomRegistry.make();
-  storage.reset(raw, gate);
+  storage.reset(raw, gate, earlierBuild);
   const [mod, { appAtomRegistry }] = await Promise.all([
     import("./reviewComments.ts"),
     import("./registry.ts"),
@@ -232,8 +242,10 @@ it("moves pending comments to another thread, updates its draft keys, and saves 
   expect(appAtomRegistry.get(reviewCommentThreadKeysAtom)).toEqual(["destination:moved"]);
   const persistedJson = await write;
 
-  const reloaded = await launch(persistedJson);
+  // An earlier build's file moves on the first launch.
+  const reloaded = await launch(persistedJson, undefined, true);
   await reloaded.waitForReviewCommentsLoaded();
+  expect(storage.files()).toEqual({ stored: persistedJson, cached: undefined });
   expect(reloaded.appAtomRegistry.get(reloaded.pendingReviewCommentsAtom(from))).toEqual([]);
   expect(
     reloaded.appAtomRegistry
