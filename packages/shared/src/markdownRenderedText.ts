@@ -41,7 +41,7 @@ export function markdownRenderedText(
       node.type === "definition" ||
       node.type === "image" ||
       node.type === "imageReference" ||
-      (node.type === "code" && node.lang === "mermaid")
+      (node.type === "code" && node.lang?.toLowerCase() === "mermaid")
     )
       return "";
     if (node.type === "html") {

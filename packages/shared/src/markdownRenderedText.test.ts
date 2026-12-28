@@ -33,6 +33,11 @@ it.each([
     "<details>\n<summary>More</summary>\n\nHidden **body**\n\n</details>",
     "More\nHidden body",
   ],
+  [
+    "a mixed-case mermaid fence",
+    "Before.\n\n```Mermaid\ngraph TD\n```\n\nAfter.",
+    "Before.\nAfter.",
+  ],
   ["table rows", "| Step | Time |\n|---|---|\n| Build | **2s** |", "Step Time\nBuild 2s"],
   [
     "Codex directives",
