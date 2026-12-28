@@ -64,7 +64,6 @@ function queuedEditInput(
     attachmentTargetKey: target,
     isComposerDraftTargetOpen: () => true,
     composerEditorRef: { current: null },
-    isRevertingCheckpoint: () => false,
     pendingThreadImportsRef: { current: new Map() },
     setComposerCursor: vi.fn(),
     setComposerTrigger: vi.fn(),

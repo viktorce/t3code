@@ -4454,7 +4454,6 @@ export default function ChatView(props: ChatViewProps) {
                 setComposerOverlayElement(overlay);
                 attachFollowComposerOverlay(overlay);
               }}
-              inert={isRevertingCheckpoint}
               data-chat-composer-overlay="true"
               className={cn(
                 TIMELINE_SELECTION_DRAG_LOCK_CLASS,
@@ -4577,7 +4576,6 @@ export default function ChatView(props: ChatViewProps) {
                                   isResuming
                                 }
                                 canResume={canResume && missingWorkspace === null}
-                                isRevertingCheckpoint={isRevertingCheckpoint}
                                 sendDisabledReason={
                                   !canOperateThread
                                     ? gt`This connection cannot change threads.`
@@ -4719,7 +4717,7 @@ export default function ChatView(props: ChatViewProps) {
                             className="relative z-0"
                           >
                             {showComposerContextStrip && (
-                              <div className="pointer-events-auto">
+                              <div className="pointer-events-auto" inert={isRevertingCheckpoint}>
                                 <BranchToolbar
                                   forceNewWorktree={multipleModelSelections !== null}
                                   ref={branchToolbarRef}

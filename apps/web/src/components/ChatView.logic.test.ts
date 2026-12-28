@@ -57,6 +57,7 @@ import {
   ensureInlineContextReferences,
   formatInlineContextReference,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -467,7 +468,8 @@ describe("waitForRevertedMessage", () => {
 
   afterEach(() => vi.restoreAllMocks());
 
-  it("restores the rewound message's context and reply beside the existing draft", async () => {
+  /** A drafted thread, plus a sent message carrying one of everything a rewind restores. */
+  function rewindFixture() {
     const { state, projection } = projectionAtom();
     vi.spyOn(session, "readPreparedConnection").mockReturnValue({
       httpBaseUrl: "http://localhost",
@@ -550,63 +552,55 @@ describe("waitForRevertedMessage", () => {
       previewAnnotationContextReference(previewAnnotationFromRecord(annotation)),
     ]).trim();
 
-    const result = await rewindToMessage({
-      message: {
-        id: messageId,
-        role: "user",
-        runId: projection.messages[0]!.runId,
-        streaming: false,
-        createdAt: "2026-03-29T00:00:10.000Z",
-        updatedAt: "2026-03-29T00:00:10.000Z",
-        text: `${formatInlineContextReference(responseContextReference(reply))} ${sentPrompt}`,
-        attachments: [screenshot],
-        context: {
-          version: 1,
-          records: [
-            mentioned,
-            machine,
-            excerpt,
-            review,
-            annotation,
-            attachmentContextRecord({
-              attachment: screenshot,
-              attachmentId: screenshot.id,
-              contextId: annotation.screenshotContextId!,
-            }),
-            reply,
-          ],
-        },
-      },
-      environmentId: threadRef.environmentId,
-      routeThreadRef: threadRef,
-      threadId: threadRef.threadId,
-      turnCount: 1,
-      restoreFiles: false,
-      checkpoint: undefined,
-      draftTarget: threadRef,
-      composerHasPendingAttachments: false,
-      createAssetUrl: async () =>
-        AsyncResult.success({ relativeUrl: "/api/assets/screenshot", expiresAt: 0 }),
-      revertThreadCheckpoint: async () => {
-        appAtomRegistry.set(state, {
-          data: Option.some({
-            ...projection,
-            providerThreads: projection.providerThreads.map((providerThread) => ({
-              ...providerThread,
-              lastRunOrdinal: 1,
-            })),
-            runs: projection.runs.map((run) =>
-              run.ordinal > 1 ? { ...run, status: "rolled_back" as const } : run,
-            ),
-          }),
-        });
-        return AsyncResult.success(undefined);
-      },
-    });
-
     const prompt = `${draftPrompt}\n\n${sentPrompt}`;
-    expect(result).toEqual({ error: null, prompt });
-    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)).toMatchObject({
+    const onRestored = vi.fn();
+    const onUndone = vi.fn();
+    const rewind = (
+      revertThreadCheckpoint: Parameters<typeof rewindToMessage>[0]["revertThreadCheckpoint"],
+    ) =>
+      rewindToMessage({
+        message: {
+          id: messageId,
+          role: "user",
+          runId: projection.messages[0]!.runId,
+          streaming: false,
+          createdAt: "2026-03-29T00:00:10.000Z",
+          updatedAt: "2026-03-29T00:00:10.000Z",
+          text: `${formatInlineContextReference(responseContextReference(reply))} ${sentPrompt}`,
+          attachments: [screenshot],
+          context: {
+            version: 1,
+            records: [
+              mentioned,
+              machine,
+              excerpt,
+              review,
+              annotation,
+              attachmentContextRecord({
+                attachment: screenshot,
+                attachmentId: screenshot.id,
+                contextId: annotation.screenshotContextId!,
+              }),
+              reply,
+            ],
+          },
+        },
+        environmentId: threadRef.environmentId,
+        routeThreadRef: threadRef,
+        threadId: threadRef.threadId,
+        turnCount: 1,
+        restoreFiles: false,
+        checkpoint: undefined,
+        draftTarget: threadRef,
+        composerHasPendingAttachments: false,
+        createAssetUrl: async () =>
+          AsyncResult.success({ relativeUrl: "/api/assets/screenshot", expiresAt: 0 }),
+        revertThreadCheckpoint,
+        onRestored,
+        onUndone,
+      });
+    const readDraft = () => useComposerDraftStore.getState().getComposerDraft(threadRef);
+    const restored = {
       prompt,
       threadContexts: [drafted, mentioned],
       environmentContexts: [machine],
@@ -616,8 +610,85 @@ describe("waitForRevertedMessage", () => {
       // The annotation finds its screenshot by this shared id.
       images: [{ id: "button", name: "preview-annotation-button.png" }],
       replyTo: reply,
+    };
+    return { state, projection, rewind, readDraft, restored, onRestored, onUndone };
+  }
+
+  it("restores the message beside the existing draft before it dispatches the rollback", async () => {
+    const { state, projection, rewind, readDraft, restored, onRestored } = rewindFixture();
+
+    const error = await rewind(async () => {
+      expect(readDraft()).toMatchObject(restored);
+      expect(onRestored).toHaveBeenCalledExactlyOnceWith(restored.prompt);
+      // Typed while the rewind runs; the commit must not write over it.
+      useComposerDraftStore.getState().setPrompt(threadRef, `${restored.prompt} and more`);
+      appAtomRegistry.set(state, {
+        data: Option.some({
+          ...projection,
+          providerThreads: projection.providerThreads.map((providerThread) => ({
+            ...providerThread,
+            lastRunOrdinal: 1,
+          })),
+          runs: projection.runs.map((run) =>
+            run.ordinal > 1 ? { ...run, status: "rolled_back" as const } : run,
+          ),
+        }),
+      });
+      return AsyncResult.success(undefined);
     });
+
+    expect(error).toBeNull();
+    expect(readDraft()).toMatchObject({ ...restored, prompt: `${restored.prompt} and more` });
   });
+
+  it("puts the earlier draft back when the rollback fails", async () => {
+    const { rewind, readDraft, onUndone } = rewindFixture();
+    const before = readDraft()!;
+
+    const error = await rewind(async () =>
+      AsyncResult.failure(Cause.fail(new Error("The provider could not roll back."))),
+    );
+
+    expect(error).toBe("The provider could not roll back.");
+    expect(readDraft()).toEqual(before);
+    expect(onUndone).toHaveBeenCalledExactlyOnceWith(before.prompt);
+  });
+
+  it("keeps the restored message when the rollback fails after the user edited it", async () => {
+    const { rewind, readDraft, restored } = rewindFixture();
+    const edited = `${restored.prompt} and more`;
+
+    const error = await rewind(async () => {
+      useComposerDraftStore.getState().setPrompt(threadRef, edited);
+      return AsyncResult.failure(Cause.fail(new Error("The provider could not roll back.")));
+    });
+
+    expect(error).toBe("The provider could not roll back.");
+    expect(readDraft()).toMatchObject({ ...restored, prompt: edited });
+  });
+
+  it.each([
+    ["the reply is lost", async () => AsyncResult.failure(Cause.interrupt())],
+    [
+      "the wait times out",
+      async () => {
+        await vi.advanceTimersByTimeAsync(120_000);
+        return AsyncResult.success(undefined);
+      },
+    ],
+  ])(
+    "keeps the restored message when %s, because the rewind may still land",
+    async (_case, revertThreadCheckpoint) => {
+      const { rewind, readDraft, restored } = rewindFixture();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        expect(await rewind(revertThreadCheckpoint)).toEqual(expect.any(String));
+        expect(readDraft()).toMatchObject(restored);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("rejects with the projected reason when the rollback fails for good", async () => {
     const { state, projection } = projectionAtom();

@@ -1102,7 +1102,12 @@ export async function waitForRevertedMessage(
     };
     unsubscribe = appAtomRegistry.subscribe(threadAtom, inspect);
     timeout = globalThis.setTimeout(() => {
-      finish(translatableError(msg("Timed out waiting for the thread to rewind.")));
+      // Unanswered, not refused: the rewind may still land.
+      finish(
+        Object.assign(translatableError(msg("Timed out waiting for the thread to rewind.")), {
+          outcomeUnknown: true,
+        }),
+      );
     }, timeoutMs);
     Promise.resolve()
       .then(revert)
