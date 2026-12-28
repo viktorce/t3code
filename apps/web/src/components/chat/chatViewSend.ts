@@ -9,6 +9,7 @@ import {
 import * as Atom from "effect/reactivity/Atom";
 import { type M, getMessages, msg, plural, part } from "gt-react";
 import {
+  isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
@@ -16,6 +17,7 @@ import { readLocalApi } from "../../localApi";
 import {
   getUploadedAttachments,
   refreshExpiredAttachmentUploads,
+  releaseDraftAttachments,
 } from "../../lib/attachmentUploadQueue";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { type ChatMessage } from "../../types";
@@ -176,9 +178,10 @@ export async function startFanoutThread(input: {
 }
 
 /**
- * Reverts the thread to before `message` and puts that message's text, mentions
- * and attachments back in the composer draft. Returns the restored prompt, or the
- * error to show; on error the draft is untouched.
+ * Puts `message`'s text, mentions and attachments back in the composer draft, then reverts
+ * the thread to before it. Returns the error to show, or null. On error the draft goes back
+ * to what it was, unless the user edited the restored prompt meanwhile or the rewind may
+ * still land (a lost reply, a timeout): then the draft may hold the message's only copy.
  */
 export async function rewindToMessage(input: {
   readonly message: ChatMessage;
@@ -204,12 +207,15 @@ export async function rewindToMessage(input: {
       scopeId?: string;
     };
   }) => Promise<AtomCommandResult<unknown, unknown>>;
-}): Promise<
-  | { readonly error: string; readonly prompt?: never }
-  | { readonly error: null; readonly prompt: string }
-> {
+  /** The draft now holds this prompt; the rewind itself is still to come. */
+  readonly onRestored: (prompt: string) => void;
+  /** The rewind failed and the draft is back to this earlier prompt. */
+  readonly onUndone: (prompt: string) => void;
+}): Promise<string | null> {
   const m = await getMessages();
   const { message, environmentId, draftTarget } = input;
+  let undoRestore = () => {};
+  let unanswered = false;
   try {
     if (input.composerHasPendingAttachments) {
       throw new Error(m(msg("Wait for attachments to finish preparing before rewinding.")));
@@ -231,42 +237,6 @@ export async function rewindToMessage(input: {
       throw new Error(
         m(msg("Make room for this message's attachments in the composer before rewinding.")),
       );
-    }
-    const commandId = CommandId.make(randomUUID());
-    const unrestored = await waitForRevertedMessage(
-      input.routeThreadRef,
-      input.turnCount,
-      commandId,
-      async () => {
-        const result = await input.revertThreadCheckpoint({
-          environmentId,
-          input: {
-            commandId,
-            threadId: input.threadId,
-            turnCount: input.turnCount,
-            restoreFiles: input.restoreFiles,
-            ...(input.checkpoint === undefined
-              ? {}
-              : { checkpointId: input.checkpoint.id, scopeId: input.checkpoint.scopeId }),
-          },
-        });
-        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-      },
-    );
-    if (unrestored.length > 0) {
-      toastManager.add({
-        type: "warning",
-        title: m(msg("Some repositories were not rewound")),
-        description: m(
-          msg`${plural(
-            { count: unrestored.length },
-            {
-              one: part`${{ repositories: unrestored.join(", ") }} had no snapshot from before these turns, so it keeps the changes. Check the uncommitted changes there.`,
-              other: part`${{ repositories: unrestored.join(", ") }} had no snapshot from before these turns, so they keep the changes. Check the uncommitted changes there.`,
-            },
-          )}`,
-        ),
-      });
     }
     const records = message.context?.records ?? [];
     // Page annotations go back as drafts; the store replaces by id, so a held id gets a fresh one.
@@ -410,11 +380,78 @@ export async function rewindToMessage(input: {
     }
     store.addImages(draftTarget, images, { allowDuplicates: true });
     store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
-    return { error: null, prompt: nextPrompt };
-  } catch (error) {
-    return {
-      error: error instanceof Error ? error.message : m(msg("Failed to revert thread state.")),
+    undoRestore = () => {
+      const current = store.getComposerDraft(draftTarget);
+      if ((current?.prompt ?? "") !== nextPrompt) return;
+      const restoredIds = new Set([...images, ...restoredFiles].map(({ id }) => id));
+      releaseDraftAttachments(
+        [...(current?.images ?? []), ...(current?.files ?? [])].filter(({ id }) =>
+          restoredIds.has(id),
+        ),
+      );
+      for (const image of images) store.removeImage(draftTarget, image.id);
+      for (const file of restoredFiles) store.removeFile(draftTarget, file.id);
+      // Adding or removing one of these also changes its chip in the prompt, so an unchanged
+      // prompt means the earlier lists are still right.
+      store.setTerminalContexts(draftTarget, draft?.terminalContexts ?? []);
+      store.setReviewComments(draftTarget, draft?.reviewComments ?? []);
+      store.setPreviewAnnotations(draftTarget, draft?.previewAnnotations ?? []);
+      store.setThreadContexts(draftTarget, draft?.threadContexts ?? []);
+      store.setEnvironmentContexts(draftTarget, draft?.environmentContexts ?? []);
+      // The reply has no chip, so one picked since the restore stays.
+      if (reply && !draft?.replyTo && current?.replyTo === reply) {
+        store.setReplyTo(draftTarget, null);
+      }
+      // Last, because the setters above rewrite chips in the prompt.
+      store.setPrompt(draftTarget, currentPrompt);
+      input.onUndone(currentPrompt);
     };
+    input.onRestored(nextPrompt);
+    const commandId = CommandId.make(randomUUID());
+    const unrestored = await waitForRevertedMessage(
+      input.routeThreadRef,
+      input.turnCount,
+      commandId,
+      async () => {
+        const result = await input.revertThreadCheckpoint({
+          environmentId,
+          input: {
+            commandId,
+            threadId: input.threadId,
+            turnCount: input.turnCount,
+            restoreFiles: input.restoreFiles,
+            ...(input.checkpoint === undefined
+              ? {}
+              : { checkpointId: input.checkpoint.id, scopeId: input.checkpoint.scopeId }),
+          },
+        });
+        if (result._tag === "Failure") {
+          unanswered = isAtomCommandOutcomeUnknown(result);
+          throw squashAtomCommandFailure(result);
+        }
+      },
+    );
+    if (unrestored.length > 0) {
+      toastManager.add({
+        type: "warning",
+        title: m(msg("Some repositories were not rewound")),
+        description: m(
+          msg`${plural(
+            { count: unrestored.length },
+            {
+              one: part`${{ repositories: unrestored.join(", ") }} had no snapshot from before these turns, so it keeps the changes. Check the uncommitted changes there.`,
+              other: part`${{ repositories: unrestored.join(", ") }} had no snapshot from before these turns, so they keep the changes. Check the uncommitted changes there.`,
+            },
+          )}`,
+        ),
+      });
+    }
+    return null;
+  } catch (error) {
+    const timedOut =
+      error instanceof Error && "outcomeUnknown" in error && error.outcomeUnknown === true;
+    if (!unanswered && !timedOut) undoRestore();
+    return error instanceof Error ? error.message : m(msg("Failed to revert thread state."));
   }
 }
 
