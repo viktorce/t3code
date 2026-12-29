@@ -142,5 +142,78 @@ export declare namespace PullRequestByNumber {
   export type Result = typeof PullRequestByNumber.result.Type
 }
 
+/** A repository contains the content for a project. */
+export const PullRequestsWithCommitRepositoryRepository = Schema.Struct({
+  /** The repository's name with owner. */
+  nameWithOwner: Schema.String
+})
+export interface PullRequestsWithCommitRepositoryRepository extends Schema.Struct.Type<typeof PullRequestsWithCommitRepositoryRepository.fields> {}
+
+/** A repository pull request. */
+export const PullRequest = Schema.Struct({
+  __typename: Schema.Literal("PullRequest"),
+  /** Identifies the pull request number. */
+  number: Shared.Int,
+  /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
+  headRefOid: Shared.GitObjectID
+})
+export interface PullRequest extends Schema.Struct.Type<typeof PullRequest.fields> {}
+
+/** The results of a search. */
+export const SearchResultItemOther = Schema.Struct({
+  __typename: GraphQL.otherTypename<Shared.Typename.SearchResultItem>()(["PullRequest"])
+})
+export interface SearchResultItemOther extends Schema.Struct.Type<typeof SearchResultItemOther.fields> {}
+
+/**
+ * A list of results that matched against a search query. Regardless of the number
+ * of matches, a maximum of 1,000 results will be available across all types,
+ * potentially split across many pages.
+ */
+export const SearchResultItemConnection = Schema.Struct({
+  /**
+   * The total number of issues that matched the search query. Regardless of the
+   * total number of matches, a maximum of 1,000 results will be available across all types.
+   */
+  issueCount: Shared.Int,
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Union([
+    PullRequest,
+    SearchResultItemOther
+  ]))))
+})
+export interface SearchResultItemConnection extends Schema.Struct.Type<typeof SearchResultItemConnection.fields> {}
+
+/** `query PullRequestsWithCommit` */
+export const PullRequestsWithCommit = GraphQL.query("PullRequestsWithCommit", {
+  document: {
+    variables: [
+      { name: "owner", body: "String!" },
+      { name: "name", body: "String!" },
+      { name: "q", body: "String!" }
+    ],
+    selections: [
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){nameWithOwner}"] },
+      { name: "search", body: ["(query:$", "q", " type:ISSUE first:100){issueCount nodes{__typename...on PullRequest{number headRefOid}}}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    owner: Schema.String,
+    name: Schema.String,
+    q: Schema.String
+  },
+  result: Schema.Struct({
+    /** Lookup a given repository by the owner and repository name. */
+    repository: Schema.NullOr(PullRequestsWithCommitRepositoryRepository),
+    /** Perform a search across resources, returning a maximum of 1,000 results. */
+    search: SearchResultItemConnection
+  })
+})
+export declare namespace PullRequestsWithCommit {
+  export type Variables = typeof PullRequestsWithCommit.variables.Type
+  export type Result = typeof PullRequestsWithCommit.result.Type
+}
+
 /** Every operation in sourceControlProvider.graphql. */
-export const SourceControlProviderGraphQLGroup = GraphQLGroup.make(PullRequestsByHead, PullRequestByNumber)
+export const SourceControlProviderGraphQLGroup = GraphQLGroup.make(PullRequestsByHead, PullRequestByNumber, PullRequestsWithCommit)
