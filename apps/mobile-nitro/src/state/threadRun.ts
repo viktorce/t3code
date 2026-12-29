@@ -3,6 +3,7 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
+  pinnedQueuedEditModel,
   resolveQueuedEditExit,
   withoutRemovedScreenshots,
 } from "@t3tools/client-runtime/queued-run-edit";
@@ -41,7 +42,7 @@ import {
   splitLeadingReply,
   withLeadingReply,
 } from "@t3tools/shared/composerContextReferences";
-import { trimMessageText } from "@t3tools/shared/model";
+import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -90,6 +91,8 @@ import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  setComposerModelSelection,
+  selectThreadModel,
   threadEnvironment,
 } from "./threads.ts";
 
@@ -281,6 +284,8 @@ export interface QueuedRunEdit {
   readonly context?: OrchestrationMessageContext | undefined;
   readonly modelSelection: ModelSelection;
   readonly followsThreadSelection: boolean;
+  /** Picked while editing; the thread's own model stays as it is. */
+  readonly pickedModel?: ModelSelection;
 }
 
 const queuedRunEdits = makeQueuedRunEditStore<QueuedRunEdit>({
@@ -406,13 +411,19 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const recoveredText = withoutAttachmentChips(draft.text, edit);
   const replyChanged = draft.replyTo?.contextId !== edit.originalReplyTo?.contextId;
   const pasting = draftPastePending(editKey);
+  const modelChanged =
+    edit.pickedModel !== undefined && !modelSelectionsEqual(edit.pickedModel, edit.modelSelection);
   const threadDraftEmpty =
     isEmptyComposerDraft(threadDraft) &&
     readDraftAttachments(key).length === 0 &&
     !draftImportsPending(key);
   const exit = resolveQueuedEditExit({
     editChanged:
-      draft.text !== edit.originalText || attachments.length > 0 || pasting || replyChanged,
+      modelChanged ||
+      replyChanged ||
+      draft.text !== edit.originalText ||
+      attachments.length > 0 ||
+      pasting,
     // A cleared edit has nothing to put back, so it can only be discarded. The started message
     // keeps the reply it had.
     threadDraftEmpty:
@@ -428,6 +439,7 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
     discardEditDraft(ref, edit.runId);
     return;
   }
+  if (edit.pickedModel) setComposerModelSelection(ref, edit.pickedModel);
   setComposerDraftText(editKey, recoveredText);
   moveComposerDraft(editKey, key);
   moveDraftAttachments(editKey, key, ref.environmentId);
@@ -529,6 +541,14 @@ export function endQueuedRunEdit(ref: ThreadRef) {
   queuedRunEdits.end(threadKey(ref));
 }
 
+/** Sets the model the composer's text runs with: the open queued edit's, else the thread's. */
+export function selectComposerModel(ref: ThreadRef, modelSelection: ModelSelection) {
+  if (isQueuedRunEditSaving(ref)) return;
+  const key = threadKey(ref);
+  if (queuedRunEdits.get(key) === null) selectThreadModel(ref, modelSelection);
+  else queuedRunEdits.update(key, (edit) => ({ ...edit, pickedModel: modelSelection }));
+}
+
 /** Drops one of the queued message's attachments from the edit; saving sends the rest. */
 export function removeQueuedRunEditAttachment(ref: ThreadRef, attachmentId: string) {
   if (isQueuedRunEditSaving(ref)) return;
@@ -601,13 +621,14 @@ export async function saveQueuedRunEdit(
     },
   );
   if (uploaded._tag === "Failed") return finish(false) ? uploaded.message : null;
+  const modelSelection = pinnedQueuedEditModel(edit);
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.editQueuedRun, {
     environmentId: ref.environmentId,
     input: {
       threadId: ref.threadId,
       runId: edit.runId,
       text: restoreAttachmentOnlyBootstrapPrompt(outgoing.text, count > 0),
-      ...(edit.followsThreadSelection ? {} : { modelSelection: edit.modelSelection }),
+      ...(modelSelection ? { modelSelection } : {}),
       edit: {
         messageId: edit.messageId,
         attachments: [...keptAttachments, ...uploaded.references],
