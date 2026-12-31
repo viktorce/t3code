@@ -22,4 +22,6 @@ export declare class KeyboardInsetView extends View {
    * content placed part-way down the full height keeps that place in the space left. 0 leaves them.
    */
   contentRise: number;
+  /** Lets go of the row the List holds in view and pins it to its end, without animating. */
+  scrollToEnd(): void;
 }

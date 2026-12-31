@@ -22,6 +22,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   threadContextRecord,
+  responseContextRecord,
 } from "@t3tools/shared/composerContextReferences";
 import { toastManager } from "../ui/toast";
 
@@ -35,7 +36,6 @@ import {
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   previewAnnotationContextId,
-  responseContextRecord,
   threadContextReference,
 } from "../../lib/composerContextRecords";
 import { deriveComposerSendState } from "../ChatView.logic";

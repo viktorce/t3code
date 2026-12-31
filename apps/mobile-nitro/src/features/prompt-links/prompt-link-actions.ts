@@ -38,10 +38,11 @@ export async function applyLinkedPromptToThreadDraft(
     return;
   }
   const draftKey = `${ref.environmentId}:${ref.threadId}`;
+  const draft = readComposerDraft(draftKey);
   const action = linkedThreadDraftAction(
-    readComposerDraft(draftKey).text,
+    draft.text,
     prompt.text,
-    readDraftAttachments(draftKey).length > 0,
+    readDraftAttachments(draftKey).length > 0 || draft.replyTo !== undefined,
   );
   if (action !== "ask") {
     if (action === "fill") replaceDraftWithPrompt(ref, draftKey, prompt.text);

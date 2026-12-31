@@ -7,6 +7,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import {
   getComposerDraftSnapshot,
   replaceComposerDraftAttachments,
+  setComposerDraftReplyTo,
   setComposerDraftText,
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
@@ -19,6 +20,7 @@ export function showPromptLinkNotice(m: M, notice: string): void {
 
 function replaceDraftWithPrompt(draftKey: string, text: string): void {
   replaceComposerDraftAttachments(draftKey, []);
+  setComposerDraftReplyTo(draftKey, undefined);
   setComposerDraftText(draftKey, text);
 }
 
@@ -38,7 +40,11 @@ export async function applyLinkedPromptToThreadDraft(
   }
   const notice = promptLinkNotice({ hiddenCharacters: prompt.hiddenCharacters }, m);
   const draft = getComposerDraftSnapshot(draftKey);
-  const action = linkedThreadDraftAction(draft.text, prompt.text, draft.attachments.length > 0);
+  const action = linkedThreadDraftAction(
+    draft.text,
+    prompt.text,
+    draft.attachments.length > 0 || draft.replyTo !== undefined,
+  );
   if (action !== "ask") {
     if (action === "fill") replaceDraftWithPrompt(draftKey, prompt.text);
     showPromptLinkNotice(m, notice);

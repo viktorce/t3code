@@ -29,6 +29,7 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
@@ -38,7 +39,10 @@ import {
   injectHtmlRenderBootstrap,
 } from "@t3tools/shared/htmlRender";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  responseContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -435,7 +439,7 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
   }
 });
 
-it.each(["image only", "text with an image"] as const)(
+it.each(["image only", "text with an image", "reply with an image"] as const)(
   "a failed first send (%s) keeps the new draft and lets the user copy any failed message text",
   async (kind) => {
     using _environment = installFakeEnvironment([]);
@@ -469,7 +473,25 @@ it.each(["image only", "text with an image"] as const)(
         new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
       );
     await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
-    if (kind === "text with an image") await insertText("Describe this");
+    const reply = responseContextRecord({
+      citation: {
+        version: 1,
+        environmentId: ENVIRONMENT_ID,
+        threadId: ThreadId.make("thread-answered"),
+        messageId: MessageId.make("answer"),
+        text: "First answer",
+        start: 0,
+        end: 12,
+        prefix: "",
+        suffix: "",
+      },
+      itemId: TurnItemId.make("answer"),
+      subagents: [],
+    });
+    if (kind === "reply with an image") {
+      act(() => useComposerDraftStore.getState().setReplyTo(draftId, reply));
+    }
+    if (kind !== "image only") await insertText("Describe this");
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
     await userEvent.keyboard("next draft");
@@ -512,6 +534,10 @@ it.each(["image only", "text with an image"] as const)(
     expect(editor.element().textContent).toContain("Describe this");
     await vi.waitFor(() =>
       expect(page.getByRole("img", { name: "shot.png" }).elements()).toHaveLength(1),
+    );
+    const pasted = useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt;
+    expect(pasted?.includes(serializeAssistantCitation(reply.citation))).toBe(
+      kind === "reply with an image",
     );
   },
 );

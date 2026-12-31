@@ -23,7 +23,7 @@ import {
   captureAssistantMessageOpening,
   type AssistantCitationSourceAnchor,
 } from "~/lib/assistantTextSelection";
-import { responseContextRecord } from "~/lib/composerContextRecords";
+import { responseContextRecord } from "@t3tools/shared/composerContextReferences";
 import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
